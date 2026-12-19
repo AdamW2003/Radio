@@ -1,0 +1,791 @@
+"""``radio``: command-line interface.
+
+Commands that take live input (``record``, ``listen``, ``spectrum``, ``scan``, ``decode``)
+accept ``--simulate`` to use a virtual radio instead of a dongle.
+"""
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
+from rich.table import Table
+
+from radiokit import __version__
+from radiokit.cli.common import (
+    console,
+    default_output,
+    duration_opt,
+    fail,
+    live_source,
+    load_preset,
+    open_source_or_fail,
+    radio_settings,
+    setup_logging,
+)
+from radiokit.units import format_duration, format_freq
+
+app = typer.Typer(
+    name="radio",
+    help="RTL-SDR toolkit: record, play back, listen, analyze and decode.",
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_show_locals=False,
+)
+
+# --- shared option types ----------------------------------------------------------------------
+FreqOpt = Annotated[
+    str | None, typer.Option("--freq", "-f", help="Center frequency, e.g. 100.1M, 1090MHz.")
+]
+RateOpt = Annotated[str | None, typer.Option("--rate", "-r", help="Sample rate, e.g. 2.4M.")]
+GainOpt = Annotated[
+    str | None, typer.Option("--gain", "-g", help="Tuner gain in dB, or 'auto' (AGC).")
+]
+PresetOpt = Annotated[
+    str | None, typer.Option("--preset", "-p", help="Named preset (see `radio presets`).")
+]
+PpmOpt = Annotated[int | None, typer.Option("--ppm", help="Frequency correction (ppm).")]
+BiasOpt = Annotated[
+    bool | None,
+    typer.Option(
+        "--bias-tee/--no-bias-tee",
+        help="Power an LNA/active antenna with 4.5 V. Off by default. See docs before using!",
+    ),
+]
+DirectOpt = Annotated[
+    int | None,
+    typer.Option("--direct-sampling", help="0=off, 2=Q-branch (V3 HF, 0.5-28.8 MHz)."),
+]
+LoOffsetOpt = Annotated[
+    str | None,
+    typer.Option("--lo-offset", help="Offset tuning to avoid the DC spike, e.g. 250k."),
+]
+DeviceOpt = Annotated[int | None, typer.Option("--device", "-d", help="Device index.")]
+SimOpt = Annotated[
+    bool, typer.Option("--simulate", help="Use a virtual radio (no hardware needed).")
+]
+
+
+@app.callback()
+def main(
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Debug logging.")] = False,
+    version: Annotated[bool, typer.Option("--version", help="Show version and exit.")] = False,
+) -> None:
+    """RTL-SDR toolkit: record, play back, listen, analyze and decode."""
+    if version:
+        console.print(f"radiokit {__version__}")
+        raise typer.Exit()
+    setup_logging(verbose)
+
+
+# --- devices / doctor / presets / info ----------------------------------------------------------
+@app.command()
+def devices(
+    no_probe: Annotated[
+        bool, typer.Option("--no-probe", help="Don't open devices to read tuner/gains.")
+    ] = False,
+) -> None:
+    """List attached RTL-SDR dongles, their tuner type and valid gains."""
+    from radiokit.device import LibrtlsdrUnavailableError, list_devices
+
+    try:
+        devs = list_devices(probe=not no_probe)
+    except LibrtlsdrUnavailableError as exc:
+        fail(str(exc))
+    if not devs:
+        fail("no RTL-SDR devices found (is it plugged in? try `radio doctor`)")
+    table = Table(title="RTL-SDR devices")
+    for col in ("#", "Name", "Manufacturer / Product", "Serial", "Tuner", "Valid gains (dB)"):
+        table.add_column(col)
+    for d in devs:
+        gains = ", ".join(f"{g:g}" for g in d.gains_db) if d.gains_db else ""
+        table.add_row(
+            str(d.index),
+            d.name,
+            f"{d.manufacturer} / {d.product}",
+            d.serial,
+            d.tuner or f"[red]{d.error}[/]",
+            gains,
+        )
+    console.print(table)
+
+
+@app.command()
+def doctor() -> None:
+    """Check the Linux setup (library, kernel driver, udev rules, device, audio)."""
+    from radiokit.device import diagnose
+
+    table = Table(title="radiokit doctor")
+    table.add_column("Check")
+    table.add_column("")
+    table.add_column("Detail", overflow="fold")
+    worst = 0
+    for c in diagnose():
+        mark = {True: "[green]✓[/]", False: "[red]✗[/]", None: "[yellow]?[/]"}[c.ok]
+        if c.ok is False:
+            worst = 1
+        table.add_row(c.name, mark, c.detail)
+    console.print(table)
+    if worst:
+        console.print("See docs/linux-setup.md for fixes.")
+    raise typer.Exit(worst)
+
+
+@app.command()
+def presets() -> None:
+    """List named presets (built-in and ~/.config/radiokit/presets.toml)."""
+    from radiokit.config.presets import load_presets
+
+    table = Table(title="Presets")
+    table.add_column("Name", no_wrap=True, style="bold")
+    for col in ("Frequency", "Rate", "Gain", "Demod", "Decoder"):
+        table.add_column(col, no_wrap=True)
+    table.add_column("Description", overflow="fold", min_width=24)
+    try:
+        all_presets = load_presets()
+    except (ValueError, OSError) as exc:
+        fail(str(exc))
+    for name, p in sorted(all_presets.items()):
+        r = p.radio
+        table.add_row(
+            name,
+            format_freq(r.center_freq),
+            f"{r.sample_rate / 1e6:g} MS/s",
+            str(r.gain),
+            p.demod.mode if p.demod else "",
+            p.decoder or "",
+            p.description,
+        )
+    console.print(table)
+
+
+@app.command()
+def info(
+    recording: Annotated[Path, typer.Argument(help="SigMF .sigmf-meta/.sigmf-data or stem.")],
+) -> None:
+    """Print a summary of a recording's metadata."""
+    from radiokit.sources.file import read_recording_info
+
+    try:
+        r = read_recording_info(recording)
+    except (FileNotFoundError, ValueError) as exc:
+        fail(str(exc))
+    table = Table(show_header=False, title=str(r.meta_path or r.data_path))
+    table.add_column("key", style="bold")
+    table.add_column("value", overflow="fold")
+    rows = [
+        ("Center frequency", format_freq(r.center_freq)),
+        ("Sample rate", f"{r.sample_rate / 1e6:g} MS/s"),
+        ("Datatype", r.datatype),
+        ("Samples", f"{r.num_samples:,}"),
+        ("Duration", format_duration(r.duration_s)),
+        ("Data size", f"{r.data_path.stat().st_size / 1e6:.2f} MB"),
+        ("Start (UTC)", r.datetime or "-"),
+        ("Hardware", r.hardware or "-"),
+        ("Recorder", r.recorder or "-"),
+        ("Description", r.description or "-"),
+        ("Captures", str(len(r.captures))),
+        ("Annotations", str(len(r.annotations))),
+    ]
+    rows += [
+        (k.split(":", 1)[1], str(v)) for k, v in r.global_meta.items() if k.startswith("radiokit:")
+    ]
+    for k, v in rows:
+        table.add_row(k, v)
+    console.print(table)
+    if r.annotations:
+        at = Table(title="Annotations (first 20)")
+        for col in ("start", "t (s)", "length", "label", "comment"):
+            at.add_column(col, overflow="fold")
+        for a in r.annotations[:20]:
+            start = int(a.get("core:sample_start", 0))
+            at.add_row(
+                str(start),
+                f"{start / r.sample_rate:.4f}",
+                str(a.get("core:sample_count", "")),
+                str(a.get("core:label", "")),
+                str(a.get("core:comment", "")),
+            )
+        console.print(at)
+
+
+# --- record ----------------------------------------------------------------------------------
+@app.command()
+def record(
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Output path (stem). Default: recordings/")
+    ] = None,
+    freq: FreqOpt = None,
+    rate: RateOpt = None,
+    gain: GainOpt = None,
+    duration: Annotated[
+        str | None, typer.Option("--duration", "-t", help="e.g. 10s, 1m30s (default: Ctrl+C)")
+    ] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="cu8 (native, 2 B/sample) or cf32 (8 B/sample).")
+    ] = "cu8",
+    raw: Annotated[
+        bool, typer.Option("--raw", help="Write a headerless .cu8/.cf32 instead of SigMF.")
+    ] = False,
+    preset: PresetOpt = None,
+    ppm: PpmOpt = None,
+    bias_tee: BiasOpt = None,
+    direct_sampling: DirectOpt = None,
+    lo_offset: LoOffsetOpt = None,
+    device: DeviceOpt = None,
+    description: Annotated[str, typer.Option(help="Free-text description (SigMF).")] = "",
+    overwrite: Annotated[bool, typer.Option(help="Replace existing files.")] = False,
+    simulate: SimOpt = False,
+) -> None:
+    """Record IQ to SigMF (or raw) without dropping samples. Stop with Ctrl+C or --duration."""
+    from radiokit.pipeline import run_pipeline
+    from radiokit.sinks import RawRecorder, SigMFRecorder
+
+    p = load_preset(preset)
+    settings = radio_settings(
+        p, freq=freq, rate=rate, gain=gain, ppm=ppm, bias_tee=bias_tee,
+        direct_sampling=direct_sampling, lo_offset=lo_offset, device=device,
+    )  # fmt: skip
+    seconds = duration_opt(duration)
+    if fmt not in ("cu8", "cf32", "cf32_le"):
+        fail("--format must be cu8 or cf32")
+    out = output or default_output(preset or f"{settings.center_freq / 1e6:g}MHz")
+    if settings.bias_tee:
+        console.print("[bold yellow]Bias tee ON:[/] 4.5 V on the antenna port.")
+
+    source = live_source(settings, simulate, realtime=True)
+    open_source_or_fail(source)
+    try:
+        src_info = source.info()
+        rec: RawRecorder | SigMFRecorder
+        if raw:
+            rec = RawRecorder(out, datatype=fmt, overwrite=overwrite)
+            paths = f"  data: {rec.path}"
+        else:
+            rec = SigMFRecorder.from_source_info(
+                out, src_info, datatype=fmt, description=description, overwrite=overwrite
+            )
+            paths = f"  meta: {rec.meta_path}\n  data: {rec.data_path}"
+        total = int(seconds * settings.sample_rate) if seconds else None
+        console.print(
+            f"Recording {format_freq(settings.center_freq)} @ {settings.sample_rate / 1e6:g} MS/s, "
+            f"gain {src_info.gain_db if src_info.gain_db is not None else 'auto'}"
+            f"{' (simulated)' if simulate else ''} → [bold]{out}[/]"
+            + ("" if seconds else "  (Ctrl+C to stop)")
+        )
+        with Progress(
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TextColumn("{task.fields[secs]:.1f} s"),
+            TextColumn("[red]{task.fields[drops]}"),
+            TimeElapsedColumn(),
+            console=console,
+        ) as progress:
+            task = progress.add_task("recording", total=total, secs=0.0, drops="")
+
+            def update(res) -> None:  # type: ignore[no-untyped-def]
+                drops = f"dropped {res.dropped_samples:,}" if res.dropped_samples else ""
+                progress.update(
+                    task,
+                    completed=res.samples,
+                    secs=res.samples / settings.sample_rate,
+                    drops=drops,
+                )
+
+            try:
+                result = run_pipeline(source, [rec], num_samples=total, on_block=update)
+            except FileExistsError as exc:
+                fail(f"{exc}")
+    finally:
+        source.close()
+
+    console.print(
+        f"[green]Saved[/] {result.samples:,} samples "
+        f"({format_duration(result.samples / settings.sample_rate)})"
+        + (" [yellow](stopped early)[/]" if result.interrupted else "")
+    )
+    console.print(paths)
+    if result.dropped_samples:
+        console.print(
+            f"[bold red]Warning:[/] {result.dropped_samples:,} samples dropped in "
+            f"{len(result.drop_events)} gap(s) (annotated in the metadata). Use a lower --rate "
+            "or a faster disk."
+        )
+    else:
+        console.print("  no samples dropped")
+
+
+# --- play / listen -------------------------------------------------------------------------
+DemodOpt = Annotated[str | None, typer.Option("--demod", "-m", help="wbfm, nbfm, am, usb or lsb.")]
+OffsetOpt = Annotated[
+    str | None, typer.Option("--offset", help="Signal offset from the center, e.g. -200k.")
+]
+DeemphOpt = Annotated[
+    float | None, typer.Option("--deemph", help="FM de-emphasis µs: 50 (EU), 75 (US), 0 off.")
+]
+BandwidthOpt = Annotated[
+    str | None, typer.Option("--bandwidth", "-b", help="Channel bandwidth, e.g. 12.5k.")
+]
+SquelchOpt = Annotated[
+    float | None, typer.Option("--squelch", help="Mute below this channel power (dBFS).")
+]
+WavOpt = Annotated[
+    Path | None, typer.Option("--output", "-o", help="Write a .wav instead of playing audio.")
+]
+VolumeOpt = Annotated[float, typer.Option("--volume", help="Playback gain (linear).")]
+
+
+def _audio_sinks(wav: Path | None, rate: float, volume: float):  # type: ignore[no-untyped-def]
+    from radiokit.sinks import AudioSink, WavSink
+
+    if wav is not None:
+        return [WavSink(wav, round(rate))]
+    return [AudioSink(round(rate), volume=volume)]
+
+
+def _run_demod(source, demod, sinks, seconds: float | None, block: int, label: str):  # type: ignore[no-untyped-def]
+    from radiokit.pipeline import DemodSink, run_pipeline
+    from radiokit.sinks import AudioUnavailableError
+
+    dsink = DemodSink(demod, sinks)
+    try:
+        with console.status(label):
+            res = run_pipeline(source, [dsink], duration_s=seconds, block_size=block)
+    except AudioUnavailableError as exc:
+        fail(str(exc))
+    return res, dsink
+
+
+@app.command()
+def play(
+    recording: Annotated[Path, typer.Argument(help="SigMF recording (or raw file).")],
+    demod: DemodOpt = None,
+    output: WavOpt = None,
+    preset: PresetOpt = None,
+    offset: OffsetOpt = None,
+    deemph: DeemphOpt = None,
+    bandwidth: BandwidthOpt = None,
+    squelch: SquelchOpt = None,
+    start: Annotated[str | None, typer.Option("--start", help="Skip into the file.")] = None,
+    duration: Annotated[str | None, typer.Option("--duration", "-t")] = None,
+    rate: Annotated[str | None, typer.Option("--rate", "-r", help="Raw files only.")] = None,
+    volume: VolumeOpt = 1.0,
+) -> None:
+    """Demodulate a recording to the speakers, or to a .wav with -o."""
+    from radiokit.cli.common import demod_settings, rate_opt
+    from radiokit.demod import from_settings
+    from radiokit.sources.file import FileSource
+
+    p = load_preset(preset)
+    ds = demod_settings(p, mode=demod, offset=offset, deemph=deemph, bandwidth=bandwidth,
+                        squelch=squelch)  # fmt: skip
+    try:
+        src = FileSource(
+            recording,
+            sample_rate=rate_opt(rate),
+            start_s=duration_opt(start) or 0.0,
+            duration_s=duration_opt(duration),
+        )
+        dem = from_settings(ds, src.sample_rate)
+    except (FileNotFoundError, ValueError) as exc:
+        fail(str(exc))
+    console.print(
+        f"{ds.mode.upper()} demod of {recording} ({format_freq(src.center_freq)}"
+        f"{f' {ds.offset_hz / 1e3:+g} kHz' if ds.offset_hz else ''}, "
+        f"{format_duration(src.num_samples / src.sample_rate)}) → "
+        + (str(output) if output else "speakers")
+    )
+    res, dsink = _run_demod(src, dem, _audio_sinks(output, dem.output_rate, volume), None,
+                            65536, "demodulating…")  # fmt: skip
+    console.print(
+        f"[green]Done:[/] {format_duration(dsink.audio_samples / dem.output_rate)} of audio "
+        f"at {dem.output_rate:g} Hz" + (" (stopped)" if res.interrupted else "")
+    )
+
+
+@app.command()
+def listen(
+    freq: FreqOpt = None,
+    demod: DemodOpt = None,
+    preset: PresetOpt = None,
+    rate: RateOpt = None,
+    gain: GainOpt = None,
+    offset: OffsetOpt = None,
+    deemph: DeemphOpt = None,
+    bandwidth: BandwidthOpt = None,
+    squelch: SquelchOpt = None,
+    output: WavOpt = None,
+    duration: Annotated[str | None, typer.Option("--duration", "-t")] = None,
+    ppm: PpmOpt = None,
+    bias_tee: BiasOpt = None,
+    direct_sampling: DirectOpt = None,
+    lo_offset: LoOffsetOpt = None,
+    device: DeviceOpt = None,
+    volume: VolumeOpt = 1.0,
+    simulate: SimOpt = False,
+) -> None:
+    """Live demodulation to the speakers (or a .wav with -o). Stop with Ctrl+C."""
+    from radiokit.cli.common import demod_settings
+    from radiokit.demod import from_settings
+
+    p = load_preset(preset)
+    rs = radio_settings(
+        p, freq=freq, rate=rate, gain=gain, ppm=ppm, bias_tee=bias_tee,
+        direct_sampling=direct_sampling, lo_offset=lo_offset, device=device,
+    )  # fmt: skip
+    ds = demod_settings(p, mode=demod, offset=offset, deemph=deemph, bandwidth=bandwidth,
+                        squelch=squelch)  # fmt: skip
+    try:
+        dem = from_settings(ds, rs.sample_rate)
+    except ValueError as exc:
+        fail(str(exc))
+    # ~50 ms blocks keep latency low; whole 16 KiB USB transfers (8192 samples) for the dongle.
+    block = max(8192, int(rs.sample_rate * 0.05) // 8192 * 8192)
+    source = live_source(rs, simulate, realtime=output is None)
+    open_source_or_fail(source)
+    console.print(
+        f"Listening: {ds.mode.upper()} {format_freq(rs.center_freq + ds.offset_hz)}"
+        f"{' (simulated)' if simulate else ''} → {output or 'speakers'}  (Ctrl+C to stop)"
+    )
+    try:
+        res, _ = _run_demod(source, dem, _audio_sinks(output, dem.output_rate, volume),
+                            duration_opt(duration), block, "receiving…")  # fmt: skip
+    finally:
+        source.close()
+    console.print(f"Stopped after {format_duration(res.samples / rs.sample_rate)}.")
+    if res.dropped_samples:
+        console.print(f"[yellow]{res.dropped_samples:,} samples dropped[/]")
+
+
+# --- spectrum / scan ------------------------------------------------------------------------
+def _use_backend(headless: bool) -> None:
+    """Pick a matplotlib backend: Agg for files, otherwise require a display."""
+    import os
+
+    import matplotlib
+
+    if headless:
+        matplotlib.use("Agg")
+    elif not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        fail("no display available: save to a file with -o out.png")
+
+
+def _signals_table(signals, title: str):  # type: ignore[no-untyped-def]
+    t = Table(title=title)
+    for col in ("Center", "Peak at", "Peak (dBFS)", "SNR (dB)", "Bandwidth"):
+        t.add_column(col, justify="right")
+    for sig in signals:
+        bw = sig.bandwidth_hz
+        t.add_row(
+            f"{sig.center_hz / 1e6:.4f} MHz",
+            f"{sig.freq_hz / 1e6:.4f}",
+            f"{sig.peak_db:.1f}",
+            f"{sig.snr_db:.1f}",
+            f"{bw / 1e3:.1f} kHz" if bw < 1e6 else f"{bw / 1e6:.2f} MHz",
+        )
+    return t
+
+
+@app.command()
+def spectrum(
+    freq: FreqOpt = None,
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Analyze a recording instead of live input.")
+    ] = None,
+    live: Annotated[bool, typer.Option("--live", help="Open a live spectrum/waterfall.")] = False,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Save the plot (PNG/SVG/PDF).")
+    ] = None,
+    preset: PresetOpt = None,
+    rate: RateOpt = None,
+    gain: GainOpt = None,
+    nfft: Annotated[int, typer.Option(help="FFT size (resolution = rate / nfft).")] = 2048,
+    duration: Annotated[
+        str | None, typer.Option("--duration", "-t", help="Signal to analyze (default 1s).")
+    ] = None,
+    threshold: Annotated[float, typer.Option(help="Signal detection threshold (dB).")] = 10.0,
+    ppm: PpmOpt = None,
+    bias_tee: BiasOpt = None,
+    direct_sampling: DirectOpt = None,
+    lo_offset: LoOffsetOpt = None,
+    device: DeviceOpt = None,
+    simulate: SimOpt = False,
+) -> None:
+    """Power spectrum + waterfall, live or from a file; lists detected signals."""
+    from radiokit.analysis import analyze_source, detect_signals, suppress_dc
+    from radiokit.sources.base import SampleSource
+    from radiokit.sources.file import FileSource
+
+    if nfft < 16 or nfft & (nfft - 1):
+        fail("--nfft must be a power of two >= 16")
+    source: SampleSource
+    if file is not None:
+        try:
+            source = FileSource(file, realtime=live, loop=live)
+        except (FileNotFoundError, ValueError) as exc:
+            fail(str(exc))
+    else:
+        rs = radio_settings(
+            load_preset(preset), freq=freq, rate=rate, gain=gain, ppm=ppm, bias_tee=bias_tee,
+            direct_sampling=direct_sampling, lo_offset=lo_offset, device=device,
+        )  # fmt: skip
+        source = live_source(rs, simulate, realtime=live)
+        open_source_or_fail(source)
+
+    if live:
+        _use_backend(headless=False)
+        from radiokit.viz.live import LiveSpectrum
+
+        console.print("Live view: close the window (or Ctrl+C) to stop.")
+        try:
+            LiveSpectrum(source, nfft=nfft).run()
+        except RuntimeError as exc:
+            fail(str(exc))
+        finally:
+            source.close()
+        return
+
+    _use_backend(headless=output is not None)
+    seconds = duration_opt(duration)
+    if seconds is None and file is None:
+        seconds = 1.0
+    n = int(seconds * source.sample_rate) if seconds else None
+    try:
+        with console.status("analyzing…"):
+            report = analyze_source(source, num_samples=n, nfft=nfft)
+    except ValueError as exc:
+        fail(str(exc))
+    finally:
+        source.close()
+    spec = report.spectrum
+    cleaned = suppress_dc(spec.power_db, 2)
+    signals = detect_signals(spec.freqs, cleaned, threshold_db=threshold)
+    floor = float(__import__("numpy").median(spec.power_db))
+    console.print(
+        f"{format_freq(spec.center_freq)} ± {spec.sample_rate / 2e6:g} MHz, "
+        f"{format_duration(report.samples / spec.sample_rate)} analyzed, RBW "
+        f"{spec.bin_hz / 1e3:.2f} kHz, noise floor {floor:.1f} dBFS/bin, "
+        f"clipped {100 * report.clipped_fraction:.3f}%"
+    )
+    if report.clipped_fraction > 1e-4:
+        console.print("[yellow]ADC clipping detected: reduce --gain[/]")
+    console.print(_signals_table(signals, f"{len(signals)} signal(s) > {threshold:g} dB"))
+
+    from radiokit.viz.static import plot_spectrum_and_waterfall, save_or_show
+
+    title = f"{format_freq(spec.center_freq)}  ·  {spec.sample_rate / 1e6:g} MS/s" + (
+        f"  ·  {file.name}" if file else ""
+    )
+    fig = plot_spectrum_and_waterfall(spec, report.waterfall, signals, title)
+    save_or_show(fig, output)
+    if output:
+        console.print(f"[green]Saved[/] {output}")
+
+
+@app.command()
+def scan(
+    start: Annotated[str, typer.Option("--start", help="Start frequency, e.g. 88M.")],
+    stop: Annotated[str, typer.Option("--stop", help="Stop frequency, e.g. 108M.")],
+    step: Annotated[
+        str | None, typer.Option("--step", help="Slice per tuning step (default 0.8 × rate).")
+    ] = None,
+    rate: RateOpt = None,
+    gain: GainOpt = None,
+    nfft: Annotated[int, typer.Option(help="FFT size per step.")] = 1024,
+    averages: Annotated[int, typer.Option(help="FFT frames averaged per step.")] = 32,
+    threshold: Annotated[float, typer.Option(help="Detection threshold above floor (dB).")] = 10.0,
+    merge_gap: Annotated[
+        str, typer.Option("--merge-gap", help="Merge detections closer than this.")
+    ] = "25k",
+    plot: Annotated[Path | None, typer.Option("--plot", help="Save a plot (PNG/SVG).")] = None,
+    csv: Annotated[
+        Path | None, typer.Option("--csv", help="Write detected signals as CSV.")
+    ] = None,
+    show: Annotated[bool, typer.Option("--show", help="Open the plot in a window.")] = False,
+    ppm: PpmOpt = None,
+    direct_sampling: DirectOpt = None,
+    device: DeviceOpt = None,
+    simulate: SimOpt = False,
+) -> None:
+    """Sweep a frequency range and list signals above the noise floor."""
+    from radiokit.analysis.scanner import scan as do_scan
+    from radiokit.cli.common import freq_opt
+
+    f0, f1 = freq_opt(start), freq_opt(stop)
+    assert f0 is not None and f1 is not None
+    rs = radio_settings(
+        None, freq=start, rate=rate, gain=gain, ppm=ppm, direct_sampling=direct_sampling,
+        device=device,
+    )  # fmt: skip
+    source = live_source(rs, simulate, realtime=False)
+    open_source_or_fail(source)
+    step_hz = freq_opt(step)
+    try:
+        with Progress(console=console, transient=True) as progress:
+            task = progress.add_task("scanning", total=None)
+
+            def cb(i: int, total: int, fc: float) -> None:
+                progress.update(task, total=total, completed=i,
+                                description=f"scanning {format_freq(fc)}")  # fmt: skip
+
+            result = do_scan(
+                source, f0, f1, step_hz, nfft=nfft, averages=averages,  # type: ignore[arg-type]
+                threshold_db=threshold, merge_gap_hz=freq_opt(merge_gap) or 0.0, progress=cb,
+            )  # fmt: skip
+    except ValueError as exc:
+        fail(str(exc))
+    finally:
+        source.close()
+    for note in result.notes:
+        console.print(f"[yellow]note:[/] {note}")
+    console.print(
+        f"Scanned {format_freq(f0)} – {format_freq(f1)} in {len(result.centers)} steps, "
+        f"RBW {result.rbw_hz / 1e3:.2f} kHz"
+    )
+    console.print(_signals_table(result.signals, f"{len(result.signals)} signal(s)"))
+    if csv:
+        import csv as csvmod
+
+        csv.parent.mkdir(parents=True, exist_ok=True)
+        with csv.open("w", newline="") as fh:
+            w = csvmod.writer(fh)
+            w.writerow(["center_hz", "peak_hz", "peak_dbfs", "snr_db", "lower_hz", "upper_hz",
+                        "bandwidth_hz"])  # fmt: skip
+            for sig in result.signals:
+                w.writerow([f"{sig.center_hz:.0f}", f"{sig.freq_hz:.0f}", f"{sig.peak_db:.2f}",
+                            f"{sig.snr_db:.2f}",
+                            f"{sig.lower_hz:.0f}", f"{sig.upper_hz:.0f}",
+                            f"{sig.bandwidth_hz:.0f}"])  # fmt: skip
+        console.print(f"[green]Saved[/] {csv}")
+    if plot or show:
+        _use_backend(headless=not show)
+        from radiokit.viz.static import plot_scan, save_or_show
+
+        fig = plot_scan(result)
+        if plot:
+            fig.savefig(plot, dpi=120)
+            console.print(f"[green]Saved[/] {plot}")
+        save_or_show(fig, None if show else plot)
+
+
+# --- decoders ------------------------------------------------------------------------------
+def _parse_options(items: list[str] | None) -> dict[str, object]:
+    """``["min_snr_db=15", "bandwidth_hz=200k"]`` → typed dict (number, freq, bool or str)."""
+    from radiokit.units import parse_freq
+
+    out: dict[str, object] = {}
+    for item in items or []:
+        if "=" not in item:
+            fail(f"--option must be key=value, got {item!r}")
+        key, raw = (part.strip() for part in item.split("=", 1))
+        value: object = raw
+        if raw.lower() in ("true", "false"):
+            value = raw.lower() == "true"
+        elif raw.lower() == "none":
+            value = None
+        else:
+            try:
+                value = int(raw)
+            except ValueError:
+                try:
+                    value = parse_freq(raw)
+                except ValueError:
+                    value = raw
+        out[key] = value
+    return out
+
+
+@app.command()
+def decoders() -> None:
+    """List available decoders (built-in and installed plugins) and their options."""
+    from radiokit.decoders import available_decoders
+
+    table = Table(title="Decoders")
+    table.add_column("Name", style="bold", no_wrap=True)
+    table.add_column("Description", overflow="fold")
+    table.add_column("Default preset", no_wrap=True)
+    table.add_column("Options (default)", overflow="fold")
+    for name, cls in available_decoders().items():
+        opts = ", ".join(f"{k}={v}" for k, v in cls.option_help().items())
+        table.add_row(name, cls.description, cls.default_preset or "", opts)
+    console.print(table)
+
+
+@app.command()
+def decode(
+    decoder: Annotated[str, typer.Argument(help="Decoder name (see `radio decoders`).")],
+    file: Annotated[Path | None, typer.Option("--file", help="Decode a recording.")] = None,
+    freq: FreqOpt = None,
+    preset: PresetOpt = None,
+    rate: RateOpt = None,
+    gain: GainOpt = None,
+    duration: Annotated[str | None, typer.Option("--duration", "-t")] = None,
+    option: Annotated[
+        list[str] | None,
+        typer.Option("--option", "-O", help="Decoder option key=value (repeatable)."),
+    ] = None,
+    json_out: Annotated[bool, typer.Option("--json", help="One JSON object per line.")] = False,
+    ppm: PpmOpt = None,
+    bias_tee: BiasOpt = None,
+    lo_offset: LoOffsetOpt = None,
+    device: DeviceOpt = None,
+    simulate: SimOpt = False,
+) -> None:
+    """Run a decoder on a recording (--file) or live input (--freq / --preset)."""
+    import json
+
+    from radiokit.decoders import Detection, get_decoder
+    from radiokit.pipeline import DecoderSink, run_pipeline
+    from radiokit.sources.base import SampleSource
+    from radiokit.sources.file import FileSource
+
+    try:
+        cls = get_decoder(decoder)
+    except KeyError as exc:
+        fail(str(exc).strip('"'))
+    options: dict[str, object] = {}
+    source: SampleSource
+    if file is not None:
+        p = load_preset(preset)
+        try:
+            source = FileSource(file)
+        except (FileNotFoundError, ValueError) as exc:
+            fail(str(exc))
+    else:
+        p = load_preset(preset or (None if freq else cls.default_preset))
+        rs = radio_settings(p, freq=freq, rate=rate, gain=gain, ppm=ppm, bias_tee=bias_tee,
+                            lo_offset=lo_offset, device=device)  # fmt: skip
+        source = live_source(rs, simulate, realtime=True)
+    if p is not None and p.decoder in (None, decoder):
+        options.update(p.decoder_options)
+    options.update(_parse_options(option))
+    try:
+        dec = cls(source.sample_rate, **options)
+    except (TypeError, ValueError) as exc:
+        fail(f"cannot create decoder {decoder!r}: {exc}")
+    if file is None:
+        open_source_or_fail(source)
+
+    def show(d: Detection) -> None:
+        if json_out:
+            print(json.dumps(d.to_dict()), flush=True)
+        else:
+            console.print(f"[bold]{d.time_s:9.4f}s[/] {d.summary}")
+
+    if not json_out:
+        where = str(file) if file else format_freq(source.center_freq)
+        console.print(f"Decoding [bold]{decoder}[/] from {where}  (Ctrl+C to stop)")
+    sink = DecoderSink(dec, show)
+    try:
+        res = run_pipeline(source, [sink], duration_s=duration_opt(duration), block_size=65_536)
+    finally:
+        source.close()
+    if not json_out:
+        console.print(
+            f"{len(sink.detections)} detection(s) in "
+            f"{format_duration(res.samples / source.sample_rate)} of signal"
+        )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    app()

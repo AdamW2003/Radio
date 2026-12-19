@@ -1,0 +1,311 @@
+"""Synthetic signal source: a "virtual radio" for tests, demos and development without hardware.
+
+Emitters are placed at **absolute** RF frequencies. Tuning the source to ``center_freq``
+shows each emitter at baseband offset ``freq - center_freq`` if it falls inside ``±fs/2``.
+Every emitter is a closed-form function of the global sample index, so output is seamless
+across blocks and identical however it is chunked.
+
+Example:
+    >>> src = SyntheticSource(sample_rate=1.024e6, center_freq=100e6,
+    ...                       emitters=[FmTone(100.1e6, audio_hz=1000)], noise_dbfs=-50)
+    >>> block = next(src.stream(4096))
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from abc import ABC, abstractmethod
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from radiokit.dsp.convert import cf32_to_cu8, cu8_to_cf32
+from radiokit.dsp.types import ComplexArray, Float64Array
+from radiokit.sources.base import SampleSource, SourceInfo
+
+__all__ = [
+    "AmTone",
+    "Emitter",
+    "FmTone",
+    "OokPwm",
+    "SyntheticSource",
+    "Tone",
+    "default_scene",
+]
+
+_TWO_PI = 2.0 * math.pi
+
+
+def _amp(power_dbfs: float) -> float:
+    return float(10.0 ** (power_dbfs / 20.0))
+
+
+class Emitter(ABC):
+    """A transmitter at an absolute frequency.
+
+    Subclasses implement :meth:`baseband`, the complex envelope at time ``t`` (seconds).
+    The carrier offset relative to the tuned frequency is applied by the source.
+    """
+
+    freq: float
+    power_dbfs: float
+    #: Approximate occupied bandwidth (Hz), used to skip emitters outside the passband.
+    bandwidth: float = 0.0
+
+    @abstractmethod
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        """Complex envelope (without the carrier offset) at times ``t``."""
+
+    def render(self, t: Float64Array, center_freq: float, sample_rate: float) -> np.ndarray:
+        """Render at baseband for a receiver tuned to ``center_freq`` (complex128)."""
+        offset = self.freq - center_freq
+        if abs(offset) - self.bandwidth / 2 > sample_rate / 2:
+            return np.zeros(t.size, dtype=np.complex128)
+        carrier = np.exp(1j * _TWO_PI * offset * t)
+        return np.asarray(_amp(self.power_dbfs) * self.baseband(t) * carrier)
+
+
+@dataclass
+class Tone(Emitter):
+    """An unmodulated carrier (CW)."""
+
+    freq: float
+    power_dbfs: float = -20.0
+    phase: float = 0.0
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        return np.full(t.size, np.exp(1j * self.phase), dtype=np.complex128)
+
+
+@dataclass
+class FmTone(Emitter):
+    """Frequency modulation by one or more audio tones.
+
+    Phase ``φ(t) = Σ (Δf_i / f_i)·sin(2π f_i t)`` gives instantaneous frequency
+    ``Σ Δf_i·cos(2π f_i t)`` (Δf_i = ``deviation_hz`` · amplitude_i).
+
+    Attributes:
+        freq: Carrier frequency (Hz).
+        audio_hz: Modulating tone(s), Hz.
+        deviation_hz: Peak deviation for amplitude 1.0 (75 kHz broadcast, 5 kHz NBFM).
+        amplitudes: Relative tone amplitudes (default all 1/len).
+    """
+
+    freq: float
+    audio_hz: float | Sequence[float] = 1000.0
+    deviation_hz: float = 75e3
+    power_dbfs: float = -20.0
+    amplitudes: Sequence[float] | None = None
+
+    def __post_init__(self) -> None:
+        tones = [self.audio_hz] if isinstance(self.audio_hz, int | float) else self.audio_hz
+        self._tones = [float(f) for f in tones]
+        amps = self.amplitudes or [1.0 / len(self._tones)] * len(self._tones)
+        self._amps = [float(a) for a in amps]
+        self.bandwidth = 2 * (self.deviation_hz + max(self._tones))
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        phase = np.zeros_like(t)
+        for f, a in zip(self._tones, self._amps, strict=True):
+            phase += (self.deviation_hz * a / f) * np.sin(_TWO_PI * f * t)
+        return np.exp(1j * phase)
+
+
+@dataclass
+class AmTone(Emitter):
+    """Double-sideband full-carrier AM: ``(1 + m·cos(2π f_a t))``."""
+
+    freq: float
+    audio_hz: float = 1000.0
+    mod_index: float = 0.5
+    power_dbfs: float = -20.0
+
+    def __post_init__(self) -> None:
+        self.bandwidth = 2 * self.audio_hz
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        env = 1.0 + self.mod_index * np.cos(_TWO_PI * self.audio_hz * t)
+        return env.astype(np.complex128)
+
+
+@dataclass
+class OokPwm(Emitter):
+    """On-off keyed bursts with pulse-width modulation, like many 433 MHz ISM sensors.
+
+    Each bit lasts ``bit_us``; the carrier is on for ``long_us`` (bit 1) or ``short_us``
+    (bit 0) at the start of the bit. The packet repeats every ``interval_s`` starting at
+    ``start_s``, ``repeats`` times (0 = forever).
+    """
+
+    freq: float
+    bits: str = "101100111000111100001010"
+    short_us: float = 250.0
+    long_us: float = 750.0
+    bit_us: float = 1000.0
+    interval_s: float = 0.05
+    start_s: float = 0.005
+    repeats: int = 0
+    power_dbfs: float = -20.0
+    _bit_arr: np.ndarray = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.bits or set(self.bits) - {"0", "1"}:
+            raise ValueError("bits must be a non-empty string of 0/1")
+        self._bit_arr = np.array([b == "1" for b in self.bits])
+        self.bandwidth = 4e6 / self.short_us  # rough: a few × 1/pulse width
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        rel = t - self.start_s
+        k = np.floor(rel / self.interval_s)
+        in_pkt = rel - k * self.interval_s
+        valid = rel >= 0
+        if self.repeats:
+            valid &= k < self.repeats
+        bit_idx = np.floor(in_pkt / (self.bit_us * 1e-6)).astype(np.int64)
+        within = in_pkt - bit_idx * self.bit_us * 1e-6
+        valid &= bit_idx < self._bit_arr.size
+        bit_idx = np.clip(bit_idx, 0, self._bit_arr.size - 1)
+        on_len = np.where(self._bit_arr[bit_idx], self.long_us, self.short_us) * 1e-6
+        on = valid & (within < on_len)
+        return on.astype(np.complex128)
+
+
+class SyntheticSource(SampleSource):
+    """Generates complex baseband from :class:`Emitter` objects plus Gaussian noise.
+
+    Args:
+        sample_rate: Output sample rate (Hz).
+        center_freq: Initial tuning (Hz).
+        emitters: Transmitters in the virtual world.
+        noise_dbfs: Total complex noise power in dBFS (``None`` for no noise).
+        num_samples: Stop after this many samples (``None`` = endless).
+        seed: Seed for the noise generator (deterministic output).
+        realtime: Throttle to wall-clock rate (as if live).
+        emulate_rtlsdr: Add a DC spike and quantize to ``cu8`` like the real dongle.
+        dc_offset: DC offset added when ``emulate_rtlsdr`` is set.
+        lo_offset_hz: Emulate offset tuning like :class:`~radiokit.sources.RtlSdrSource`: the
+            virtual tuner sits at ``center_freq + lo_offset_hz`` (where the DC spike appears)
+            and the stream is shifted back so ``center_freq`` is at 0 Hz.
+    """
+
+    def __init__(
+        self,
+        sample_rate: float = 2.4e6,
+        center_freq: float = 100e6,
+        emitters: Sequence[Emitter] = (),
+        noise_dbfs: float | None = -50.0,
+        num_samples: int | None = None,
+        seed: int = 0,
+        realtime: bool = False,
+        emulate_rtlsdr: bool = False,
+        dc_offset: complex = 0.01 + 0.006j,
+        lo_offset_hz: float = 0.0,
+    ) -> None:
+        super().__init__()
+        self._sample_rate = float(sample_rate)
+        self._center_freq = float(center_freq)
+        self.emitters = list(emitters)
+        self.noise_dbfs = noise_dbfs
+        self.num_samples = num_samples
+        self.seed = seed
+        self.realtime = realtime
+        self.emulate_rtlsdr = emulate_rtlsdr
+        self.dc_offset = dc_offset
+        self.lo_offset_hz = float(lo_offset_hz)
+        self._reset_time()
+
+    def _reset_time(self) -> None:
+        self._n = 0  # global sample index of the next sample
+        self._rng = np.random.default_rng(self.seed)
+
+    @property
+    def sample_rate(self) -> float:
+        return self._sample_rate
+
+    @property
+    def center_freq(self) -> float:
+        return self._center_freq
+
+    def info(self) -> SourceInfo:
+        return SourceInfo(
+            sample_rate=self.sample_rate,
+            center_freq=self.center_freq,
+            native_datatype="cu8" if self.emulate_rtlsdr else "cf32_le",
+            hardware="radiokit SyntheticSource"
+            + (" (emulating RTL-SDR cu8)" if self.emulate_rtlsdr else ""),
+            extra={
+                "synthetic": True,
+                "noise_dbfs": self.noise_dbfs,
+                "lo_offset_hz": self.lo_offset_hz,
+            },
+        )
+
+    def tune(self, freq_hz: float) -> None:
+        """Retune; emitters' phases continue (time keeps running)."""
+        self._center_freq = float(freq_hz)
+
+    def generate(self, n: int) -> ComplexArray:
+        """Produce the next ``n`` samples (advances time)."""
+        t = (self._n + np.arange(n, dtype=np.float64)) / self._sample_rate
+        x = np.zeros(n, dtype=np.complex128)
+        tuner_freq = self._center_freq + self.lo_offset_hz
+        for em in self.emitters:
+            x += em.render(t, tuner_freq, self._sample_rate)
+        if self.noise_dbfs is not None:
+            sigma = math.sqrt(10.0 ** (self.noise_dbfs / 10.0) / 2.0)
+            # Draw interleaved (I, Q) pairs in one call so the random stream is consumed in
+            # the same order however the output is chunked.
+            x += sigma * self._rng.standard_normal(2 * n).view(np.complex128)
+        if self.emulate_rtlsdr:
+            x += self.dc_offset
+            x = cu8_to_cf32(cf32_to_cu8(x.astype(np.complex64))).astype(np.complex128)
+        if self.lo_offset_hz:
+            # Shift the wanted frequency back to 0 Hz; closed-form phase => chunk-invariant.
+            x *= np.exp(2j * math.pi * self.lo_offset_hz * t)
+        out = x.astype(np.complex64)
+        self._n += n
+        return out
+
+    def capture(self, num_samples: int) -> ComplexArray:
+        """Capture ``num_samples`` at the current tuning (for the scanner)."""
+        return self.generate(num_samples)
+
+    def _stream(self, block_size: int) -> Iterator[ComplexArray]:
+        self._reset_time()
+        t0 = time.monotonic()
+        produced = 0
+        while self.num_samples is None or produced < self.num_samples:
+            n = block_size
+            if self.num_samples is not None:
+                n = min(n, self.num_samples - produced)
+            block = self.generate(n)
+            produced += n
+            if self.realtime:
+                delay = t0 + produced / self._sample_rate - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+            yield block
+
+
+def default_scene() -> list[Emitter]:
+    """A small virtual RF environment used by ``--simulate`` in the CLI.
+
+    * FM broadcast stations (88-108 MHz) carrying chords of audio tones,
+    * an AM airband carrier at 121.5 MHz,
+    * an NBFM carrier at 146.52 MHz,
+    * an OOK/PWM ISM sensor at 433.92 MHz,
+    * a CW carrier at 7.1 MHz (HF, for direct-sampling presets).
+    """
+    return [
+        FmTone(88.5e6, audio_hz=[440.0, 554.4, 659.3], power_dbfs=-30),
+        FmTone(94.9e6, audio_hz=[523.3, 659.3, 784.0], power_dbfs=-25),
+        FmTone(99.5e6, audio_hz=[392.0, 493.9], power_dbfs=-35),
+        FmTone(100.1e6, audio_hz=[440.0, 550.0, 660.0], power_dbfs=-18),
+        FmTone(104.3e6, audio_hz=[349.2, 440.0, 523.3], power_dbfs=-28),
+        AmTone(121.5e6, audio_hz=800.0, mod_index=0.6, power_dbfs=-30),
+        FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
+        OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
+        Tone(7.1e6, power_dbfs=-30),
+    ]

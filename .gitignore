@@ -1,0 +1,36 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Recordings and outputs: large; never commit
+recordings/
+out/
+*.sigmf-data
+*.sigmf-meta
+*.sigmf
+*.cu8
+*.cs8
+*.cs16
+*.cf32
+*.fc32
+*.cfile
+*.raw
+*.wav
+*.png
+!docs/**/*.png
+
+# ...except the tiny synthetic fixtures used by tests and examples
+!data/samples/*.sigmf-data
+!data/samples/*.sigmf-meta
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

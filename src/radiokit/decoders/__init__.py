@@ -1,0 +1,26 @@
+"""Decoder plugins: IQ in, :class:`Detection` objects out.
+
+Use :func:`available_decoders` to list them and :func:`create_decoder` to instantiate one.
+"""
+
+from radiokit.decoders.base import (
+    ENTRY_POINT_GROUP,
+    Decoder,
+    Detection,
+    available_decoders,
+    create_decoder,
+    get_decoder,
+    register_decoder,
+)
+from radiokit.decoders.ook import OokDecoder
+
+__all__ = [
+    "ENTRY_POINT_GROUP",
+    "Decoder",
+    "Detection",
+    "OokDecoder",
+    "available_decoders",
+    "create_decoder",
+    "get_decoder",
+    "register_decoder",
+]

@@ -1,0 +1,52 @@
+# Built-in presets. Add your own in ~/.config/radiokit/presets.toml (same format; a preset
+# with the same name overrides the built-in one), or point RADIOKIT_PRESETS at a file.
+#
+# Frequencies/rates may be numbers (Hz) or strings like "100.1M", "2.4M", "433.92MHz".
+
+[fm_broadcast]
+description = "FM broadcast (88-108 MHz), mono WBFM, 50 µs de-emphasis (Europe/most of the world)"
+radio = { center_freq = "100.1M", sample_rate = "2.4M", gain = "auto" }
+demod = { mode = "wbfm", deemphasis_us = 50 }
+
+[fm_broadcast_us]
+description = "FM broadcast, 75 µs de-emphasis (Americas, South Korea)"
+radio = { center_freq = "100.1M", sample_rate = "2.4M", gain = "auto" }
+demod = { mode = "wbfm", deemphasis_us = 75 }
+
+[airband]
+description = "VHF aviation voice, AM, 118-137 MHz (121.5 MHz = guard/emergency)"
+radio = { center_freq = "121.5M", sample_rate = "1.024M", gain = 40, lo_offset_hz = "200k" }
+demod = { mode = "am", bandwidth_hz = "10k", squelch_db = -60 }
+notes = "Offset tuning keeps the DC spike out of the 8.33/25 kHz channel."
+
+[noaa_apt_137]
+description = "137 MHz weather-satellite band, wide FM (~34 kHz), 1.024 MS/s"
+radio = { center_freq = "137.1M", sample_rate = "1.024M", gain = 40, lo_offset_hz = "250k" }
+demod = { mode = "nbfm", bandwidth_hz = "40k", deemphasis_us = 0 }
+notes = """NOAA ended NOAA-15/18/19 operations (and so APT broadcasts) in 2025. The preset is kept
+for 137 MHz band work: Meteor-M LRPT (137.1/137.9 MHz) needs a QPSK decoder (future work).
+Use a V-dipole or QFH antenna; record the IQ and decode offline."""
+
+[ism_433]
+description = "433.92 MHz ISM band: OOK/ASK sensors, remotes (example decoder: ook)"
+radio = { center_freq = "433.92M", sample_rate = "1.024M", gain = 40, lo_offset_hz = "300k" }
+decoder = "ook"
+decoder_options = { bandwidth_hz = 200e3 }
+notes = "Offset tuning moves the DC spike 300 kHz away; the decoder's channel filter removes it."
+
+[adsb_1090]
+description = "ADS-B / Mode S at 1090 MHz, 2 MS/s (record now; decoder is future work)"
+radio = { center_freq = "1090M", sample_rate = "2M", gain = 49.6 }
+notes = "Mode S PPM chips are 0.5 µs, so 2 MS/s gives exactly one sample per chip."
+
+[hf_direct]
+description = "HF via direct sampling (Q branch), 40 m amateur band, LSB"
+radio = { center_freq = "7.1M", sample_rate = "2.048M", direct_sampling = 2, gain = "auto" }
+demod = { mode = "lsb" }
+notes = """Direct sampling bypasses the R820T2: tuner gain has no effect, sensitivity is modest,
+and strong broadcast stations can alias. A long wire + 24 MHz low-pass filter helps."""
+
+[ham_2m_nbfm]
+description = "2 m amateur FM simplex calling frequency (146.52 MHz, IARU R2), NBFM"
+radio = { center_freq = "146.52M", sample_rate = "1.024M", gain = 35, lo_offset_hz = "200k" }
+demod = { mode = "nbfm", bandwidth_hz = "12.5k", squelch_db = -55 }
