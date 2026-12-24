@@ -21,6 +21,7 @@ from starlette.types import Scope
 
 from radiokit import __version__
 from radiokit.config.presets import load_presets
+from radiokit.server.bands import band_options
 from radiokit.server.config import (
     FFT_SIZES,
     MAX_ROWS_PER_S,
@@ -36,11 +37,14 @@ from radiokit.server.protocol import (
     Ack,
     CancelDecoding,
     Center,
+    ClearScan,
     DecodeRecording,
     EngineCommand,
     Listen,
+    ListenToChannel,
     PassCommand,
     Playback,
+    Scan,
     SetAutoRecord,
     SetBiasTee,
     SetGain,
@@ -113,6 +117,7 @@ def _hello() -> str:
             "sstv_modes": mode_choices(),
             "sample_rates": rate_options(),
             "fft_sizes": FFT_SIZES,
+            "scanner": band_options(),
             "rows_per_s": [MIN_ROWS_PER_S, MAX_ROWS_PER_S],
         }
     )
@@ -144,6 +149,12 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
             return engine.set_playback(cmd.paused, cmd.position_s)
         case Track():
             return engine.start_tracking() if cmd.on else engine.stop_tracking()
+        case Scan():
+            return engine.start_scanning(cmd.settings) if cmd.settings else engine.stop_scanning()
+        case ListenToChannel():
+            return engine.listen_to_channel(cmd.freq)
+        case ClearScan():
+            return engine.clear_scan()
 
 
 def _add_recordings_api(app: FastAPI, engine: Engine) -> None:

@@ -9,16 +9,19 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
 pytest.importorskip("fastapi", reason="needs the 'ui' extra")
 
+from radiokit.server.bands import ScanSettings
 from radiokit.server.config import SourceConfig
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
+from radiokit.server.scanner import ScanService
 from radiokit.sources.file import read_recording_info
 from radiokit.sources.rtlsdr import RtlSdrSource
 from test_server_engine import Recorder, decode, wait_for
@@ -174,6 +177,43 @@ def test_a_refused_setting_does_not_stop_reception(engine: Engine, out: Recorder
         engine._submit(lambda: engine._adjust(impossible)).result(15)
     time.sleep(1)
     healthy(out)
+
+
+class ScanRecorder(Recorder):
+    """Also keeps the latest results of a scan."""
+
+    scan: dict[str, Any]
+
+    def on_scan(self, state: dict[str, Any]) -> None:
+        self.scan = state
+
+
+def test_scanning(tmp_path: Path) -> None:
+    out = ScanRecorder()
+    library = RecordingLibrary(tmp_path)
+    engine = Engine(
+        out, config=CONFIG, receiver=RECEIVER, library=library, scanner=ScanService(out)
+    )
+    engine.launch()
+    try:
+        engine.start(CONFIG, RECEIVER).result(15)
+        for band in ("airband", "fm"):
+            engine.start_scanning(ScanSettings(band=band)).result(15)
+            time.sleep(6)
+            assert out.scan["band"]["id"] == band
+            assert out.scan["looks"] >= 2
+            assert out.scan["interval_s"] < 2, "one sweep takes too long"
+            assert out.stats[-1]["dropped_samples"] == 0
+            assert not out.states[-1]["tuner"]["bias_tee"]
+        engine.stop_scanning().result(15)
+        assert not out.states[-1]["scanning"]
+        assert out.states[-1]["source"]["center_freq"] == CONFIG.center_freq
+        assert out.states[-1]["tuner"]["gain_db"] == pytest.approx(20, abs=2)
+        out.rows.clear()
+        wait_for(lambda: len(out.rows) > 5)
+        healthy(out)
+    finally:
+        engine.close()
 
 
 def test_the_dongle_is_free_after_closing(out: Recorder, tmp_path: Path) -> None:

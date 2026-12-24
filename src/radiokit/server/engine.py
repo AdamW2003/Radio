@@ -19,7 +19,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Generator
 from concurrent.futures import Future
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Protocol
 
 import numpy as np
@@ -29,6 +29,7 @@ from radiokit.adsb.demod import SAMPLE_RATE as ADSB_RATE
 from radiokit.device import TUNER_FREQ_RANGE, LibrtlsdrUnavailableError
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.aircraft import AircraftService, Tracking, is_adsb
+from radiokit.server.bands import SCAN_RATE, ScanPlan, ScanSettings, make_band, make_plan
 from radiokit.server.config import (
     ADSB_GAIN_DB,
     BLOCK_S,
@@ -50,6 +51,7 @@ from radiokit.server.receiver import (
 )
 from radiokit.server.recorder import Recording
 from radiokit.server.recordings import RecordingLibrary, receiver_from_recording
+from radiokit.server.scanner import Hopper, Scanning, ScanService
 from radiokit.server.spectrum import RowMaker
 from radiokit.server.sstv import SstvService, StreamOrigin
 from radiokit.server.workers import BlockWorker, IqBlock
@@ -107,8 +109,27 @@ def _explain_open_failure(exc: Exception) -> EngineError:
     return EngineError(code, str(exc))
 
 
-#: Source, receiver and whether the radio was running.
-_Before = tuple[SourceConfig, ReceiverSettings, bool]
+@dataclass(frozen=True)
+class _Before:
+    """What the radio did, so that it can go back to it."""
+
+    config: SourceConfig
+    receiver: ReceiverSettings
+    running: bool
+    #: It was scanning.
+    plan: ScanPlan | None = None
+
+
+@dataclass(frozen=True)
+class _Job:
+    """Something the radio does for a tab of its own, until it is stopped or used otherwise.
+
+    It lasts while a pass interrupts it. Going from one job to another keeps ``before``.
+    """
+
+    kind: Literal["tracking", "scanning"]
+    before: _Before
+
 
 #: How passes are recorded: enough band for one channel, away from the DC spike. 7 GB per hour.
 _PASS_RATE = 1.024e6
@@ -126,6 +147,7 @@ class Engine:
         library: The recordings folder.
         sstv: Decodes pictures from the same blocks, if given.
         aircraft: Decodes ADS-B from the same blocks, if given.
+        scanner: Finds out which frequencies of a band are in use, if given.
     """
 
     def __init__(
@@ -137,11 +159,13 @@ class Engine:
         library: RecordingLibrary | None = None,
         sstv: SstvService | None = None,
         aircraft: AircraftService | None = None,
+        scanner: ScanService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
         self.sstv = sstv
         self.aircraft = aircraft
+        self.scanner = scanner
         self._factory = source_factory
         self._commands: queue.Queue[tuple[Callable[[], None], Future[None]]] = queue.Queue(
             _MAX_COMMANDS
@@ -174,8 +198,9 @@ class Engine:
         self._recordings_rev = 0  # tells browsers when to fetch the list again
         # The recording of a pass, the settings it was made with, and those from before it.
         self._pass: tuple[Recording | None, SourceConfig, _Before] | None = None
-        # While tracking aircraft, also while a pass interrupts it: what to go back to.
-        self._tracking: _Before | None = None
+        self._job: _Job | None = None
+        self._hopper: Hopper | None = None  # while scanning, but not while a pass interrupts it
+        self._scan_gains: dict[str, float | Literal["auto"]] = {}  # as set by the user, per band
         # What to go back to after playing a recording.
         self._live = (self._config, self._receiver.settings)
 
@@ -188,6 +213,8 @@ class Engine:
             self.sstv.launch()
         if self.aircraft is not None:
             self.aircraft.launch()
+        if self.scanner is not None:
+            self.scanner.launch()
         self._thread.start()
 
     def close(self, timeout: float = 8.0) -> None:
@@ -209,6 +236,8 @@ class Engine:
             self.sstv.close()
         if self.aircraft is not None:
             self.aircraft.close()
+        if self.scanner is not None:
+            self.scanner.close()
 
     # -- commands (any thread) -----------------------------------------------------------------
     def _submit(self, fn: Callable[[], None]) -> Future[None]:
@@ -292,7 +321,27 @@ class Engine:
 
     def stop_tracking(self) -> Future[None]:
         """Go back to what was received before :meth:`start_tracking`."""
-        return self._submit(self._stop_tracking)
+        return self._submit(lambda: self._stop_job("tracking"))
+
+    def start_scanning(self, settings: ScanSettings) -> Future[None]:
+        """Look at one part of a band after the other, until :meth:`stop_scanning`.
+
+        While the band is being scanned already, this changes the sensitivity. Uses the source that
+        is chosen. Refused during a recording, or the playback of one.
+        """
+        return self._submit(lambda: self._start_scanning(settings))
+
+    def stop_scanning(self) -> Future[None]:
+        """Go back to what was received before :meth:`start_scanning`."""
+        return self._submit(lambda: self._stop_job("scanning"))
+
+    def clear_scan(self) -> Future[None]:
+        """Forget what the scanner has heard."""
+        return self._submit(lambda: self.scanner.clear() if self.scanner is not None else None)
+
+    def listen_to_channel(self, freq: float) -> Future[None]:
+        """Receive a frequency in the band last scanned, the way that is usual there."""
+        return self._submit(lambda: self._listen_to_channel(freq))
 
     @property
     def receiving(self) -> SourceKind | None:
@@ -374,7 +423,20 @@ class Engine:
             center_freq=source.block_center_freq,
             sample_rate=source.sample_rate,
             epoch=self._epoch,
+            scanning=self._hopper is not None,
         )
+        if self._hopper is not None:
+            self._audio.offer(block)  # becomes silence, which keeps the players going
+            self._scan(self._hopper, source, block)
+        else:
+            self._offer(block)
+        now = time.monotonic()
+        if now >= self._next_stats and self._source is source:
+            self._next_stats = now + _STATS_INTERVAL_S
+            self._publish_stats(source, now)
+
+    def _offer(self, block: IqBlock) -> None:
+        """Hand a block to everyone who may want it."""
         if self._recording is not None:
             self._recording.offer_iq(block)
         self._audio.offer(block)
@@ -383,10 +445,35 @@ class Engine:
         if self.aircraft is not None:
             self.aircraft.offer(block)
         self._spectrum.offer(block)
-        now = time.monotonic()
-        if now >= self._next_stats:
-            self._next_stats = now + _STATS_INTERVAL_S
-            self._publish_stats(source, now)
+
+    def _scan(self, hopper: Hopper, source: SampleSource, block: IqBlock) -> None:
+        """Hand a block to the scanner, and go on to the next slice when it is time."""
+        assert self.scanner is not None and isinstance(source, TunableSource)
+        wanted, hop = hopper.take(block)
+        if wanted is not None:
+            self.scanner.offer(wanted)
+        if not hop:
+            return
+        try:
+            source.tune(hopper.target)
+        except Exception as exc:
+            log.warning("the radio refused a frequency while scanning: %s", exc)
+            self._end_failed_scan(exc)
+
+    def _end_failed_scan(self, exc: Exception) -> None:
+        """The dongle refused a frequency, or is gone. Opening it again tells which."""
+        assert self._job is not None and self.scanner is not None
+        before, self._job = self._job.before, None
+        try:
+            self._open(self._live_part(before.config), before.receiver)
+        except EngineError as error:
+            if error.code == "no_device":
+                self._fail(EngineError("device_lost", str(exc)))
+            return
+        self.scanner.set_problem(f"The radio refused a frequency: {exc}")
+        if not before.running:
+            self._restore(before)
+            self._publish_state()
 
     def _check_unlocked(self, what: str) -> None:
         if self._recording is not None and self._recording.iq:
@@ -397,12 +484,18 @@ class Engine:
     def _start(self, config: SourceConfig, receiver: ReceiverSettings | None) -> None:
         self._check_unlocked("The radio")
         if config.kind == "recording":
-            self._abandon_tracking()  # "Back to the dongle" then leads to what was there before
-        elif config.kind != self._config.kind or not is_adsb(
-            config.center_freq, config.sample_rate
-        ):
-            self._tracking = None
+            self._abandon_job()  # "Back to the dongle" then leads to what was there before
+        elif config.kind != self._config.kind or not self._still_tracking(config):
+            self._job = None
         self._open(config, receiver)
+
+    def _still_tracking(self, config: SourceConfig) -> bool:
+        """Whether tracking aircraft would go on with these settings."""
+        return (
+            self._job is not None
+            and self._job.kind == "tracking"
+            and is_adsb(config.center_freq, config.sample_rate)
+        )
 
     def _find_recording(
         self, config: SourceConfig, receiver: ReceiverSettings | None
@@ -425,7 +518,13 @@ class Engine:
             raise EngineError("unplayable", f"This recording can't be played: {exc}") from exc
         return config, receiver
 
-    def _open(self, config: SourceConfig, receiver: ReceiverSettings | None = None) -> None:
+    def _open(
+        self,
+        config: SourceConfig,
+        receiver: ReceiverSettings | None = None,
+        plan: ScanPlan | None = None,
+    ) -> None:
+        """Replace the source. With a ``plan``, scan with it; the receiver then has to wait."""
         old = self._config
         if config.kind == "recording":
             config, receiver = self._find_recording(config, receiver)
@@ -446,7 +545,9 @@ class Engine:
         self._release()
         self._bias_tee = False
         wanted = receiver or self._receiver.settings
-        if not channel_fits(wanted.freq, wanted.bandwidth, config.center_freq, config.sample_rate):
+        if plan is None and not channel_fits(
+            wanted.freq, wanted.bandwidth, config.center_freq, config.sample_rate
+        ):
             center = place_center(wanted.freq, wanted.bandwidth, config.sample_rate)
             self._check_center(config, center)
             config = config.model_copy(update={"center_freq": center})
@@ -471,6 +572,9 @@ class Engine:
             self._fail(error)
             raise error from exc
         self._source = source
+        if plan is not None and self.scanner is not None:
+            self._hopper = Hopper(plan, source.sample_rate)
+            self.scanner.begin(plan, config.kind)
         self._announce_origin(source)
         self._begin_stream(source)
         self._publish_state()
@@ -517,7 +621,7 @@ class Engine:
         self._release()
         self._bias_tee = False
         self._error = None
-        self._abandon_tracking()
+        self._abandon_job()
         self._publish_state()
 
     @staticmethod
@@ -541,7 +645,8 @@ class Engine:
             raise
         except Exception as exc:
             log.warning("the radio refused a setting: %s", exc)
-            self._open(self._config)  # raises, and reports, if the dongle is really gone
+            plan = self._hopper.plan if self._hopper is not None else None
+            self._open(self._config, plan=plan)  # raises, and reports, if the dongle is really gone
             raise EngineError("rejected", f"The radio refused that setting: {exc}") from exc
 
     def _move_hardware(self, center_freq: float) -> None:
@@ -557,10 +662,11 @@ class Engine:
 
         self._adjust(move)
         self._config = self._config.model_copy(update={"center_freq": center_freq})
-        if not is_adsb(center_freq, self._config.sample_rate):
-            self._tracking = None
+        if not self._still_tracking(self._config):
+            self._job = None
 
     def _set_receiver(self, settings: ReceiverSettings) -> None:
+        self._leave_scan()
         config = self._config
         freq, bandwidth, rate = settings.freq, settings.bandwidth, config.sample_rate
         if not channel_fits(freq, bandwidth, config.center_freq, rate):
@@ -574,6 +680,7 @@ class Engine:
         self._publish_state()
 
     def _set_center(self, center_freq: float) -> None:
+        self._leave_scan()
         config, settings = self._config, self._receiver.settings
         self._move_hardware(center_freq)
         if not channel_fits(settings.freq, settings.bandwidth, center_freq, config.sample_rate):
@@ -594,6 +701,8 @@ class Engine:
             gain = min(tuner.valid_gains_db, key=lambda g: abs(g - float(gain)))
         self._adjust(lambda _: tuner.set_gain(gain))
         self._config = self._config.model_copy(update={"gain": gain})
+        if self._hopper is not None:
+            self._scan_gains[self._hopper.plan.band.id] = gain
         self._publish_state()
 
     def _set_ppm(self, ppm: int) -> None:
@@ -604,6 +713,11 @@ class Engine:
             tuner = self._tuner()
             self._adjust(lambda _: tuner.set_ppm(ppm))
         self._config = self._config.model_copy(update={"ppm": ppm})
+        if self._job is not None and self._job.before.config.kind == "rtlsdr":
+            # It belongs to the dongle, not to what is received with it.
+            before = self._job.before
+            config = before.config.model_copy(update={"ppm": ppm})
+            self._job = replace(self._job, before=replace(before, config=config))
         self._publish_state()
 
     def _set_bias_tee(self, on: bool, confirmed: bool) -> None:
@@ -625,6 +739,8 @@ class Engine:
             raise EngineError("invalid", "A recording is already running.")
         if source is None or self._stream is None:
             raise EngineError("invalid", "Start the radio before recording.")
+        if self._hopper is not None:
+            raise EngineError("invalid", "The radio is scanning. Stop scanning to record.")
         if iq and self._config.kind == "recording":
             raise EngineError(
                 "invalid", "This IQ is already a recording. You can record its audio."
@@ -651,9 +767,9 @@ class Engine:
             raise EngineError("invalid", "Another recording is running.")
         if self._source is not None and self._config.kind == "recording":
             raise EngineError("invalid", "A recording is being played.")
-        running = self._source is not None
-        before = (self._config, self._receiver.settings, running)
-        config = self._live[0] if self._config.kind == "recording" else self._config
+        before = self._now()
+        running = before.running
+        config = self._live_part(self._config)
         settings = ReceiverSettings(freq=freq, mode="nbfm", bandwidth_hz=_PASS_BANDWIDTH_HZ)
         config = config.model_copy(
             update={
@@ -682,9 +798,18 @@ class Engine:
         # Leave the radio alone if someone has used it for something else meanwhile.
         if self._source is not None and self._config == config and self._recording is None:
             self._restore(before)
-        elif not self._receives_adsb:
-            self._tracking = None
+        elif not self._receives_adsb and self._hopper is None:
+            self._job = None
         self._publish_state()
+
+    def _now(self) -> _Before:
+        """What the radio is doing."""
+        plan = self._hopper.plan if self._hopper is not None else None
+        return _Before(self._config, self._receiver.settings, self._source is not None, plan)
+
+    def _live_part(self, config: SourceConfig) -> SourceConfig:
+        """The settings themselves or, for a recording, those of the radio from before it."""
+        return self._live[0] if config.kind == "recording" else config
 
     @property
     def _receives_adsb(self) -> bool:
@@ -692,24 +817,26 @@ class Engine:
             self._config.center_freq, self._config.sample_rate
         )
 
-    def _start_tracking(self) -> None:
-        if self.aircraft is None:
-            raise EngineError("invalid", "Tracking aircraft is not available.")
+    def _check_free(self, job: str) -> None:
+        """Refuse a job during a recording, or the playback of one."""
         if self._recording is not None:
-            message = "A recording is running. Stop it first: tracking aircraft retunes the radio."
+            message = f"A recording is running. Stop it first: {job} retunes the radio."
             if self._pass is not None:
-                message = "A space station pass is being recorded. Start tracking when it is over."
+                message = f"A space station pass is being recorded. Start {job} when it is over."
             raise EngineError("locked", message)
         if self._source is not None and self._config.kind == "recording":
             raise EngineError(
-                "invalid", "A recording is being played. Go back to the radio to track aircraft."
+                "invalid", f"A recording is being played. Go back to the radio to start {job}."
             )
-        if self._tracking is not None or self._receives_adsb:
+
+    def _start_tracking(self) -> None:
+        if self.aircraft is None:
+            raise EngineError("invalid", "Tracking aircraft is not available.")
+        self._check_free("tracking")
+        if self._receives_adsb or (self._job is not None and self._job.kind == "tracking"):
             return
-        running = self._source is not None
-        before = (self._config, self._receiver.settings, running)
-        config = self._live[0] if self._config.kind == "recording" else self._config
-        config = config.model_copy(
+        before = self._job.before if self._job is not None else self._now()
+        config = self._live_part(self._config).model_copy(
             update={
                 "center_freq": ADSB_HZ,
                 "sample_rate": ADSB_RATE,
@@ -717,42 +844,96 @@ class Engine:
                 "direct_sampling": 0,
             }
         )
-        self._tracking = before
+        self._job = _Job("tracking", before)
         # There is nothing to listen to, but without a receiver on this frequency the old one
         # would stay, and the hardware would be moved to where that is.
         self._open(config, ReceiverSettings(freq=ADSB_HZ, mode="am"))
 
-    def _stop_tracking(self) -> None:
-        if self._tracking is None:
+    def _start_scanning(self, settings: ScanSettings) -> None:
+        if self.scanner is None:
+            raise EngineError("invalid", "Scanning is not available.")
+        self._check_free("scanning")
+        plan = make_plan(make_band(settings))
+        self.scanner.set_threshold(settings.threshold_db)
+        if self._hopper is not None and self._hopper.plan == plan:
             return
-        before = self._tracking
+        before = self._job.before if self._job is not None else self._now()
+        config = self._live_part(self._config).model_copy(
+            update={
+                "center_freq": plan.slices[0].center_hz,
+                "sample_rate": SCAN_RATE,
+                "gain": self._scan_gains.get(plan.band.id, plan.band.gain_db),
+                "direct_sampling": 0,
+            }
+        )
+        self._job = _Job("scanning", before)
+        self._open(config, before.receiver, plan)
+
+    def _listen_to_channel(self, freq: float) -> None:
+        band = self.scanner.band if self.scanner is not None else None
+        if band is None or not band.start_hz - 1 <= freq <= band.stop_hz + 1:
+            raise EngineError("invalid", "That frequency isn't in the band that was scanned.")
+        settings = ReceiverSettings(
+            freq=freq,
+            mode=band.mode,
+            bandwidth_hz=band.bandwidth_hz,
+            deemphasis_us=self._receiver.settings.deemphasis_us,
+        )
+        config = self._live_part(self._config).model_copy(
+            update={
+                "center_freq": place_center(freq, band.bandwidth_hz, SCAN_RATE),
+                "sample_rate": SCAN_RATE,
+                "gain": self._scan_gains.get(band.id, band.gain_db),
+                "direct_sampling": 0,
+            }
+        )
+        self._start(config, settings)
+
+    def _stop_job(self, kind: Literal["tracking", "scanning"]) -> None:
+        if self._job is None or self._job.kind != kind:
+            return
+        before = self._job.before
         if self._pass is not None:  # the pass goes on, and then the radio goes back
             recording, config, _ = self._pass
             self._pass = (recording, config, before)
-            self._tracking = None
+            self._job = None
         else:
             self._check_unlocked("The radio")
-            self._tracking = None
+            self._job = None
             self._restore(before)
         self._publish_state()
 
-    def _abandon_tracking(self) -> None:
+    def _abandon_job(self) -> None:
         """The radio stops or is wanted elsewhere: put the old settings back, without using them."""
-        if self._tracking is not None:
-            (self._config, self._receiver.settings, _), self._tracking = self._tracking, None
+        if self._job is not None:
+            before, self._job = self._job.before, None
+            self._config, self._receiver.settings = before.config, before.receiver
+
+    def _leave_scan(self) -> None:
+        """The radio is wanted for something else, relative to what it did before scanning."""
+        if self._hopper is None or self._job is None:
+            return
+        before, self._job = self._job.before, None
+        self._open(self._live_part(before.config), before.receiver)
 
     def _tracking_status(self) -> Tracking:
         if self._receives_adsb:
             return "playback" if self._config.kind == "recording" else "live"
-        return "stopped" if self._tracking is None else "paused"
+        paused = self._job is not None and self._job.kind == "tracking"
+        return "paused" if paused else "stopped"
+
+    def _scanning_status(self) -> Scanning:
+        if self._hopper is not None:
+            return "scanning"
+        paused = self._job is not None and self._job.kind == "scanning"
+        return "paused" if paused else "stopped"
 
     def _restore(self, before: _Before) -> None:
-        config, receiver, running = before
-        if running:
-            self._open(config, receiver)
+        if before.running:
+            self._open(before.config, before.receiver, before.plan)
         else:
             self._stop()
-            self._config, self._receiver.settings = config, receiver
+            self._config, self._receiver.settings = before.config, before.receiver
 
     def _end_recording(self, problem: str | None = None) -> None:
         """Stop feeding the recording and let it complete its files. Doesn't wait."""
@@ -806,11 +987,12 @@ class Engine:
         self._release()
         self._bias_tee = False
         self._error = error
-        self._abandon_tracking()
+        self._abandon_job()
         self._publish_state()
 
     def _release(self) -> None:
         """Close stream and source. Never raises."""
+        self._hopper = None
         if self._source is not None:
             self._announce_end()
         stream, self._stream = self._stream, None
@@ -829,7 +1011,7 @@ class Engine:
 
     def _make_audio(self, block: IqBlock) -> None:  # audio thread
         chunk = self._receiver.process(block)
-        if self._tracking is not None and is_adsb(block.center_freq, block.sample_rate):
+        if self._job is not None and is_adsb(block.center_freq, block.sample_rate):
             # Nobody chose to listen to this, and it is only noise.
             chunk = replace(chunk, samples=np.zeros_like(chunk.samples))
         if chunk.samples.size:
@@ -856,17 +1038,23 @@ class Engine:
 
     def _publish_state(self) -> None:
         source, recording = self._source, self._recording
+        tracking = self._job is not None and self._job.kind == "tracking"
         if self.aircraft is not None:
-            self.aircraft.set_status(self._tracking_status(), self._tracking is not None)
+            self.aircraft.set_status(self._tracking_status(), tracking)
+        if self.scanner is not None:
+            self.scanner.set_status(self._scanning_status())
+        config = self._config
+        if self._hopper is not None and self._job is not None:
+            # Where the tuner is changes all the time. What counts is what it goes back to.
+            config = self._live_part(self._job.before.config)
         self._listener.on_state(
             {
                 "type": "state",
                 "running": source is not None,
-                "source": self._config.model_dump(),
+                "scanning": self._hopper is not None,
+                "source": config.model_dump(),
                 # The live source to return to after playing a recording.
-                "live": (
-                    self._live[0] if self._config.kind == "recording" else self._config
-                ).model_dump(),
+                "live": (self._live[0] if config.kind == "recording" else config).model_dump(),
                 "receiver": {
                     **self._receiver.settings.model_dump(),
                     "bandwidth_hz": self._receiver.settings.bandwidth,

@@ -161,7 +161,7 @@ class Receiver:
     * **Mode, bandwidth and de-emphasis** need new filters. The new demodulator is warmed up on
       the signal just heard and cross-faded in over one block.
     * **Time never slips:** lost samples, and blocks received while the hardware was tuned
-      elsewhere, become silence of the same length.
+      elsewhere or scanning, become silence of the same length.
     """
 
     def __init__(self, settings: ReceiverSettings) -> None:
@@ -197,7 +197,9 @@ class Receiver:
             self._recent.clear()
 
         offset = settings.freq - block.center_freq
-        fits = channel_fits(settings.freq, settings.bandwidth, block.center_freq, block.sample_rate)
+        fits = not block.scanning and channel_fits(
+            settings.freq, settings.bandwidth, block.center_freq, block.sample_rate
+        )
         demod = self._demod
         if not fits:
             parts.append(self._silence(block.samples.size, block.sample_rate))

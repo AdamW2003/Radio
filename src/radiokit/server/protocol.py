@@ -3,7 +3,11 @@
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
 ``state``, ``sstv`` and ``passes`` (on every change), ``stats`` (twice a second), ``meter`` (ten
-times a second) and ``aircraft`` (at most once a second, when it has changed).
+times a second), ``aircraft`` (at most once a second, when it has changed) and ``scan`` (at most
+twice a second, when it has changed).
+
+While the radio scans a band, ``state`` has ``scanning: true``. Its other settings then are those
+that the radio goes back to: the frequency of the tuner changes several times a second.
 
 The ``aircraft`` message is the whole picture of the traffic, not a change to the last one. Unknown
 values are ``null``, never 0::
@@ -25,6 +29,30 @@ values are ``null``, never 0::
       stale                 nothing heard for 15 s; after 60 s it leaves the list
       distance_km, bearing_deg   from the stored location
       trail                 up to 60 earlier positions, [latitude, longitude], oldest first
+
+The ``scan`` message has everything known about the band scanned last. A *look* is a short
+measurement at one part of the band. Nothing is known about the time between two looks, so
+``heard`` out of ``looks`` is not the share of time that a channel is in use::
+
+    status        "scanning"; "paused": a space station pass has the radio; "stopped"
+    problem       why scanning ended by itself, or null
+    source        "rtlsdr" or "simulated": where the results were received
+    threshold_db  sensitivity: signals this far above the noise count
+    time          when the results were right, in seconds since 1970; null without any
+    interval_s    measured seconds from one look at a frequency to the next, or null
+    looks         looks so far at the part of the band seen most often
+    band          null before the first scan, or
+      id, label, start_hz, stop_hz, mode, bandwidth_hz, step_hz
+      continuous            the band fits into one look: it is watched without a pause
+    channels      a list by frequency, of at most 300; the least heard are left out
+      freq                  the carrier: what to tune to, Hz (not the name of an 8.33 kHz channel)
+      looks, heard          how often it was looked at since the list began, and was heard
+      level_db, peak_db     strongest bin in the latest look, and in any so far, dBFS
+      first_s, last_s       seconds from when it was first and last heard to ``time``
+      active                heard in the latest look
+      always                heard in at least 95% of 20 or more looks
+    spectrum      levels in dBFS at equal steps from start_hz to stop_hz, null where not seen yet
+      now, peak             latest and strongest so far
 
 **Binary frames** from the server start with a type byte. Everything is little-endian.
 
@@ -86,6 +114,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
+from radiokit.server.bands import ScanSettings
 from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
 
@@ -99,12 +128,15 @@ __all__ = [
     "Ack",
     "CancelDecoding",
     "Center",
+    "ClearScan",
     "Command",
     "DecodeRecording",
     "EngineCommand",
     "Listen",
+    "ListenToChannel",
     "PassCommand",
     "Playback",
+    "Scan",
     "SetAutoRecord",
     "SetBiasTee",
     "SetGain",
@@ -284,6 +316,30 @@ class Track(_Request):
     on: bool
 
 
+class Scan(_Request):
+    """Start scanning a band, which retunes the radio, or with ``null`` stop and go back.
+
+    Results are continued if the band is the same as last time. While it is being scanned already,
+    only the sensitivity changes.
+    """
+
+    cmd: Literal["scan"]
+    settings: ScanSettings | None
+
+
+class ListenToChannel(_Request):
+    """Stop scanning and receive this frequency with the mode and bandwidth of the band."""
+
+    cmd: Literal["scan_listen"]
+    freq: float = Field(ge=0, le=TUNER_FREQ_RANGE[1])
+
+
+class ClearScan(_Request):
+    """Forget what the scanner has heard."""
+
+    cmd: Literal["scan_clear"]
+
+
 class SetSstv(_Request):
     """Switch SSTV decoding on or off, or change its frequency or mode."""
 
@@ -331,6 +387,9 @@ EngineCommand = (
     | StopRecording
     | Playback
     | Track
+    | Scan
+    | ListenToChannel
+    | ClearScan
 )
 
 

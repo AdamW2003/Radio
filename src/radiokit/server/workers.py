@@ -10,9 +10,20 @@ from dataclasses import dataclass
 
 from radiokit.dsp.types import ComplexArray
 
-__all__ = ["BlockWorker", "IqBlock"]
+__all__ = ["BlockWorker", "IqBlock", "Look"]
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Look:
+    """Which part of a scan a block belongs to (see :mod:`radiokit.server.scanner`)."""
+
+    #: Counts the looks of one scan.
+    number: int
+    slice: int
+    first: bool
+    last: bool
 
 
 @dataclass(frozen=True)
@@ -28,6 +39,8 @@ class IqBlock:
         sample_rate: Samples per second.
         epoch: Changes whenever a source is (re)started; streams with different epochs are
             unrelated.
+        scanning: Received while scanning a band, so nobody has chosen this frequency.
+        look: The look it belongs to, if the scanner uses it.
     """
 
     samples: ComplexArray
@@ -35,6 +48,8 @@ class IqBlock:
     center_freq: float
     sample_rate: float
     epoch: int
+    scanning: bool = False
+    look: Look | None = None
 
     @property
     def end_index(self) -> int:
