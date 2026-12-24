@@ -59,7 +59,7 @@
   <strong>radiokit</strong>
 
   <form onsubmit={submit}>
-    <label for="freq">Frequency</label>
+    <label for="freq" class="hidden">Frequency</label>
     <input
       id="freq"
       class="num"
@@ -177,7 +177,7 @@
     grid-area: top;
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
     padding: 8px 12px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
@@ -196,7 +196,30 @@
     gap: 6px;
   }
 
-  label,
+  form {
+    position: relative;
+  }
+
+  /* For screen readers only: the number with its unit speaks for itself. */
+  .hidden {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  /* Below the field, where it doesn't push the other controls out of the window. */
+  #freq-error {
+    position: absolute;
+    z-index: 2;
+    top: calc(100% + 4px);
+    padding: 4px 8px;
+    background: var(--bad-bg);
+    border: 1px solid var(--bad);
+    border-radius: 4px;
+  }
+
   .unit,
   .sound {
     color: var(--muted);
@@ -213,11 +236,11 @@
   }
 
   .audio input {
-    width: 90px;
+    width: 80px;
   }
 
   .sound {
-    min-width: 13ch;
+    min-width: 12ch;
   }
 
   button[aria-pressed="true"] {

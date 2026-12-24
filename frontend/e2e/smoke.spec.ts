@@ -167,6 +167,13 @@ test("explains a missing dongle and offers the simulated radio", async ({ page }
 test("plays the station that is clicked, dragged to or typed", async ({ page }) => {
   await page.getByRole("button", { name: "Play" }).click();
   await expect(page.getByTestId("audio-status")).toContainText("Buffer ");
+  for (const text of ["104.8", "x"]) {
+    await frequency(page).fill(text); // also while the Tune button or a complaint is shown
+    if (text === "x") await page.keyboard.press("Enter");
+    const last = (await page.getByRole("button", { name: "Shortcuts" }).boundingBox())!;
+    expect(last.x + last.width).toBeLessThanOrEqual(1280);
+  }
+  await page.keyboard.press("Escape");
   await expect.poll(async () => isStation(await heard(page), S100_1)).toBe(true);
 
   // Center is 100.35 MHz, so 99.5 MHz is 0.85 MHz to the left. Click slightly off: it snaps.
