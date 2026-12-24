@@ -1,3 +1,4 @@
+import { readFile, stat } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 /** Fraction of the waterfall's pixels that are neither background nor near-black. */
@@ -60,6 +61,9 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(tapAudio);
   await page.goto("/");
   await expect(page.getByRole("status")).toHaveText("Connected");
+  if (await page.getByTestId("playback").isVisible()) {
+    await page.getByRole("button", { name: /^Back to/ }).click(); // an earlier test failed
+  }
   await page.getByLabel("Preset").selectOption("fm_broadcast");
   await expect(frequency(page)).toHaveValue("100.100");
   // The picture follows when the first rows of the new band arrive: 0.25 MHz left of center.
@@ -233,4 +237,120 @@ test("offers tuner controls only with a dongle", async ({ page }) => {
   await expect(page.getByLabel("Automatic gain")).toBeDisabled();
   await expect(page.getByLabel("Correction")).toBeDisabled();
   await expect(page.getByRole("button", { name: "Off", exact: true })).toBeDisabled();
+});
+
+/** Remove what an earlier, failed run may have left in the tests' own folder. */
+const clearRecordings = (page: Page) =>
+  page.evaluate(async () => {
+    const { recordings } = await (await fetch("/api/recordings")).json();
+    for (const { id } of recordings) {
+      await fetch(`/api/recordings/${encodeURIComponent(id)}`, { method: "DELETE" });
+    }
+  });
+
+/** Record for a moment with the button and wait until it is saved. */
+async function record(page: Page, what: "both" | "iq" | "audio", seconds: number) {
+  await page.getByLabel("What to record").selectOption(what);
+  await page.getByRole("button", { name: "Record", exact: true }).click();
+  const time = page.getByTestId("recorded");
+  await expect(time).toHaveText(`00:0${seconds}`, { timeout: seconds * 1000 + 4000 });
+  await page.getByRole("button", { name: "Stop recording" }).click();
+  await expect(page.getByTestId("recording")).toBeHidden();
+}
+
+/** Delete everything in the list, confirming each time. */
+async function deleteAll(page: Page) {
+  const buttons = page.getByRole("dialog", { name: "Recordings" }).getByRole("button", { name: /^Delete/ });
+  for (let left = await buttons.count(); left > 0; left--) {
+    await buttons.first().click();
+    const confirm = page.getByRole("dialog", { name: /Delete this/ });
+    await expect(confirm).toContainText("can't be undone");
+    await confirm.getByRole("button", { name: "Delete" }).click();
+    await expect(buttons).toHaveCount(left - 1);
+  }
+}
+
+test("locks the hardware while recording IQ, then plays it back", async ({ page }) => {
+  await clearRecordings(page);
+  await page.getByRole("button", { name: "Record", exact: true }).click();
+  const bar = page.getByTestId("recording");
+  await expect(bar).toContainText("Recording IQ and audio");
+  await expect(bar).toContainText("free on disk");
+  await expect(page.getByTestId("lock")).toBeVisible();
+  for (const name of ["Source", "Preset", "Sample rate", "Center"]) {
+    await expect(page.getByLabel(name)).toBeDisabled();
+  }
+  await frequency(page).fill("99.5"); // inside the band
+  await page.keyboard.press("Enter");
+  await expect(frequency(page)).toHaveValue("99.500");
+  await frequency(page).fill("104.3"); // outside
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("outside the band being recorded");
+  await expect(frequency(page)).toHaveValue("99.500");
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.locator("header strong").first().click();
+  await page.keyboard.press("s"); // must not cut the recording short
+  await expect(page.getByRole("alert")).toContainText("Stop the recording");
+  await expect(page.getByTestId("recorded")).toHaveText("00:04", { timeout: 8000 });
+  await page.keyboard.press("r");
+  await expect(bar).toBeHidden();
+  await expect(page.getByLabel("Center")).toBeEnabled();
+
+  await page.getByRole("button", { name: "Recordings" }).click();
+  const list = page.getByRole("dialog", { name: "Recordings" });
+  await expect(list.getByRole("row")).toHaveCount(3);
+  await list.getByRole("button", { name: /^Play .*\(iq\)/ }).click();
+  await expect(list).toBeHidden();
+  const playback = page.getByTestId("playback");
+  await expect(playback).toContainText("100.1MHz_wbfm_");
+  await expect(frequency(page)).toHaveValue("100.100"); // as when the recording was started
+  await expect(page.getByLabel("Center")).toBeDisabled();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(async () => isStation(await heard(page), S100_1)).toBe(true);
+  await frequency(page).fill("99.5");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => isStation(await heard(page), S99_5)).toBe(true);
+
+  await playback.getByRole("button", { name: "Pause" }).click();
+  await playback.getByLabel("Position in the recording").fill("2");
+  await expect(page.getByTestId("position")).toHaveText(/00:02 \/ 00:0\d/);
+  await playback.getByRole("button", { name: "Resume" }).click();
+  await expect.poll(() => brightPixels(page)).toBeGreaterThan(0.005);
+  await expect(playback.getByRole("button", { name: "Resume" })).toBeVisible(); // the end
+  await expect(page.getByTestId("underruns")).toBeHidden(); // pausing isn't a dropout
+  await page.getByRole("button", { name: "Stop audio" }).click();
+
+  await playback.getByRole("button", { name: /^Back to/ }).click();
+  await expect(playback).toBeHidden();
+  await expect(page.getByLabel("Source")).toHaveValue("simulated");
+  await expect(frequency(page)).toHaveValue("99.500"); // where the radio was left
+  await page.getByRole("button", { name: "Recordings" }).click();
+  await deleteAll(page);
+  await expect(list).toContainText("Nothing recorded yet");
+});
+
+test("plays, downloads and deletes an audio recording", async ({ page }) => {
+  await clearRecordings(page);
+  await record(page, "audio", 2);
+  await expect(page.getByLabel("Center")).toBeEnabled();
+  await page.getByRole("button", { name: "Recordings" }).click();
+  const list = page.getByRole("dialog", { name: "Recordings" });
+
+  const download = page.waitForEvent("download");
+  await list.getByRole("link", { name: /^Download .*\.wav/ }).click();
+  const path = await (await download).path();
+  expect((await stat(path)).size).toBeGreaterThan(2 * 96000);
+  expect((await readFile(path)).subarray(0, 4).toString()).toBe("RIFF");
+
+  await list.getByRole("button", { name: /^Play / }).click();
+  const audio = list.locator("audio");
+  await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThan(0.5);
+  await audio.evaluate((a: HTMLAudioElement) => (a.currentTime = 0.1)); // needs range requests
+  await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.seeking)).toBe(false);
+
+  await list.getByRole("button", { name: /^Delete/ }).click();
+  await page.keyboard.press("Enter"); // Cancel has the focus
+  await expect(list.getByRole("button", { name: /^Delete/ })).toHaveCount(1);
+  await deleteAll(page);
+  await expect(list).toContainText("Nothing recorded yet");
 });

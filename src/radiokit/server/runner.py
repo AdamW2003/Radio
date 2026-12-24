@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import sys
 import threading
 import time
 import webbrowser
 from collections.abc import Iterable
+from pathlib import Path
 
 import uvicorn
 
@@ -17,6 +19,7 @@ from radiokit.server.config import SourceConfig
 from radiokit.server.engine import Engine
 from radiokit.server.hub import Hub
 from radiokit.server.receiver import ReceiverSettings
+from radiokit.server.recordings import RecordingLibrary
 
 __all__ = ["DEFAULT_PORT", "bind", "browser_available", "make_server", "serve"]
 
@@ -57,10 +60,11 @@ def make_server(
     receiver: ReceiverSettings | None = None,
     autostart: bool = False,
     extra_hosts: Iterable[str] = (),
+    recordings: str | Path = "recordings",
 ) -> tuple[uvicorn.Server, Engine]:
     """Wire up engine, hub, application and server."""
     hub = Hub()
-    engine = Engine(hub, config=config, receiver=receiver)
+    engine = Engine(hub, config=config, receiver=receiver, library=RecordingLibrary(recordings))
 
     def ready() -> None:
         if autostart and config is not None:
@@ -98,13 +102,26 @@ def serve(
     receiver: ReceiverSettings | None = None,
     autostart: bool = False,
     extra_hosts: Iterable[str] = (),
+    recordings: str | Path = "recordings",
     open_url: str | None = None,
 ) -> None:
     """Serve on ``sock`` until interrupted. The source is closed on every way out."""
 
     server, engine = make_server(
-        host, config=config, receiver=receiver, autostart=autostart, extra_hosts=extra_hosts
+        host,
+        config=config,
+        receiver=receiver,
+        autostart=autostart,
+        extra_hosts=extra_hosts,
+        recordings=recordings,
     )
+    if (
+        hasattr(signal, "SIGHUP")
+        and threading.current_thread() is threading.main_thread()
+        and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN  # nohup
+    ):
+        # Closing the terminal must shut down properly too, or a recording stays incomplete.
+        signal.signal(signal.SIGHUP, server.handle_exit)
     if open_url is not None:
         threading.Thread(target=_open_when_ready, args=(server, open_url), daemon=True).start()
     try:

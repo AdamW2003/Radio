@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.responses import Response
@@ -36,13 +36,16 @@ from radiokit.server.protocol import (
     Center,
     EngineCommand,
     Listen,
+    Playback,
     SetBiasTee,
     SetGain,
     SetPpm,
     SetReceiver,
     SetSpectrum,
     Start,
+    StartRecording,
     Stop,
+    StopRecording,
     parse_command,
 )
 from radiokit.server.receiver import mode_options
@@ -121,6 +124,62 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
             return engine.set_bias_tee(cmd.on, confirmed=cmd.confirmed)
         case SetSpectrum():
             return engine.set_spectrum(cmd.settings)
+        case StartRecording():
+            return engine.start_recording(iq=cmd.iq, audio=cmd.audio)
+        case StopRecording():
+            return engine.stop_recording()
+        case Playback():
+            return engine.set_playback(cmd.paused, cmd.position_s)
+
+
+def _add_recordings_api(app: FastAPI, engine: Engine) -> None:
+    """List, download and delete recordings. Deleting needs our own Origin (see security)."""
+    library = engine.library
+
+    def overview() -> dict[str, Any]:
+        return {
+            "folder": str(library.folder),
+            "free_bytes": library.free_bytes(),
+            "recordings": library.list(),
+        }
+
+    @app.get("/api/recordings")
+    async def list_recordings() -> JSONResponse:
+        try:
+            content = await asyncio.to_thread(overview)
+        except OSError as exc:
+            message = f"Could not read {library.folder}: {exc.strerror}"
+            return JSONResponse({"message": message}, 500)
+        return JSONResponse(content, headers={"cache-control": "no-store"})
+
+    @app.get("/api/recordings/{recording_id}/{role}")
+    async def download(recording_id: str, role: str) -> Response:
+        """``role`` is ``meta``, ``data`` or ``audio``. Supports ranges, so audio can seek."""
+        try:
+            path = (await asyncio.to_thread(library.files, recording_id))[role]
+        except (OSError, KeyError):
+            return JSONResponse({"message": "This recording no longer exists."}, 404)
+        media_type = {"meta": "application/json", "audio": "audio/wav"}.get(
+            role, "application/octet-stream"
+        )
+        return FileResponse(
+            path, media_type=media_type, filename=path.name, headers={"cache-control": "no-cache"}
+        )
+
+    @app.delete("/api/recordings/{recording_id}")
+    async def delete(recording_id: str) -> Response:
+        try:
+            await asyncio.wrap_future(engine.check_deletable(recording_id))
+            await asyncio.to_thread(library.delete, recording_id)
+        except EngineError as exc:
+            return JSONResponse({"message": exc.message}, 409)
+        except FileNotFoundError:
+            return JSONResponse({"message": "This recording no longer exists."}, 404)
+        except OSError as exc:
+            return JSONResponse({"message": f"Could not delete it: {exc.strerror}"}, 500)
+        finally:
+            engine.recordings_changed()
+        return Response(status_code=204)
 
 
 def _request_id(text: str) -> int | None:
@@ -229,6 +288,8 @@ def create_app(
             hub.disconnect(client)
             if pusher is not None:
                 pusher.cancel()
+
+    _add_recordings_api(app, engine)
 
     if (static_dir / "index.html").is_file():
         app.mount("/", _Frontend(directory=static_dir, html=True))

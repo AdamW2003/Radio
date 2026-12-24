@@ -167,6 +167,8 @@ class FileSource(SampleSource):
             end = self.start_sample + round(duration_s * self.recording.sample_rate)
             self.stop_sample = min(self.stop_sample, end)
         self._fh: Any = None
+        self._position = self.start_sample
+        self._seek_to: int | None = None
 
     @property
     def sample_rate(self) -> float:
@@ -180,6 +182,20 @@ class FileSource(SampleSource):
     def num_samples(self) -> int:
         """Number of samples one pass will deliver."""
         return max(0, self.stop_sample - self.start_sample)
+
+    @property
+    def position_s(self) -> float:
+        """Where in the recording the next block comes from, in seconds from its beginning."""
+        pos = self._position if self._seek_to is None else self._seek_to
+        return pos / self.sample_rate
+
+    def seek(self, position_s: float) -> None:
+        """Make the next :meth:`stream` call begin here instead of at ``start_s``.
+
+        A stream that is already running isn't affected.
+        """
+        pos = round(position_s * self.sample_rate)
+        self._seek_to = min(max(pos, self.start_sample), max(self.start_sample, self.stop_sample))
 
     def info(self) -> SourceInfo:
         r = self.recording
@@ -206,8 +222,10 @@ class FileSource(SampleSource):
         bps = bytes_per_sample(self.recording.datatype)
         t0 = time.monotonic()
         delivered = 0
+        first, self._seek_to = self._seek_to, None
         while True:
-            pos = self.start_sample
+            pos = self.start_sample if first is None else first
+            first = None
             self._fh.seek(pos * bps)
             while pos < self.stop_sample:
                 n = min(block_size, self.stop_sample - pos)
@@ -217,6 +235,7 @@ class FileSource(SampleSource):
                 usable = len(raw) - len(raw) % bps
                 block = from_datatype(raw[:usable], self.recording.datatype)
                 pos += block.size
+                self._position = pos
                 delivered += block.size
                 if self.realtime:
                     delay = t0 + delivered / self.sample_rate - time.monotonic()

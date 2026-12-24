@@ -25,6 +25,7 @@ import numpy as np
 from radiokit.device import TUNER_FREQ_RANGE, LibrtlsdrUnavailableError
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.config import (
+    BLOCK_S,
     SourceConfig,
     SpectrumSettings,
     block_size_for,
@@ -40,9 +41,12 @@ from radiokit.server.receiver import (
     channel_fits,
     place_center,
 )
+from radiokit.server.recorder import Recording
+from radiokit.server.recordings import RecordingLibrary, receiver_from_recording
 from radiokit.server.spectrum import RowMaker
 from radiokit.server.workers import BlockWorker, IqBlock
 from radiokit.sources.base import SampleSource, TunableSource
+from radiokit.sources.file import FileSource
 from radiokit.sources.rtlsdr import RtlSdrSource
 
 __all__ = ["Engine", "EngineError", "EngineListener"]
@@ -57,6 +61,8 @@ _SPECTRUM_QUEUE = 32
 #: Audio backlog before blocks are skipped (~0.9 s). Skipped blocks are audible gaps.
 _AUDIO_QUEUE = 64
 _METER_INTERVAL_S = 0.1
+#: How long closing waits for a slow disk to complete the recording.
+_FINISH_TIMEOUT_S = 30.0
 
 
 class EngineListener(Protocol):
@@ -101,6 +107,7 @@ class Engine:
         source_factory: Builds a source from its configuration (a hook for tests).
         config: Source settings to offer initially; nothing is opened until :meth:`start`.
         receiver: Initial receiver settings.
+        library: The recordings folder.
     """
 
     def __init__(
@@ -109,8 +116,10 @@ class Engine:
         source_factory: Callable[[SourceConfig], SampleSource] = build_source,
         config: SourceConfig | None = None,
         receiver: ReceiverSettings | None = None,
+        library: RecordingLibrary | None = None,
     ) -> None:
         self._listener = listener
+        self.library = library or RecordingLibrary("recordings")
         self._factory = source_factory
         self._commands: queue.Queue[tuple[Callable[[], None], Future[None]]] = queue.Queue(
             _MAX_COMMANDS
@@ -126,6 +135,7 @@ class Engine:
         self._error: EngineError | None = None
         self._epoch = 0
         self._started_at = 0.0
+        self._start_index = 0  # stream position at that time
         self._next_stats = 0.0
         self._row_marks: deque[tuple[float, int]] = deque(maxlen=6)
 
@@ -136,6 +146,13 @@ class Engine:
         self._audio_seq = 0  # this and the next are only touched by the audio thread
         self._metered: list[AudioChunk] = []
 
+        self._recording: Recording | None = None  # (the audio thread reads it)
+        self._finishing: list[Recording] = []  # stopped, but still writing to disk
+        self._recording_problem: dict[str, Any] | None = None
+        self._recordings_rev = 0  # tells browsers when to fetch the list again
+        # What to go back to after playing a recording.
+        self._live = (self._config, self._receiver.settings)
+
     # -- lifecycle (any thread) ----------------------------------------------------------------
     def launch(self) -> None:
         """Start the engine's threads (idle until :meth:`start`)."""
@@ -144,7 +161,7 @@ class Engine:
         self._thread.start()
 
     def close(self, timeout: float = 8.0) -> None:
-        """Close the source and end all threads. Safe to call twice."""
+        """Close the source, complete any recording and end all threads. Safe to call twice."""
         self._closing = True
         if self._thread.is_alive():
             with contextlib.suppress(queue.Full):  # full: it sees _closing while draining
@@ -152,6 +169,10 @@ class Engine:
             self._thread.join(timeout)
             if self._thread.is_alive():
                 log.warning("engine did not stop within %g s", timeout)
+        self._end_recording()
+        for recording in self._finishing:
+            if not recording.join(_FINISH_TIMEOUT_S):
+                log.error("the disk did not respond; a recording may be incomplete")
         self._audio.stop()
         self._spectrum.stop()
 
@@ -205,6 +226,31 @@ class Engine:
         """Change FFT size and row rate."""
         return self._submit(lambda: self._set_spectrum(settings))
 
+    def start_recording(self, *, iq: bool, audio: bool) -> Future[None]:
+        """Record what is being received. While recording IQ, the hardware settings are locked.
+
+        Problems with the disk show up in the state, not here.
+        """
+        return self._submit(lambda: self._start_recording(iq, audio))
+
+    def stop_recording(self) -> Future[None]:
+        """End the recording. Its files are completed in the background."""
+        return self._submit(self._stop_recording)
+
+    def set_playback(
+        self, paused: bool | None = None, position_s: float | None = None
+    ) -> Future[None]:
+        """Pause, resume or move within the recording being played."""
+        return self._submit(lambda: self._set_playback(paused, position_s))
+
+    def check_deletable(self, recording_id: str) -> Future[None]:
+        """Fail if the recording is open for playback."""
+        return self._submit(lambda: self._check_deletable(recording_id))
+
+    def recordings_changed(self) -> Future[None]:
+        """Tell browsers that the recordings folder has changed."""
+        return self._submit(self._recordings_changed)
+
     # -- engine thread -------------------------------------------------------------------------
     def _run(self) -> None:
         self._publish_state()
@@ -214,6 +260,7 @@ class Engine:
                 if self._stream is not None:
                     self._pump(self._stream)
         finally:
+            self._end_recording()
             self._release()
             while not self._commands.empty():
                 self._commands.get_nowait()[1].cancel()
@@ -243,6 +290,11 @@ class Engine:
         try:
             samples = next(stream)
         except StopIteration:
+            if isinstance(source, FileSource):
+                self._stream = None  # paused at the end
+                self._end_recording()
+                self._publish_state()
+                return
             # A dongle whose USB read ends without an error was unplugged; live sources never
             # just finish.
             self._fail(EngineError("device_lost", "the radio stopped sending samples"))
@@ -260,6 +312,8 @@ class Engine:
             sample_rate=source.sample_rate,
             epoch=self._epoch,
         )
+        if self._recording is not None:
+            self._recording.offer_iq(block)
         self._audio.offer(block)
         self._spectrum.offer(block)
         now = time.monotonic()
@@ -267,13 +321,55 @@ class Engine:
             self._next_stats = now + _STATS_INTERVAL_S
             self._publish_stats(source, now)
 
-    def _start(self, config: SourceConfig, receiver: ReceiverSettings | None = None) -> None:
+    def _check_unlocked(self, what: str) -> None:
+        if self._recording is not None and self._recording.iq:
+            raise EngineError(
+                "locked", f"{what} is locked while recording IQ. Stop the recording to change it."
+            )
+
+    def _start(self, config: SourceConfig, receiver: ReceiverSettings | None) -> None:
+        self._check_unlocked("The radio")
+        self._open(config, receiver)
+
+    def _find_recording(
+        self, config: SourceConfig, receiver: ReceiverSettings | None
+    ) -> tuple[SourceConfig, ReceiverSettings]:
+        """Complete the settings for playing a recording."""
+        assert config.recording is not None
+        try:
+            info = self.library.info(config.recording)
+            center, rate = info.center_freq, info.sample_rate
+            if receiver is None and config.recording == self._config.recording:
+                receiver = self._receiver.settings
+            if receiver is None or not channel_fits(
+                receiver.freq, receiver.bandwidth, center, rate
+            ):
+                receiver = receiver_from_recording(info)
+            config = SourceConfig(
+                kind="recording", recording=config.recording, center_freq=center, sample_rate=rate
+            )
+        except (OSError, ValueError) as exc:
+            raise EngineError("unplayable", f"This recording can't be played: {exc}") from exc
+        return config, receiver
+
+    def _open(self, config: SourceConfig, receiver: ReceiverSettings | None = None) -> None:
         old = self._config
+        if config.kind == "recording":
+            config, receiver = self._find_recording(config, receiver)
+            if old.kind != "recording":
+                self._live = (old, self._receiver.settings)
+        elif old.kind == "recording" and receiver is None:
+            receiver = self._live[1]
         same_dongle = config.kind == "rtlsdr" and (old.kind, old.device_index) == (
             config.kind,
             config.device_index,
         )
         bias_tee = self._bias_tee and same_dongle and self._source is not None
+        if self._recording is not None and (
+            self._recording.iq or (config.kind, config.recording) != (old.kind, old.recording)
+        ):
+            # An audio recording simply goes on when, say, the sample rate changes.
+            self._end_recording("The source changed, so the recording ended. It was saved.")
         self._release()
         self._bias_tee = False
         wanted = receiver or self._receiver.settings
@@ -284,7 +380,11 @@ class Engine:
         self._receiver.settings = wanted
         self._config = config
         self._error = None
-        source = self._factory(config)
+        source: SampleSource
+        if config.recording is not None:
+            source = FileSource(self.library.files(config.recording)["meta"], realtime=True)
+        else:
+            source = self._factory(config)
         source.stats.max_drop_events = 16
         try:
             source.open()
@@ -298,14 +398,26 @@ class Engine:
             self._fail(error)
             raise error from exc
         self._source = source
-        self._stream = source.stream(block_size_for(config.sample_rate))
-        self._epoch += 1
-        self._started_at = time.monotonic()
-        self._next_stats = self._started_at + _STATS_INTERVAL_S
-        self._row_marks.clear()
+        self._begin_stream(source)
         self._publish_state()
 
+    @property
+    def _block_size(self) -> int:
+        rate = self._config.sample_rate
+        if self._config.kind == "recording":
+            return round(rate * BLOCK_S)
+        return block_size_for(rate)
+
+    def _begin_stream(self, source: SampleSource) -> None:
+        self._stream = source.stream(self._block_size)
+        self._epoch += 1
+        self._started_at = time.monotonic()
+        self._start_index = source.stats.samples_delivered + source.stats.dropped_samples
+        self._next_stats = self._started_at + _STATS_INTERVAL_S
+        self._row_marks.clear()
+
     def _stop(self) -> None:
+        self._end_recording()
         self._release()
         self._bias_tee = False
         self._error = None
@@ -332,10 +444,13 @@ class Engine:
             raise
         except Exception as exc:
             log.warning("the radio refused a setting: %s", exc)
-            self._start(self._config)  # raises, and reports, if the dongle is really gone
+            self._open(self._config)  # raises, and reports, if the dongle is really gone
             raise EngineError("rejected", f"The radio refused that setting: {exc}") from exc
 
     def _move_hardware(self, center_freq: float) -> None:
+        if self._config.kind == "recording":
+            raise EngineError("invalid", "That is outside the band of this recording.")
+        self._check_unlocked("The center frequency")
         self._check_center(self._config, center_freq)
 
         def move(source: SampleSource) -> None:
@@ -350,6 +465,11 @@ class Engine:
         config = self._config
         freq, bandwidth, rate = settings.freq, settings.bandwidth, config.sample_rate
         if not channel_fits(freq, bandwidth, config.center_freq, rate):
+            if self._recording is not None and self._recording.iq:
+                raise EngineError(
+                    "locked",
+                    "That is outside the band being recorded. Stop the recording to tune there.",
+                )
             self._move_hardware(place_center(freq, bandwidth, rate))
         self._receiver.settings = settings
         self._publish_state()
@@ -370,6 +490,7 @@ class Engine:
 
     def _set_gain(self, gain: float | Literal["auto"]) -> None:
         tuner = self._tuner()
+        self._check_unlocked("Gain")
         if gain != "auto" and tuner.valid_gains_db:
             gain = min(tuner.valid_gains_db, key=lambda g: abs(g - float(gain)))
         self._adjust(lambda _: tuner.set_gain(gain))
@@ -379,6 +500,7 @@ class Engine:
     def _set_ppm(self, ppm: int) -> None:
         if self._config.kind != "rtlsdr":
             raise EngineError("invalid", "only a dongle has this control")
+        self._check_unlocked("Correction")
         if self._source is not None:
             tuner = self._tuner()
             self._adjust(lambda _: tuner.set_ppm(ppm))
@@ -398,7 +520,80 @@ class Engine:
         self._row_marks.clear()
         self._publish_state()
 
+    def _start_recording(self, iq: bool, audio: bool) -> None:
+        source = self._source
+        if self._recording is not None:
+            raise EngineError("invalid", "A recording is already running.")
+        if source is None or self._stream is None:
+            raise EngineError("invalid", "Start the radio before recording.")
+        if iq and self._config.kind == "recording":
+            raise EngineError(
+                "invalid", "This IQ is already a recording. You can record its audio."
+            )
+        self._recording_problem = None
+        self._recording = Recording(
+            self.library,
+            source.info(),
+            self._receiver.settings,
+            self._block_size / source.sample_rate,
+            iq=iq,
+            audio=audio,
+            on_done=lambda rec: self._submit(lambda: self._recording_done(rec)),
+        )
+        self._recording.start()
+        self._publish_state()
+
+    def _stop_recording(self) -> None:
+        self._end_recording()
+        self._publish_state()
+
+    def _end_recording(self, problem: str | None = None) -> None:
+        """Stop feeding the recording and let it complete its files. Doesn't wait."""
+        recording, self._recording = self._recording, None
+        if recording is not None:
+            self._finishing.append(recording)
+            recording.finish(problem)
+
+    def _recording_done(self, recording: Recording) -> None:
+        if recording is self._recording:  # it ended by itself
+            self._recording = None
+        else:
+            self._finishing.remove(recording)
+        if recording.problem:
+            self._recordings_rev += 1  # (also makes this message distinct from the last one)
+            self._recording_problem = {"id": self._recordings_rev, "message": recording.problem}
+        self._recordings_changed()
+
+    def _recordings_changed(self) -> None:
+        self._recordings_rev += 1
+        self._publish_state()
+
+    def _check_deletable(self, recording_id: str) -> None:
+        if self._source is not None and self._config.recording == recording_id:
+            raise EngineError("in_use", "This recording is being played. Stop it first.")
+
+    def _set_playback(self, paused: bool | None, position_s: float | None) -> None:
+        source = self._source
+        if not isinstance(source, FileSource):
+            raise EngineError("invalid", "No recording is being played.")
+        play = self._stream is not None if paused is None else not paused
+        if position_s is not None:
+            source.seek(position_s)
+        elif play and self._stream is None and source.position_s >= source.recording.duration_s:
+            source.seek(0)  # play again
+        elif play == (self._stream is not None):
+            return
+        else:
+            source.seek(source.position_s)
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
+        if play:
+            self._begin_stream(source)
+        self._publish_state()
+
     def _fail(self, error: EngineError) -> None:
+        self._end_recording("The radio stopped, so the recording ended. It was saved.")
         self._release()
         self._bias_tee = False
         self._error = error
@@ -423,6 +618,9 @@ class Engine:
     def _make_audio(self, block: IqBlock) -> None:  # audio thread
         chunk = self._receiver.process(block)
         if chunk.samples.size:
+            recording = self._recording
+            if recording is not None:
+                recording.offer_audio(chunk.samples)
             frame = encode_audio(chunk.samples, self._audio_seq, block.epoch)
             self._audio_seq += 1
             self._listener.on_audio(chunk.samples.size / AUDIO_RATE, frame)
@@ -442,12 +640,16 @@ class Engine:
         self._metered.clear()
 
     def _publish_state(self) -> None:
-        source = self._source
+        source, recording = self._source, self._recording
         self._listener.on_state(
             {
                 "type": "state",
                 "running": source is not None,
                 "source": self._config.model_dump(),
+                # The live source to return to after playing a recording.
+                "live": (
+                    self._live[0] if self._config.kind == "recording" else self._config
+                ).model_dump(),
                 "receiver": {
                     **self._receiver.settings.model_dump(),
                     "bandwidth_hz": self._receiver.settings.bandwidth,
@@ -465,6 +667,20 @@ class Engine:
                 ),
                 "hardware": source.info().hardware if source is not None else None,
                 "spectrum": self._rows.settings.model_dump(),
+                "recording": (
+                    {"iq": recording.iq, "audio": recording.audio} if recording else None
+                ),
+                "recording_problem": self._recording_problem,
+                "recordings_rev": self._recordings_rev,
+                "playback": (
+                    {
+                        "paused": self._stream is None,
+                        "position_s": source.position_s,
+                        "duration_s": source.recording.duration_s,
+                    }
+                    if isinstance(source, FileSource)
+                    else None
+                ),
                 "error": (
                     {"code": self._error.code, "message": self._error.message}
                     if self._error
@@ -478,7 +694,7 @@ class Engine:
         rows = self._rows.rows
         self._row_marks.append((now, rows))
         t0, n0 = self._row_marks[0]
-        total = s.samples_delivered + s.dropped_samples
+        total = s.samples_delivered + s.dropped_samples - self._start_index
         self._listener.on_stats(
             {
                 "type": "stats",
@@ -491,5 +707,7 @@ class Engine:
                 "rows_per_s": (rows - n0) / (now - t0) if now > t0 else None,
                 # How far the stream trails real time. Grows if this machine can't keep up.
                 "behind_s": max(0.0, now - self._started_at - total / source.sample_rate),
+                "recording": self._recording.status() if self._recording else None,
+                "position_s": source.position_s if isinstance(source, FileSource) else None,
             }
         )

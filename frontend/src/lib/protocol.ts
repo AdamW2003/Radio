@@ -6,7 +6,7 @@ const FRAME_AUDIO = 2;
 const ROW_HEADER_BYTES = 48;
 const AUDIO_HEADER_BYTES = 16;
 
-export type SourceKind = "simulated" | "rtlsdr";
+export type SourceKind = "simulated" | "rtlsdr" | "recording";
 
 export interface SourceSettings {
   center_freq: number;
@@ -19,6 +19,8 @@ export interface SourceSettings {
 
 export interface SourceConfig extends SourceSettings {
   kind: SourceKind;
+  /** Id of the recording being played; null for a live source. */
+  recording: string | null;
 }
 
 export type Mode = "wbfm" | "nbfm" | "am" | "usb" | "lsb";
@@ -102,6 +104,43 @@ export interface EngineState {
   hardware: string | null;
   spectrum: SpectrumSettings;
   error: Problem | null;
+  /** The live source to return to after playing a recording. */
+  live: SourceConfig;
+  /** What is being recorded. */
+  recording: { iq: boolean; audio: boolean } | null;
+  /** Why the last recording ended by itself; `id` tells two such messages apart. */
+  recording_problem: { id: number; message: string } | null;
+  /** Changes when the list of recordings should be fetched again. */
+  recordings_rev: number;
+  /** Set while a recording is open for playback. */
+  playback: { paused: boolean; position_s: number; duration_s: number } | null;
+}
+
+export interface RecordingProgress {
+  seconds: number;
+  bytes: number;
+  free_bytes: number;
+  lost_samples: number;
+}
+
+/** One file in the recordings folder, from GET /api/recordings. */
+export interface RecordingEntry {
+  id: string;
+  name: string;
+  kind: "iq" | "audio";
+  started: string;
+  bytes: number;
+  seconds: number | null;
+  center_freq: number | null;
+  sample_rate: number | null;
+  /** Why it can't be played. */
+  problem: string | null;
+}
+
+export interface RecordingList {
+  folder: string;
+  free_bytes: number;
+  recordings: RecordingEntry[];
 }
 
 export interface Stats {
@@ -112,6 +151,9 @@ export interface Stats {
   skipped_audio_blocks: number;
   rows_per_s: number | null;
   behind_s: number;
+  recording: RecordingProgress | null;
+  /** Playback position. */
+  position_s: number | null;
 }
 
 export interface Meter {
@@ -141,6 +183,9 @@ export type Request =
   | { cmd: "ppm"; ppm: number }
   | { cmd: "bias_tee"; on: boolean; confirmed: boolean }
   | { cmd: "audio"; on: boolean }
+  | { cmd: "record"; iq: boolean; audio: boolean }
+  | { cmd: "stop_recording" }
+  | { cmd: "playback"; paused?: boolean; position_s?: number }
   | { cmd: "spectrum"; settings: SpectrumSettings };
 
 /** One waterfall row and everything needed to place it. */

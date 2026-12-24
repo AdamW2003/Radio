@@ -42,10 +42,10 @@ The browser acknowledges rows with ``{"cmd": "ack", "seq": …}``; see :mod:`rad
 from __future__ import annotations
 
 import struct
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
@@ -63,13 +63,16 @@ __all__ = [
     "Command",
     "EngineCommand",
     "Listen",
+    "Playback",
     "SetBiasTee",
     "SetGain",
     "SetPpm",
     "SetReceiver",
     "SetSpectrum",
     "Start",
+    "StartRecording",
     "Stop",
+    "StopRecording",
     "encode_audio",
     "encode_row",
     "parse_command",
@@ -188,6 +191,34 @@ class SetBiasTee(_Request):
     confirmed: bool = False
 
 
+class StartRecording(_Request):
+    """Record IQ, audio or both to the recordings folder."""
+
+    cmd: Literal["record"]
+    iq: bool
+    audio: bool
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not (self.iq or self.audio):
+            raise ValueError("choose IQ, audio or both")
+        return self
+
+
+class StopRecording(_Request):
+    """End the recording and complete its files."""
+
+    cmd: Literal["stop_recording"]
+
+
+class Playback(_Request):
+    """Pause, resume or move within the recording being played."""
+
+    cmd: Literal["playback"]
+    paused: bool | None = None
+    position_s: float | None = Field(default=None, ge=0)
+
+
 class Listen(_Request):
     """Start or stop sending audio to this browser."""
 
@@ -202,7 +233,19 @@ class Ack(_Message):
     seq: int = Field(ge=0, le=0xFFFFFFFF)
 
 
-EngineCommand = Start | Stop | Center | SetReceiver | SetSpectrum | SetGain | SetPpm | SetBiasTee
+EngineCommand = (
+    Start
+    | Stop
+    | Center
+    | SetReceiver
+    | SetSpectrum
+    | SetGain
+    | SetPpm
+    | SetBiasTee
+    | StartRecording
+    | StopRecording
+    | Playback
+)
 Command = Annotated[EngineCommand | Listen | Ack, Field(discriminator="cmd")]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
 

@@ -34,6 +34,20 @@ export function formatKHz(hz: number): string {
   return `${parseFloat((hz / 1e3).toFixed(2))} kHz`;
 }
 
+/** Length of time as 1:02:03 or 02:03. */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const rest = `${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+  return s < 3600 ? rest : `${Math.floor(s / 3600)}:${rest}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 999.5e3) return `${Math.ceil(bytes / 1e3)} kB`;
+  const [value, unit] = bytes < 999.5e6 ? [bytes / 1e6, "MB"] : [bytes / 1e9, "GB"];
+  return `${value.toFixed(value < 9.95 ? 1 : 0)} ${unit}`;
+}
+
 export function formatCount(n: number): string {
   if (n < 1e4) return String(n);
   return n < 1e6 ? `${(n / 1e3).toFixed(0)}k` : `${(n / 1e6).toFixed(1)}M`;

@@ -2,6 +2,9 @@
   import { onMount } from "svelte";
   import Help from "./components/Help.svelte";
   import Notices from "./components/Notices.svelte";
+  import PlaybackBar from "./components/PlaybackBar.svelte";
+  import RecordingBar from "./components/RecordingBar.svelte";
+  import Recordings from "./components/Recordings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
@@ -10,6 +13,7 @@
   let topBar = $state<TopBar>();
   let panel = $state<WaterfallPanel>();
   let help = $state<Help>();
+  let recordings = $state<Recordings>();
 
   onMount(() => {
     radio.connect();
@@ -22,10 +26,16 @@
     radio.savePrefs();
   });
 
+  function toggleRadio() {
+    if (radio.engine?.recording) radio.notice = "Stop the recording before stopping the radio.";
+    else void (radio.engine?.running ? radio.stop() : radio.start());
+  }
+
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (e.key === " " && target.closest("button")) return; // presses the button
-    if (e.ctrlKey || e.metaKey || e.altKey || target.closest("input, select, textarea, dialog")) {
+    if (document.querySelector("dialog[open]")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || target.closest("input, select, textarea, audio")) {
       return;
     }
     const action = {
@@ -41,7 +51,8 @@
       "0": () => panel?.showAll(),
       a: () => (radio.prefs.autoRange = !radio.prefs.autoRange),
       f: () => topBar?.focusFrequency(),
-      s: () => void (radio.engine?.running ? radio.stop() : radio.start()),
+      r: () => void radio.toggleRecording(),
+      s: toggleRadio,
       "?": () => help?.open(),
     }[e.key];
     if (action) {
@@ -54,14 +65,17 @@
 <svelte:window {onkeydown} />
 
 <div class="app">
-  <TopBar bind:this={topBar} onhelp={() => help?.open()} />
+  <TopBar bind:this={topBar} onhelp={() => help?.open()} onrecordings={() => recordings?.open()} />
   <main>
     <Notices />
+    <RecordingBar />
+    <PlaybackBar />
     <WaterfallPanel bind:this={panel} />
   </main>
   <Sidebar />
 </div>
 <Help bind:this={help} />
+<Recordings bind:this={recordings} />
 
 <style>
   .app {

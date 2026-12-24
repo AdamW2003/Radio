@@ -10,6 +10,8 @@
 * :mod:`~radiokit.server.engine` is the only consumer of the source. It never waits for a
   worker or a browser.
 * :mod:`~radiokit.server.workers` runs DSP off the acquisition thread and the event loop.
+* :mod:`~radiokit.server.recorder` writes recordings in their own thread;
+  :mod:`~radiokit.server.recordings` finds them again.
 * :mod:`~radiokit.server.hub` hands results to the asyncio side; slow browsers lose old rows.
 * :mod:`~radiokit.server.protocol` defines the WebSocket messages.
 * :mod:`~radiokit.server.app` / :mod:`~radiokit.server.security` are the web server.

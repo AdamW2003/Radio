@@ -19,6 +19,7 @@
     ["Space", "Play / stop audio"],
     ["M", "Mute / unmute"],
     ["↑ / ↓", "Volume"],
+    ["R", "Start / stop recording"],
     ["S", "Start / stop the radio"],
     ["?", "Show this list"],
   ];
@@ -37,23 +38,6 @@
 </dialog>
 
 <style>
-  dialog {
-    background: var(--panel);
-    color: var(--text);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 16px 20px;
-  }
-
-  dialog::backdrop {
-    background: rgb(0 0 0 / 55%);
-  }
-
-  h2 {
-    margin: 0 0 8px;
-    font-size: 15px;
-  }
-
   th {
     text-align: left;
     padding: 4px 20px 4px 0;

@@ -806,6 +806,9 @@ def ui(
     direct_sampling: DirectOpt = None,
     device: DeviceOpt = None,
     simulate: SimOpt = False,
+    recordings: Annotated[
+        Path, typer.Option("--recordings", help="Folder to record to and play from.")
+    ] = Path("recordings"),
     open_browser: Annotated[
         bool, typer.Option("--open/--no-open", help="Open the page in your browser.")
     ] = True,
@@ -853,6 +856,7 @@ def ui(
         receiver=receiver or receiver_for(None, settings.center_freq),
         autostart=simulate or freq is not None or preset is not None,
         extra_hosts=allow_host or (),
+        recordings=recordings,
         open_url=url if open_browser and browser_available() else None,
     )
 

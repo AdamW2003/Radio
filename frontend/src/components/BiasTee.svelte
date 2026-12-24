@@ -8,7 +8,7 @@
 <div class="row">
   <span id="bias-label">Bias tee</span>
   {#if tuner?.bias_tee}
-    <button class="on" aria-labelledby="bias-label" onclick={() => radio.setBiasTee(false)}>
+    <button class="danger" aria-labelledby="bias-label" onclick={() => radio.setBiasTee(false)}>
       On: 4.5 V. Switch off
     </button>
   {:else}
@@ -44,28 +44,9 @@
     color: var(--text);
   }
 
-  .on,
-  .danger {
-    border-color: var(--bad);
-    color: var(--bad);
-  }
-
   dialog {
     max-width: 46ch;
-    background: var(--panel);
-    color: var(--text);
-    border: 1px solid var(--bad);
-    border-radius: 6px;
-    padding: 16px 20px;
-  }
-
-  dialog::backdrop {
-    background: rgb(0 0 0 / 55%);
-  }
-
-  h2 {
-    margin: 0 0 8px;
-    font-size: 15px;
+    border-color: var(--bad);
   }
 
   form {

@@ -9,6 +9,7 @@
   };
 
   const error = $derived(radio.engine?.error ?? null);
+  const problem = $derived(radio.engine?.recording_problem ?? null);
 </script>
 
 {#if radio.link === "lost"}
@@ -35,6 +36,12 @@
     {#if radio.engine?.source.kind === "rtlsdr"}
       <button onclick={() => radio.start({ kind: "simulated" })}>Use simulated radio</button>
     {/if}
+  </div>
+{/if}
+{#if problem && problem.id !== radio.dismissedProblem}
+  <div class="notice" role="alert" data-testid="recording-problem">
+    <p>{problem.message}</p>
+    <button onclick={() => (radio.dismissedProblem = problem.id)}>Dismiss</button>
   </div>
 {/if}
 {#if radio.notice}

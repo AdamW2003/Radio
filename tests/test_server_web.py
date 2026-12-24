@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import signal
+import socket
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -21,6 +25,7 @@ from websockets.sync.client import ClientConnection, connect
 from radiokit.cli.main import app as cli
 from radiokit.server import app as app_module
 from radiokit.server.config import SourceConfig
+from radiokit.server.recordings import RecordingLibrary
 from radiokit.server.runner import bind, make_server
 from radiokit.server.security import LocalOnlyMiddleware, host_name
 
@@ -42,7 +47,9 @@ def static(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def port(static: Path) -> Iterator[int]:
     sock = bind("127.0.0.1", 0)
-    server, _ = make_server("127.0.0.1", config=SIM, autostart=True)
+    server, _ = make_server(
+        "127.0.0.1", config=SIM, autostart=True, recordings=static.parent / "recordings"
+    )
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
     thread.start()
     while not server.started:
@@ -80,7 +87,7 @@ def get(
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     c.request(method, path, headers=headers)
     r = c.getresponse()
-    return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read().decode()
+    return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read().decode(errors="replace")
 
 
 def test_session(port: int) -> None:
@@ -233,3 +240,118 @@ def test_cli_rejects_bad_settings() -> None:
     result = CliRunner().invoke(cli, ["ui", "--no-open", "--freq", "7.1M"])
     assert result.exit_code == 1
     assert "direct sampling" in result.output.replace("\n", " ")
+
+
+# -- recordings ------------------------------------------------------------------------------
+def api(port: int, path: str = "") -> Any:
+    status, _, body = get(port, f"/api/recordings{path}")
+    assert status == 200, body
+    return json.loads(body)
+
+
+def delete(port: int, name: str, origin: str | None = None) -> int:
+    headers = {"Origin": f"http://127.0.0.1:{port}" if origin is None else origin}
+    return get(port, f"/api/recordings/{name}", "DELETE", **headers)[0]
+
+
+def test_record_download_play_and_delete(port: int, tmp_path: Path) -> None:
+    assert api(port)["recordings"] == []
+    assert api(port)["folder"] == str(tmp_path / "recordings")
+    with ws(port) as conn:
+        assert request(conn, cmd="record", iq=False, audio=False)["error"]["code"] == "invalid"
+        assert request(conn, cmd="record", iq=True, audio=True)["ok"] is True
+        while (until(conn, "stats")["recording"] or {"seconds": 0})["seconds"] < 0.5:
+            pass
+        assert api(port)["recordings"] == []
+        assert request(conn, cmd="stop_recording")["ok"] is True
+        while until(conn, "state")["recordings_rev"] < 1:
+            pass
+        audio, iq = sorted(api(port)["recordings"], key=lambda r: r["kind"])
+
+        status, headers, body = get(port, f"/api/recordings/{iq['id']}/meta")
+        assert status == 200
+        assert json.loads(body)["global"]["core:sample_rate"] == 1.024e6
+        assert headers["content-disposition"] == f'attachment; filename="{iq["id"]}"'
+        assert headers["cross-origin-resource-policy"] == "same-origin"
+        size = iq["bytes"] - len(body)
+        path = f"/api/recordings/{iq['id']}/data"
+        status, headers, _ = get(port, path, Range="bytes=0-0")
+        assert (status, headers["content-range"]) == (206, f"bytes 0-0/{size}")
+        status, headers, body = get(port, f"/api/recordings/{audio['id']}/audio", Range="bytes=0-3")
+        assert (status, body) == (206, "RIFF")  # what lets the browser seek
+        assert headers["content-type"] == "audio/wav"
+
+        source = {"kind": "recording", "recording": iq["id"]}
+        assert request(conn, cmd="start", source=source)["ok"] is True
+        assert delete(port, iq["id"]) == 409  # in use
+        assert request(conn, cmd="playback", paused=True, position_s=0.1)["ok"] is True
+        assert request(conn, cmd="stop")["ok"] is True
+    for origin in ("https://evil.example", "null", ""):
+        assert delete(port, audio["id"], origin) == 403
+    assert len(api(port)["recordings"]) == 2
+    assert delete(port, audio["id"]) == 204
+    assert delete(port, iq["id"]) == 204
+    assert delete(port, iq["id"]) == 404
+    assert list((tmp_path / "recordings").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../secret.txt/audio",
+        "..%2Fsecret.txt/audio",
+        "%2e%2e%2fsecret.txt/audio",
+        "..%5csecret.txt/audio",
+        "link.wav/audio",
+        "a.wav/data",
+        "a.wav/..%2f..%2fsecret.txt",
+        "a.wav%00/audio",
+        "//etc/passwd/audio",
+    ],
+)
+def test_files_outside_the_recordings_folder_are_out_of_reach(
+    port: int, tmp_path: Path, path: str
+) -> None:
+    folder = tmp_path / "recordings"
+    folder.mkdir(exist_ok=True)
+    (folder / "a.wav").write_bytes(b"x")
+    (folder / "link.wav").symlink_to(tmp_path / "secret.txt")
+    status, _, body = get(port, f"/api/recordings/{path}")
+    assert status == 404
+    assert "secret" not in body.replace("secret.txt", "")
+    name = path.rsplit("/", 1)[0]
+    if name != "a.wav":
+        assert delete(port, name) in (404, 405)
+    assert (tmp_path / "secret.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("sig", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_quitting_completes_the_recording(tmp_path: Path, sig: str) -> None:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    command = "from radiokit.cli.main import app; app()"
+    args = ["ui", "--simulate", "--no-open", "--port", str(port), "--recordings", str(tmp_path)]
+    process = subprocess.Popen([sys.executable, "-c", command, *args], stdout=subprocess.DEVNULL)
+    try:
+        end = time.monotonic() + 20
+        while True:
+            try:
+                conn = ws(port)
+                break
+            except OSError:
+                assert time.monotonic() < end
+                time.sleep(0.05)
+        with conn:
+            assert request(conn, cmd="record", iq=True, audio=True)["ok"] is True
+            while (until(conn, "stats")["recording"] or {"seconds": 0})["seconds"] < 0.3:
+                pass
+            process.send_signal(getattr(signal, sig))
+            process.wait(15)
+    finally:
+        process.kill()
+    listed = RecordingLibrary(tmp_path).list()
+    assert [r["problem"] for r in listed] == [None, None]
+    (meta,) = tmp_path.glob("*.sigmf-meta")
+    assert "core:sha512" in json.loads(meta.read_text())["global"]

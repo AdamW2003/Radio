@@ -2,8 +2,8 @@
 
 `radio ui` runs a small web server on your computer and opens a page with a live waterfall.
 
-> **Status:** the waterfall, tuning, listening and tuner controls work. Recording, playback of
-> recordings and SSTV are not implemented yet; use the other `radio` commands for those.
+> **Status:** the waterfall, tuning, listening, tuner controls, recording and playback work.
+> SSTV is not implemented yet.
 
 ```bash
 uv sync --extra ui            # or: pip install 'radiokit[ui]'
@@ -45,6 +45,40 @@ uv run radio ui -f 145.8M     # start the dongle right away
   It is off by default, asks for confirmation, and is switched off when the radio stops. It can
   damage a dongle whose antenna connects the center pin to ground.
 
+### Recording
+
+Choose **IQ + audio**, **IQ** or **Audio** next to the **Record** button, then press it (or
+**R**). The bar above the waterfall shows the time, the size and the free disk space.
+
+- **IQ** is everything in the captured band, as the dongle delivered it, in a
+  [SigMF](https://sigmf.org) file pair. You can tune around in it later. It takes 4.8 MB per
+  second at 2.4 MS/s, or 17 GB per hour.
+- **Audio** is what you hear, as a 48 kHz WAV file (0.35 GB per hour). Volume and mute don't
+  affect it; squelch, tuning and mode do. Nobody has to be listening.
+- **While recording IQ, source, sample rate, center, gain and correction are locked**, because one
+  file has one set of them. You can still tune and change mode inside the band. The bias tee can
+  still be switched, so that power can always be cut. Recording only audio locks nothing.
+- Recording goes on when you close the page. It ends when you press **Stop recording**, stop the
+  radio or quit `radio ui`; the files are completed in each case, and also if the dongle is
+  unplugged. After a crash or power failure, what was written up to then is still playable.
+- Recording doesn't start, and stops by itself, with less than 0.5 GB of free disk space.
+- If the disk stalls for more than 5 seconds, IQ samples are lost. The bar then shows how many are
+  missing, and the gap is annotated in the file.
+
+Files go to `recordings/` in the folder where you started `radio ui`, like those of `radio record`.
+Use `--recordings DIR` for another place.
+
+### Playing recordings
+
+**Recordings** lists the SigMF and WAV files in that folder (not in subfolders), with download and
+delete. Deleting asks first and is final.
+
+- **IQ recordings** play as if they were being received: the waterfall, tuning, modes and audio all
+  work, and you can pause and move around. They are also offered under *Source*. Playback starts
+  with the frequency and mode in use when recording started. **Back to …** returns to the radio as
+  you left it.
+- **Audio recordings** play in the list.
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
@@ -66,6 +100,8 @@ it with `--allow-host shack.local`.
 flowchart LR
     SRC["SampleSource"] --> ENG["Engine thread<br/>applies commands<br/>between blocks"]
     ENG -->|"bounded queue"| SPEC["Spectrum thread<br/>WaterfallBuilder → uint8 rows"]
+    ENG -->|"bounded queue (5 s)"| REC["Recording thread<br/>SigMF and WAV files"]
+    AUD -->|"bounded queue"| REC
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
     SPEC --> HUB["Hub"]
     AUD --> HUB
@@ -79,6 +115,10 @@ flowchart LR
 - **Nothing is unbounded.** A slow spectrum thread skips old blocks; a slow browser skips old
   rows. Browsers acknowledge rows and at most 32 are in flight, so a slow one doesn't build up
   a delay in network buffers either.
+- **Recording comes first.** It gets each block before the other consumers, has the longest
+  queue and is the only thread that writes to disk, so a slow disk delays nothing else.
+- **Files are found, never addressed.** The names a browser sends are looked up among the files
+  in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the
   USB queue are drawn at the old frequency, and no row mixes the two.
 - **Audio never passes through the page.** The worker that owns the WebSocket hands it straight
@@ -100,6 +140,6 @@ flowchart LR
 
 ```bash
 uv run radio ui --simulate --no-open    # terminal 1
-cd frontend && npm install && npm run dev   # terminal 2: hot reload, forwards /ws
+cd frontend && npm install && npm run dev   # terminal 2: hot reload, forwards /ws and /api
 make check-ui                           # type check, unit tests, browser smoke test
 ```

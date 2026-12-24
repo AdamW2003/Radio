@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { colormapTable, COLORMAPS } from "./colormaps";
-import { formatFreqInput, formatMHz, parseFreq } from "./format";
+import { formatBytes, formatDuration, formatFreqInput, formatMHz, parseFreq } from "./format";
 import { parseAudio, parseRow, type ModeInfo, type Row } from "./protocol";
 import { Trace } from "./trace";
 import {
@@ -207,4 +207,24 @@ it("decodes audio frames", () => {
   expect(parseAudio(buffer)).toMatchObject({ epoch: 3, seq: 9, rate: 48000 });
   expect([...parseAudio(buffer)!.samples]).toEqual([0, 0.5]);
   expect(parseRow(buffer)).toBeNull();
+});
+
+it("formats durations and sizes", () => {
+  expect([0, 59.9, 61, 3599, 3600, 36_061].map(formatDuration)).toEqual([
+    "00:00",
+    "00:59",
+    "01:01",
+    "59:59",
+    "1:00:00",
+    "10:01:01",
+  ]);
+  expect([0, 44, 96_000, 999_600, 4.8e6, 999.6e6, 12.3e9].map(formatBytes)).toEqual([
+    "0 kB",
+    "1 kB",
+    "96 kB",
+    "1.0 MB",
+    "4.8 MB",
+    "1.0 GB",
+    "12 GB",
+  ]);
 });

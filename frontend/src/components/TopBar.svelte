@@ -1,10 +1,10 @@
 <script lang="ts">
   import { formatFreqInput, formatKHz, parseFreq } from "../lib/format";
   import type { Mode } from "../lib/protocol";
-  import { radio } from "../lib/radio.svelte";
+  import { radio, type RecordChoice } from "../lib/radio.svelte";
   import { stepFrom } from "../lib/view";
 
-  let { onhelp }: { onhelp: () => void } = $props();
+  let { onhelp, onrecordings }: { onhelp: () => void; onrecordings: () => void } = $props();
 
   const MODE_NAMES: Record<Mode, string> = {
     wbfm: "WBFM",
@@ -139,12 +139,32 @@
       oninput={(e) => radio.setVolume(Number(e.currentTarget.value))}
     />
     <span class="num sound" data-testid="audio-status">{sound}</span>
-    {#if radio.player?.underruns}
-      <span class="num bad" data-testid="underruns">{radio.player.underruns} dropouts</span>
-    {/if}
   </div>
 
-  <button class="help" onclick={onhelp}>Shortcuts</button>
+  <div class="group end">
+    {#if !radio.engine?.recording}
+      <select
+        aria-label="What to record"
+        value={radio.locked === "playback" ? "audio" : radio.prefs.record}
+        disabled={!ready || radio.locked === "playback"}
+        onchange={(e) => (radio.prefs.record = e.currentTarget.value as RecordChoice)}
+      >
+        <option value="both">IQ + audio</option>
+        <option value="iq">IQ</option>
+        <option value="audio">Audio</option>
+      </select>
+    {/if}
+    <button
+      class={["record", { recording: radio.engine?.recording }]}
+      disabled={!ready || !radio.engine?.running}
+      onclick={() => radio.toggleRecording()}
+    >
+      <span class="symbol" aria-hidden="true"></span>
+      {radio.engine?.recording ? "Stop recording" : "Record"}
+    </button>
+    <button onclick={onrecordings}>Recordings</button>
+    <button aria-label="Shortcuts" title="Shortcuts" onclick={onhelp}>?</button>
+  </div>
 </header>
 
 <style>
@@ -204,7 +224,32 @@
     color: var(--bad);
   }
 
-  .help {
+  .end {
     margin-left: auto;
+  }
+
+  .record {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600;
+  }
+
+  .symbol {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--record);
+  }
+
+  .recording {
+    background: var(--record);
+    border-color: var(--record);
+    color: #fff;
+  }
+
+  .recording .symbol {
+    border-radius: 1px;
+    background: #fff;
   }
 </style>

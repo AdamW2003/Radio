@@ -389,7 +389,11 @@
       or try another browser. ({unsupported})
     </p>
   {:else if radio.link === "open" && radio.engine && !radio.engine.running && !radio.engine.error}
-    <p class="message">The radio is stopped. Choose a source, then press Start radio.</p>
+    <p class="message">
+      {radio.locked === "playback"
+        ? "Playback is stopped."
+        : "The radio is stopped. Choose a source, then press Start radio."}
+    </p>
   {/if}
 </div>
 <footer class="num">
@@ -400,6 +404,12 @@
       <dt>Dropped samples</dt>
       <dd data-testid="dropped">{radio.stats ? formatCount(radio.stats.dropped_samples) : "–"}</dd>
     </div>
+    {#if radio.player?.underruns}
+      <div class="bad">
+        <dt>Audio dropouts</dt>
+        <dd data-testid="underruns">{radio.player.underruns}</dd>
+      </div>
+    {/if}
     {#if (radio.stats?.behind_s ?? 0) > 0.5}
       <div class="bad">
         <dt>Behind</dt>

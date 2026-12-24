@@ -69,8 +69,8 @@ uv run radio ui --simulate   # leave out --simulate to use the dongle
 ```
 
 This serves a receiver on your own computer: a live full-bandwidth waterfall and spectrum,
-click-to-tune, WBFM/NBFM/AM/SSB audio, squelch and the dongle's gain controls. It is under
-construction: recording and SSTV are not in it yet. See [docs/ui.md](docs/ui.md).
+click-to-tune, WBFM/NBFM/AM/SSB audio, squelch, the dongle's gain controls, and recording and
+playback of IQ and audio. It is under construction: SSTV is not in it yet. See [docs/ui.md](docs/ui.md).
 
 ## Commands
 
@@ -87,7 +87,7 @@ construction: recording and SSTV are not in it yet. See [docs/ui.md](docs/ui.md)
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
 | `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin |
 | `radio decoders` | List decoders and their options |
-| `radio ui [--simulate] [--preset NAME] [--port 8073]` | Live waterfall and receiver in the browser (needs the `ui` extra) |
+| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Live waterfall, receiver and recorder in the browser (needs the `ui` extra) |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.

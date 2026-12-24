@@ -6,10 +6,22 @@
   import BiasTee from "./BiasTee.svelte";
   import ReceiverControls from "./ReceiverControls.svelte";
 
+  /** Marks recordings among the values of the source list. */
+  const RECORDING = "recording:";
+
   const engine = $derived(radio.engine);
   const hello = $derived(radio.hello);
   const prefs = $derived(radio.prefs);
   const ready = $derived(radio.link === "open" && engine !== null && hello !== null);
+  const locked = $derived(radio.locked);
+
+  // Recordings that can be opened, including the open one even if its file is gone.
+  const playable = $derived.by(() => {
+    const list = (radio.recordings?.recordings ?? []).filter((r) => r.kind === "iq" && !r.problem);
+    const open = engine?.source.recording;
+    if (!open || list.some((r) => r.id === open)) return list;
+    return [{ id: open, name: open.replace(".sigmf-meta", "") }, ...list];
+  });
 
   // The preset the radio is currently set to, judged by its settings.
   const preset = $derived(
@@ -27,7 +39,7 @@
 
   const tuner = $derived(engine?.tuner ?? null);
   const gains = $derived(tuner?.gains_db ?? []);
-  const gainWorks = $derived(ready && tuner !== null && tuner.gain_works && gains.length > 0);
+  const gainWorks = $derived(ready && !locked && tuner !== null && tuner.gain_works && gains.length > 0);
   let gainIndex = $state<number | null>(null); // while the slider is being dragged
   const shownGain = $derived(
     gainIndex !== null ? gains[gainIndex]! : (tuner?.gain_db ?? gains[gains.length >> 1] ?? 0),
@@ -73,25 +85,42 @@
   }
 
   function changeSource(e: Event & { currentTarget: HTMLSelectElement }) {
-    void radio.start({ kind: e.currentTarget.value as SourceKind });
+    const value = e.currentTarget.value;
+    if (value.startsWith(RECORDING)) void radio.playRecording(value.slice(RECORDING.length));
+    else void radio.start({ kind: value as SourceKind });
   }
 </script>
 
 <aside>
   <section aria-labelledby="source-title">
     <h2 id="source-title">Radio</h2>
+    {#if locked === "recording"}
+      <p class="lock" data-testid="lock">
+        Source, sample rate, center, gain and correction are locked while recording IQ. You can
+        still tune inside the band.
+      </p>
+    {/if}
     <label>
       Source
-      <select value={engine?.source.kind} disabled={!ready} onchange={changeSource}>
+      <select
+        value={engine?.source.recording ? RECORDING + engine.source.recording : engine?.source.kind}
+        disabled={!ready || locked === "recording"}
+        onchange={changeSource}
+      >
         <option value="rtlsdr">RTL-SDR dongle</option>
         <option value="simulated">Simulated radio</option>
+        {#if playable.length}
+          <optgroup label="IQ recordings">
+            {#each playable as r (r.id)}<option value={RECORDING + r.id}>{r.name}</option>{/each}
+          </optgroup>
+        {/if}
       </select>
     </label>
     <label>
       Preset
       <select
         value={preset?.name ?? ""}
-        disabled={!ready}
+        disabled={!ready || locked !== null}
         onchange={(e) => applyPreset(e.currentTarget.value)}
       >
         <option value="" disabled>Custom</option>
@@ -104,7 +133,7 @@
       Sample rate
       <select
         value={engine?.source.sample_rate}
-        disabled={!ready}
+        disabled={!ready || locked !== null}
         onchange={(e) => radio.start({ sample_rate: Number(e.currentTarget.value) })}
       >
         {#each rates as r (r.rate)}
@@ -119,14 +148,16 @@
           class="num"
           type="text"
           value={engine ? formatFreqInput(engine.source.center_freq) : ""}
-          disabled={!ready}
+          disabled={!ready || locked !== null}
           onchange={changeCenter}
         />
         MHz
       </span>
     </label>
 
-    {#if engine && engine.source.kind !== "rtlsdr"}
+    {#if locked === "playback"}
+      <p>These come from the recording. You can tune inside its band.</p>
+    {:else if engine && engine.source.kind !== "rtlsdr"}
       <p>Gain, correction and bias tee need a dongle.</p>
     {:else if tuner && !tuner.gain_works}
       <p>Gain has no effect with direct sampling.</p>
@@ -170,7 +201,7 @@
           min="-200"
           max="200"
           value={engine?.source.ppm ?? 0}
-          disabled={!ready || engine?.source.kind !== "rtlsdr"}
+          disabled={!ready || locked !== null || engine?.source.kind !== "rtlsdr"}
           onchange={changePpm}
         />
         ppm
@@ -257,6 +288,10 @@
     background: var(--panel);
     border-left: 1px solid var(--line);
     overflow-y: auto;
+  }
+
+  .lock {
+    color: var(--accent);
   }
 
   .field {

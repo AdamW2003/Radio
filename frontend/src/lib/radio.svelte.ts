@@ -13,6 +13,8 @@ import {
   type ModeInfo,
   type Preset,
   type ReceiverSettings,
+  type RecordingEntry,
+  type RecordingList,
   type Request,
   type Row,
   type SourceConfig,
@@ -29,7 +31,11 @@ export interface DisplayPrefs {
   ceiling: number;
   averaging: number;
   volume: number;
+  /** What the record button records. */
+  record: RecordChoice;
 }
+
+export type RecordChoice = "both" | "iq" | "audio";
 
 const PREFS_KEY = "radiokit.display";
 const DEFAULTS: DisplayPrefs = {
@@ -39,6 +45,7 @@ const DEFAULTS: DisplayPrefs = {
   ceiling: -20,
   averaging: 0.6,
   volume: 0.6,
+  record: "both",
 };
 
 function loadPrefs(): DisplayPrefs {
@@ -46,6 +53,7 @@ function loadPrefs(): DisplayPrefs {
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<DisplayPrefs>;
     if (COLORMAPS.some((c) => c.name === saved.colormap)) prefs.colormap = saved.colormap!;
+    if (["both", "iq", "audio"].includes(saved.record!)) prefs.record = saved.record!;
     if (typeof saved.autoRange === "boolean") prefs.autoRange = saved.autoRange;
     for (const key of ["floor", "ceiling", "averaging", "volume"] as const) {
       if (Number.isFinite(saved[key])) prefs[key] = saved[key]!;
@@ -102,6 +110,13 @@ class Radio {
   private wanted = $state.raw<ReceiverSettings | null>(null);
   /** Message about the last refused command, until dismissed or superseded. */
   notice = $state<string | null>(null);
+  /** The recordings folder, or why it can't be shown. */
+  recordings = $state.raw<RecordingList | null>(null);
+  recordingsError = $state<string | null>(null);
+  /** Playback position in seconds. */
+  position = $state(0);
+  /** The recording problem that the user has dismissed. */
+  dismissedProblem = $state(-1);
   /** The page was loaded from a different version than the server now runs. */
   outdated = $state(false);
   prefs = $state<DisplayPrefs>(loadPrefs());
@@ -133,15 +148,21 @@ class Radio {
       message: (m) => {
         if (m.type === "hello") {
           this.hello = m;
+          this.dismissedProblem = -1; // the server may have been restarted
+          void this.loadRecordings();
           this.outdated = m.protocol !== PROTOCOL_VERSION;
         } else if (m.type === "state") {
+          const changed = this.engine && m.recordings_rev !== this.engine.recordings_rev;
+          if (m.playback) this.position = m.playback.position_s;
           this.engine = m;
           if (!m.running) this.stats = this.meter = null;
+          if (changed) void this.loadRecordings();
         } else if (m.type === "meter") {
           this.meter = m;
           if (m.clipped > CLIP_WARNING) this.showClipping();
         } else {
           this.stats = m;
+          if (m.position_s !== null) this.position = m.position_s;
         }
       },
     });
@@ -171,9 +192,56 @@ class Radio {
     }
   }
 
+  /** (Re)start the source. Naming a kind of radio returns from playback to its settings. */
   start(changes: Partial<SourceConfig> = {}): Promise<boolean> {
     if (!this.engine) return Promise.resolve(false);
-    return this.send({ cmd: "start", source: { ...this.engine.source, ...changes } });
+    const current = changes.kind ? this.engine.live : this.engine.source;
+    return this.send({ cmd: "start", source: { ...current, ...changes } });
+  }
+
+  /** Why the hardware settings can't be changed right now. */
+  get locked(): "recording" | "playback" | null {
+    if (this.engine?.recording?.iq) return "recording";
+    return this.engine?.source.kind === "recording" ? "playback" : null;
+  }
+
+  playRecording(id: string): Promise<boolean> {
+    return this.start({ kind: "recording", recording: id });
+  }
+
+  setPlayback(changes: { paused?: boolean; position_s?: number }): Promise<boolean> {
+    if (changes.position_s !== undefined) this.position = changes.position_s;
+    return this.send({ cmd: "playback", ...changes });
+  }
+
+  toggleRecording(): Promise<boolean> {
+    if (this.engine?.recording) return this.send({ cmd: "stop_recording" });
+    const what = this.engine?.source.kind === "recording" ? "audio" : this.prefs.record;
+    return this.send({ cmd: "record", iq: what !== "audio", audio: what !== "iq" });
+  }
+
+  private async loadRecordings(): Promise<void> {
+    try {
+      const response = await fetch("/api/recordings");
+      const body = (await response.json()) as RecordingList & { message?: string };
+      if (!response.ok) throw new Error(body.message);
+      this.recordings = body;
+      this.recordingsError = null;
+    } catch (e) {
+      this.recordingsError = `The recordings could not be loaded. ${e instanceof Error ? e.message : ""}`;
+    }
+  }
+
+  /** Delete for good. Only call this after the user has confirmed it. Returns any problem. */
+  async deleteRecording(entry: RecordingEntry): Promise<string | null> {
+    try {
+      const url = `/api/recordings/${encodeURIComponent(entry.id)}`;
+      const response = await fetch(url, { method: "DELETE" });
+      if (response.ok) return null;
+      return ((await response.json()) as { message: string }).message;
+    } catch {
+      return "It could not be deleted: no connection to radiokit.";
+    }
   }
 
   stop(): Promise<boolean> {
@@ -186,7 +254,7 @@ class Radio {
     this.chosenStep = null;
     return this.send({
       cmd: "start",
-      source: { ...this.engine.source, ...preset.source },
+      source: { ...this.engine.live, ...preset.source },
       receiver: preset.receiver ?? { ...this.engine.receiver, freq: preset.freq },
     });
   }

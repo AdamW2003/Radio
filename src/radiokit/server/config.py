@@ -27,6 +27,7 @@ from radiokit.server.receiver import ReceiverSettings, place_center
 from radiokit.sources.base import SampleSource
 
 __all__ = [
+    "BLOCK_S",
     "FFT_SIZES",
     "MAX_ROWS_PER_S",
     "MIN_ROWS_PER_S",
@@ -42,7 +43,7 @@ __all__ = [
     "receiver_for",
 ]
 
-SourceKind = Literal["simulated", "rtlsdr"]
+SourceKind = Literal["simulated", "rtlsdr", "recording"]
 
 #: Sample rates offered in the UI (Hz). Rates above ``MAX_RELIABLE_RATE`` may drop samples.
 SAMPLE_RATES = (250e3, 1.024e6, 1.4e6, 1.8e6, 2.048e6, 2.4e6, 2.8e6, 3.2e6)
@@ -56,12 +57,13 @@ USB_QUEUE_SECONDS = 3.0
 READ_TIMEOUT_S = 3.0
 #: Blocks are a multiple of this (librtlsdr transfers are multiples of 16 KiB = 8192 samples).
 _BLOCK_QUANTUM = 8192
-_TARGET_BLOCK_S = 0.0137
+#: Length aimed for, short enough to respond at once to tuning.
+BLOCK_S = 0.0137
 
 
 def block_size_for(sample_rate: float) -> int:
-    """Samples per block: about 14 ms, where the 8192-sample granularity allows it."""
-    return _BLOCK_QUANTUM * max(1, round(sample_rate * _TARGET_BLOCK_S / _BLOCK_QUANTUM))
+    """Samples per block from a dongle: about 14 ms, where the 8192-sample steps allow it."""
+    return _BLOCK_QUANTUM * max(1, round(sample_rate * BLOCK_S / _BLOCK_QUANTUM))
 
 
 def check_center_freq(kind: SourceKind, freq: float, direct_sampling: int) -> None:
@@ -77,7 +79,10 @@ def check_center_freq(kind: SourceKind, freq: float, direct_sampling: int) -> No
 
 
 class SourceConfig(BaseModel):
-    """A source to open. ``center_freq`` is where the hardware is tuned."""
+    """A source to open. ``center_freq`` is where the hardware is tuned.
+
+    For a recording, frequency and sample rate come from the file; the engine fills them in.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
@@ -88,16 +93,17 @@ class SourceConfig(BaseModel):
     ppm: int = Field(default=0, ge=-200, le=200)
     direct_sampling: Literal[0, 1, 2] = 0
     device_index: int = Field(default=0, ge=0, le=15)
-
-    @field_validator("sample_rate")
-    @classmethod
-    def _check_rate(cls, v: float) -> float:
-        if not any(lo <= v <= hi for lo, hi in VALID_RATE_RANGES):
-            raise ValueError("sample rate must be 225-300 kS/s or 0.9-3.2 MS/s")
-        return v
+    #: Which recording to play: an id from the recordings folder.
+    recording: str | None = Field(default=None, max_length=255)
 
     @model_validator(mode="after")
-    def _check_freq(self) -> Self:
+    def _check(self) -> Self:
+        if (self.kind == "recording") != (self.recording is not None):
+            raise ValueError("'recording' goes with a source of kind 'recording'")
+        if self.kind != "recording" and not any(
+            lo <= self.sample_rate <= hi for lo, hi in VALID_RATE_RANGES
+        ):
+            raise ValueError("sample rate must be 225-300 kS/s or 0.9-3.2 MS/s")
         check_center_freq(self.kind, self.center_freq, self.direct_sampling)
         return self
 
@@ -125,7 +131,7 @@ class SourceConfig(BaseModel):
 
     def to_radio(self) -> RadioSettings:
         """Settings for the source constructors (never with a digital offset)."""
-        return RadioSettings(**self.model_dump(exclude={"kind"}))
+        return RadioSettings(**self.model_dump(exclude={"kind", "recording"}))
 
 
 class SpectrumSettings(BaseModel):
@@ -145,7 +151,7 @@ class SpectrumSettings(BaseModel):
 
 
 def build_source(config: SourceConfig) -> SampleSource:
-    """Create the (unopened) source for ``config``."""
+    """Create the (unopened) live source for ``config``."""
     radio = config.to_radio()
     if config.kind == "simulated":
         from radiokit.sources.synthetic import simulated_radio
@@ -187,7 +193,7 @@ def preset_summary(preset: Preset) -> dict[str, Any]:
         "name": preset.name,
         "description": preset.description,
         "freq": preset.radio.center_freq,
-        "source": source.model_dump(exclude={"kind"}),
+        "source": source.model_dump(exclude={"kind", "recording"}),
         "receiver": receiver.model_dump() if receiver else None,
     }
 
