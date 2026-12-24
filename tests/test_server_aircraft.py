@@ -224,12 +224,13 @@ def test_the_location_is_neither_sent_nor_logged(
 
 def test_trails_are_short(setup: Setup) -> None:
     """One message per second for ten minutes."""
-    for i in range(600):
-        setup.clock.now += 1
-        fields = {"type": "position", "altitude_ft": None, "signal_db": -20.0}
-        place = {"latitude": 50 + i / 1000, "longitude": 1.0}
-        d = type("D", (), {"fields": {"icao": "1", **fields, **place}})()
-        setup.service._update(d, setup.clock.now)  # type: ignore[arg-type]
+    with setup.service._lock:  # the service's own thread goes on meanwhile
+        for i in range(600):
+            setup.clock.now += 1
+            fields = {"type": "position", "altitude_ft": None, "signal_db": -20.0}
+            place = {"latitude": 50 + i / 1000, "longitude": 1.0}
+            d = type("D", (), {"fields": {"icao": "1", **fields, **place}})()
+            setup.service._update(d, setup.clock.now)  # type: ignore[arg-type]
     trail = setup.list["1"]["trail"]
     assert len(trail) == 60
     assert trail == sorted(trail)
@@ -237,10 +238,16 @@ def test_trails_are_short(setup: Setup) -> None:
 
 
 def test_the_list_is_bounded(setup: Setup) -> None:
-    for i in range(400):
-        setup.clock.now += 0.01
-        fields = {"icao": f"{i:06X}", "type": "identification", "callsign": "X", "signal_db": 0.0}
-        setup.service._update(type("D", (), {"fields": fields})(), setup.clock.now)  # type: ignore[arg-type]
+    with setup.service._lock:  # the service's own thread goes on meanwhile
+        for i in range(400):
+            setup.clock.now += 0.01
+            fields = {
+                "icao": f"{i:06X}",
+                "type": "identification",
+                "callsign": "X",
+                "signal_db": 0.0,
+            }
+            setup.service._update(type("D", (), {"fields": fields})(), setup.clock.now)  # type: ignore[arg-type]
     assert len(setup.list) == 300
     assert "000000" not in setup.list
 
