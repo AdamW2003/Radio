@@ -427,6 +427,10 @@ class SimulatedAircraft:
         offset_hz: Error of its transmitter's frequency.
         sends_position: Some aircraft only send who they are and how fast.
         sends_airspeed: Send airspeed and heading instead of ground speed and track.
+        category: Kind of aircraft; see :class:`radiokit.adsb.Message`.
+        squawk: Four digits from 0 to 7.
+        has_autopilot: Send what the autopilot is set to: the altitude at which climbing or
+            descending ends.
     """
 
     icao: int
@@ -444,6 +448,9 @@ class SimulatedAircraft:
     offset_hz: float = 0.0
     sends_position: bool = True
     sends_airspeed: bool = False
+    category: str = "A3"
+    squawk: str = "1000"
+    has_autopilot: bool = False
 
     def position(self, t: float) -> tuple[float, float]:
         """Latitude and longitude at time ``t``."""
@@ -472,8 +479,8 @@ class SimulatedAircraft:
     def messages(self, second: int) -> Iterator[tuple[float, bytes]]:
         """``(time, message)`` for everything sent from ``second`` until the next one.
 
-        As in reality, position and velocity are sent twice a second and the callsign every five
-        seconds, at slightly irregular times.
+        As in reality, position and velocity are sent twice a second, the callsign every five
+        seconds and the rest every few seconds, at slightly irregular times.
         """
         from radiokit.adsb import encoder
 
@@ -496,7 +503,16 @@ class SimulatedAircraft:
                 make(self.icao, self.speed_kt, self.track_deg(t), self.vertical_rate_fpm(t)),
             )
         if (second + self.icao) % 5 == 0:
-            yield at(2), encoder.identification_message(self.icao, self.callsign)
+            yield at(2), encoder.identification_message(self.icao, self.callsign, self.category)
+        turn = (second + self.icao) % 3
+        if turn == 0:
+            yield at(5), encoder.status_message(self.icao, self.squawk)
+        elif turn == 1:
+            yield at(5), encoder.equipment_message(self.icao)
+        elif self.has_autopilot:
+            t = at(5)
+            target = self.altitude_ft + math.copysign(self.climb_ft, self.vertical_rate_fpm(t))
+            yield t, encoder.autopilot_message(self.icao, target, 1013.6, self.track_deg(t))
 
 
 _KM_PER_DEG = 111.195
@@ -539,18 +555,21 @@ class AdsbTraffic(Emitter):
 def _aircraft() -> list[SimulatedAircraft]:
     """Invented traffic near the Channel. The addresses are in a block no country uses."""
     return [
-        SimulatedAircraft(0xF00001, "TEST1", 51.6, 2.6, 70, 450, 300, altitude_ft=36_000),
+        SimulatedAircraft(0xF00001, "TEST1", 51.6, 2.6, 70, 450, 300, altitude_ft=36_000,
+                          category="A5", squawk="2211", has_autopilot=True),
         SimulatedAircraft(0xF00002, "DEMO22", 50.8, 1.6, 45, 380, 80, clockwise=False,
-                          altitude_ft=24_000, climb_ft=5_000, relative_db=-4, offset_hz=30e3),
+                          altitude_ft=24_000, climb_ft=5_000, relative_db=-4, offset_hz=30e3,
+                          squawk="5432", has_autopilot=True),
         SimulatedAircraft(0xF00003, "FAKE333", 51.1, 3.6, 30, 260, 190,
                           altitude_ft=9_000, climb_ft=4_000, climb_s=720, relative_db=-6,
-                          offset_hz=-50e3),
+                          offset_hz=-50e3, category="A2", squawk="0317", has_autopilot=True),
         SimulatedAircraft(0xF00004, "MOCK4", 52.2, 1.4, 25, 110, 20, clockwise=False,
-                          altitude_ft=2_500, relative_db=-9, offset_hz=80e3),
+                          altitude_ft=2_500, relative_db=-9, offset_hz=80e3, category="A1",
+                          squawk="7000"),
         SimulatedAircraft(0xF00005, "SIM55", 51.9, 4.2, 55, 420, 240, altitude_ft=31_000,
-                          relative_db=-12, sends_airspeed=True),
+                          relative_db=-12, sends_airspeed=True, squawk="1000"),
         SimulatedAircraft(0xF00006, "NOPOS6", 51.4, 2.2, 40, 300, 0, altitude_ft=18_000,
-                          relative_db=-8, sends_position=False),
+                          relative_db=-8, sends_position=False, category="A7"),
     ]  # fmt: skip
 
 

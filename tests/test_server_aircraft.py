@@ -129,7 +129,9 @@ def test_one_record_per_address(setup: Setup) -> None:
     assert (a["callsign"], a["messages"], a["stale"]) == ("TEST1", 1, False)
     unknown = (
         "latitude longitude altitude_ft speed_kt speed_type track_deg track_type "
-        "vertical_rate_fpm position_s distance_km bearing_deg"
+        "vertical_rate_fpm position_s distance_km bearing_deg category gnss_minus_baro_ft squawk "
+        "emergency selected_altitude_ft selected_by selected_heading_deg pressure_hpa modes "
+        "adsb_version accuracy_m"
     )
     assert {k: a[k] for k in unknown.split()} == dict.fromkeys(unknown.split())  # never 0
     assert a["trail"] == []
@@ -148,6 +150,68 @@ def test_one_record_per_address(setup: Setup) -> None:
     a = setup.list["ABC123"]
     assert (a["speed_type"], a["track_type"], a["vertical_rate_fpm"]) == ("true", "heading", 0)
     assert len(setup.list) == 1
+
+
+def test_what_else_aircraft_say(setup: Setup) -> None:
+    setup.send(
+        *pair(1, 51, 1),
+        enc.identification_message(1, "TEST1", "A5"),
+        enc.status_message(1, "7700", 1),
+        enc.autopilot_message(1, 32_000, 1013.6, 90),
+        enc.equipment_message(1, 2, 10),
+        enc.velocity_message(1, 300, 45, 0, -125),
+    )
+    a = setup.list["000001"]
+    assert (a["category"], a["squawk"], a["emergency"]) == ("A5", "7700", "general")
+    assert (a["selected_altitude_ft"], a["selected_by"], a["pressure_hpa"]) == (
+        32_000,
+        "pilot",
+        1013.6,
+    )
+    assert a["modes"] == ("autopilot", "collision avoidance")
+    assert (a["adsb_version"], a["accuracy_m"], a["gnss_minus_baro_ft"]) == (2, 10, -125)
+    # None of these messages changes where it is.
+    assert (a["on_ground"], a["altitude_ft"], a["latitude"]) == (
+        False,
+        30_000,
+        pytest.approx(51, abs=1e-3),
+    )
+    assert a["trail"] == [[a["latitude"], a["longitude"], 30_000]]
+
+    # What isn't repeated no longer holds; what doesn't change stays.
+    for _ in range(5):
+        setup.clock.now += 13
+        setup.send(enc.velocity_message(1, 300, 0, 0))
+    a = setup.list["000001"]
+    assert (a["squawk"], a["emergency"], a["selected_altitude_ft"], a["modes"]) == (None,) * 4
+    assert a["category"] == "A5"
+
+
+def test_reach_in_each_direction(setup: Setup) -> None:
+    def reach() -> list[float | None] | None:
+        found: list[float | None] | None = setup.service.state()["reach_km"]
+        return found
+
+    setup.send(*pair(1, 52, 0))
+    assert reach() is None  # from where?
+    setup.place = GREENWICH
+    setup.send(*pair(1, 52, 0), *pair(2, 51.4779, 1))
+    found = reach()
+    assert found is not None
+    assert len(found) == 36
+    assert {i: km for i, km in enumerate(found) if km} == {
+        0: pytest.approx(58, abs=0.5),
+        9: pytest.approx(69, abs=0.5),
+    }
+    setup.send(pos(2, 51.4779, 0.99, True))  # nearer is no record
+    assert reach() == found
+    setup.place = Location(latitude=51.0, longitude=0.0)
+    assert reach() is None
+    setup.send(pos(1, 52.0, 0, True))
+    assert reach() is not None
+    setup.service.begin("simulated", True)
+    setup.settle()
+    assert reach() is None
 
 
 def test_silent_aircraft_fade_and_leave(setup: Setup) -> None:

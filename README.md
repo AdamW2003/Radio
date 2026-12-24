@@ -226,6 +226,19 @@ a map and in a table.
 Point at an aircraft in the table to see it on the map, or the other way around. Click to keep it highlighted. A dash means
 that the aircraft hasn't sent the value. To try it without a dongle, use `--simulate`.
 
+The map also shows airports, runways, cities and lakes, more of them the closer you zoom in. The color of an aircraft and
+of the line behind it is its altitude, and the shape is its kind. *What the map shows*, at the bottom of the list, explains
+all of it.
+
+Below the table are the details of the highlighted aircraft, in two parts:
+
+- **Received from the aircraft:** what it sends, including its kind, squawk, what the autopilot is set to, and emergencies.
+- **Inferred by radiokit:** what follows from that. Its airline, country and, for aircraft from the United States,
+  registration; whether it is climbing or turning; which airport or runway it is probably going to; where to look for
+  it; and when it will be closest to you if it goes straight on. These are calculations and guesses, and can be wrong.
+
+With none highlighted there is an overview instead: the nearest, highest and fastest, and how far you receive.
+
 **Listen to airband** stops tracking and switches to aircraft voice: the radio can do only one at a time, so the map
 stops updating. Type in the frequency of your local tower or approach; the preset's 121.5 MHz is the emergency channel
 and usually silent. Nothing in a voice transmission tells which aircraft on the map it comes from.
@@ -498,7 +511,9 @@ make fixtures     # regenerate data/samples/
 ```
 
 The coastlines and borders of the maps are simplified from [Natural Earth](https://www.naturalearthdata.com)
-(public domain) by `scripts/make_map.py`.
+(public domain) by `scripts/make_map.py`. Cities and lakes on the aircraft map come from there, too, airports and runways from
+[OurAirports](https://ourairports.com/data/) (public domain) and names of airlines from [Wikidata](https://www.wikidata.org)
+(CC0), by `scripts/make_aviation.py`.
 
 CI (GitHub Actions) runs lint, `mypy --strict` and the tests on Python 3.11 and 3.13, without
 librtlsdr or PortAudio installed; the tests without the `ui` packages; and the browser interface's own

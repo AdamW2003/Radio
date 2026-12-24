@@ -1,6 +1,7 @@
 <script lang="ts" module>
+  import fineUrl from "../assets/map-fine.json?url";
   import mapUrl from "../assets/map.json?url";
-  import type { MapData, Position } from "../lib/geo";
+  import type { MapData, MapView, Point, Position, Size } from "../lib/geo";
 
   /** Something on the map. Those with an unknown position aren't drawn. */
   export interface MapItem {
@@ -15,19 +16,33 @@
     distance_km: number | null;
     /** Second line of the label when it is highlighted. */
     more: string;
+    /** Second line of the label otherwise. */
+    note?: string;
   }
 
-  let loading: Promise<MapData> | null = null;
+  /** What is needed to draw something on the map. */
+  export interface MapFrame {
+    origin: Position;
+    view: MapView;
+    size: Size;
+    /** Where a position is on the screen. */
+    at: (p: Position) => Point;
+  }
 
-  /** The coastlines, fetched when first needed. */
-  function loadMap(): Promise<MapData> {
-    loading ??= fetch(mapUrl).then((r) => {
+  const loading: Record<string, Promise<MapData>> = {};
+
+  /** Coastlines, fetched when first needed. */
+  function loadMap(url: string): Promise<MapData> {
+    const map = (loading[url] ??= fetch(url).then((r) => {
       if (!r.ok) throw new Error(r.statusText);
       return r.json() as Promise<MapData>;
-    });
-    loading.catch(() => (loading = null)); // try again next time
-    return loading;
+    }));
+    map.catch(() => delete loading[url]); // try again next time
+    return map;
   }
+
+  /** The finer coastlines are only drawn up to this far from the origin, or there would be too many. */
+  const FINE_KM = 600;
 </script>
 
 <script lang="ts" generics="T extends MapItem">
@@ -35,7 +50,7 @@
   import { onMount, untrack, type Snippet } from "svelte";
   import {
     chooseOrigin, clampMap, distanceKm, edgeArrow, fitMap, mapPath, MAX_KM, project,
-    rings, roundKm, toScreen, trackOnMap, zoomMap, type MapView, type Point,
+    rings, roundKm, toScreen, trackOnMap, zoomMap,
   } from "../lib/geo"; // prettier-ignore
   import { formatDistance } from "../lib/format";
   import type { Highlight } from "../lib/highlight.svelte";
@@ -63,27 +78,34 @@
     maxKm?: number;
     /** The map adjusts itself to show all items. Otherwise it starts, and stays, around home. */
     follow?: boolean;
+    /** Show finer coastlines when looking closely. */
+    fine?: boolean;
     /** Lines under the items, in km from the origin. */
     under?: Snippet<[origin: Position]>;
+    /** More under the items, in px. */
+    overlay?: Snippet<[frame: MapFrame]>;
   }
   let {
     items, home, highlight, highlighted, live, noun, mark, attribute, minKm, emptyKm, faintTrail, symbol,
-    maxKm = MAX_KM, follow = true, under,
+    maxKm = MAX_KM, follow = true, fine = false, under, overlay,
   }: Props = $props(); // prettier-ignore
 
   const CLICK_PX = 4; // less movement than this is a click
 
   let map = $state.raw<MapData | null>(null);
+  let fineMap = $state.raw<MapData | null>(null);
   let failed = $state(false);
   let width = $state(0);
   let height = $state(0);
   const size = $derived({ width, height });
 
   onMount(() => {
-    loadMap().then(
+    loadMap(mapUrl).then(
       (m) => (map = m),
       () => (failed = true),
     );
+    // (Without it, the others stay.)
+    if (fine) loadMap(fineUrl).then((m) => (fineMap = m), () => {}); // prettier-ignore
   });
 
   interface Located {
@@ -131,13 +153,25 @@
     view = fitMap(points, size, shown.length ? minKm : emptyKm, maxKm);
   });
 
-  const coast = $derived(map && origin ? mapPath(map.coast, map.scale, origin, maxKm) : "");
-  const borders = $derived(map && origin ? mapPath(map.borders, map.scale, origin, maxKm) : "");
+  const paths = (m: MapData | null, km: number) =>
+    m && origin
+      ? { coast: mapPath(m.coast, m.scale, origin, km), borders: mapPath(m.borders, m.scale, origin, km) }
+      : null;
+  const wholePaths = $derived(paths(map, maxKm));
+  const finePaths = $derived(paths(fineMap, FINE_KM));
+  /** From the origin to the farthest corner of the view, km. */
+  const cornerKm = $derived(Math.hypot(view.x, view.y) + Math.hypot(width, height) / 2 / view.scale);
+  const land = $derived((cornerKm < FINE_KM && finePaths) || wholePaths);
+
+  const frame = $derived.by((): MapFrame | null => {
+    if (!origin) return null;
+    const from = origin;
+    return { origin, view, size, at: (p) => toScreen(view, size, project(from, p)) };
+  });
 
   const drawn = $derived.by(() => {
-    if (!origin) return [];
-    const from = origin;
-    const at = (p: Position) => toScreen(view, size, project(from, p));
+    if (!frame) return [];
+    const { origin: from, at } = frame;
     return located.map(({ item, position }) => ({
       item,
       point: at(position),
@@ -246,8 +280,8 @@
   {#if origin && width && height}
     <svg {width} {height} data-testid="map">
       <g class="land" {transform}>
-        <path class="coast" d={coast} data-testid="coast" />
-        <path class="border" d={borders} />
+        <path class="coast" d={land?.coast ?? ""} data-testid="coast" />
+        <path class="border" d={land?.borders ?? ""} />
       </g>
       {#if under}<g class="under" {transform}>{@render under(origin)}</g>{/if}
 
@@ -262,6 +296,8 @@
           <text y="20">You</text>
         </g>
       {/if}
+
+      {#if overlay && frame}<g class="overlay">{@render overlay(frame)}</g>{/if}
 
       {#each faintTrail ? drawn : [] as { item, trail } (item.id)}
         {#if item.id !== highlighted}
@@ -283,6 +319,7 @@
           <g class="look">
             {@render symbol(item, angle)}
             <text x="13" y="4">{item.name}</text>
+            {#if item.note}<text class="note" x="13" y="16">{item.note}</text>{/if}
           </g>
         </g>
       {/each}
@@ -391,6 +428,19 @@
     paint-order: stroke;
     stroke: var(--bg);
     stroke-width: 3px;
+  }
+
+  .note {
+    font-size: 10px;
+    fill: var(--muted);
+  }
+
+  .overlay {
+    pointer-events: none;
+  }
+
+  .old .overlay {
+    opacity: 0.6;
   }
 
   .ring-label {

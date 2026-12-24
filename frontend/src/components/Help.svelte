@@ -67,6 +67,12 @@
         anchor report only every 3 minutes.
       </p>
       <p>
+        On the aircraft map, shapes are kinds of aircraft and colors are altitudes; <b>What the map shows</b>
+        below the list explains them. In the details, <b>Received</b> is what an aircraft sends.
+        <b>Inferred</b> is what radiokit makes of it, such as airline, airport and closest approach, and can be
+        wrong.
+      </p>
+      <p>
         <b>Not for navigation.</b> Not every aircraft sends its position, and many boats send nothing. What
         is missing here may still be there.
       </p>

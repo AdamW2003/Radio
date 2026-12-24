@@ -164,6 +164,10 @@ Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee 
 - [ ] **Location (person):** with it entered, an aircraft you can see from the window is in the right direction and at a
   plausible distance.
 - [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **Details (person):** for a few airliners, compare kind, squawk and set altitude with a public flight tracking site. Most
+  should have them within half a minute.
+- [ ] **Inferred (person):** airline and country are right; near an airport, the runway in *Probably landing at* is the one it
+  lands on; and one that flies straight past you is closest about when and where *Closest* said.
 - [ ] **Airband (person):** *Listen to airband*, then your local tower or approach frequency: voices are understandable.
 - [ ] **Range:** note the farthest distance, and try *Gain* one or two steps lower: near an airport or a mast, less may receive more.
 - [ ] **Half an hour:** tracking goes on, the list doesn't keep old aircraft, and the page stays fast.

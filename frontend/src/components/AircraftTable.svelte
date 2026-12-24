@@ -3,6 +3,7 @@
     formatAltitude, formatClimb, formatDistance, formatSeen, formatSpeed, formatTrack, nameOf,
     orderRows, speedKind,
   } from "../lib/aircraft"; // prettier-ignore
+  import { alertOf } from "../lib/flight";
   import { highlight } from "../lib/highlight.svelte";
   import type { Aircraft } from "../lib/protocol";
   import TrackTable from "./TrackTable.svelte";
@@ -18,6 +19,10 @@
   <th scope="col">Climb<small>ft/min</small></th>
   <th scope="col">Distance<small>km</small></th>
   <th scope="col">Seen<small>ago</small></th>
+{/snippet}
+
+{#snippet note(a: Aircraft)}
+  {#if alertOf(a)}<b class="alert" title={alertOf(a)}>!</b>{/if}
 {/snippet}
 
 {#snippet cells(a: Aircraft)}
@@ -46,5 +51,15 @@
   name={nameOf}
   title={(a) => (a.callsign ? `Address ${a.icao}` : "The callsign isn't known yet")}
   {head}
+  {note}
   {cells}
 />
+
+<style>
+  .alert {
+    padding: 0 5px;
+    border: 1px solid var(--bad);
+    border-radius: 3px;
+    color: var(--bad);
+  }
+</style>

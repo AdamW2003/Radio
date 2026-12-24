@@ -33,6 +33,9 @@ function bearing([la, oa]: Position, [lb, ob]: Position): number {
   );
 }
 
+/** The same in degrees, from 0 to 360. */
+export const bearingDeg = (a: Position, b: Position): number => (bearing(a, b) / RAD + 360) % 360;
+
 export function project(origin: Position, p: Position): Point {
   const r = distanceKm(origin, p);
   const a = bearing(origin, p);

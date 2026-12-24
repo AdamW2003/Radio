@@ -26,6 +26,19 @@ _MAX_AIRCRAFT = 300
 #: A trail has at most this many points, at least this far apart: the last four minutes.
 _TRAIL_POINTS = 60
 _TRAIL_STEP_S = 4.0
+#: What the autopilot is set to, squawks and emergencies are no longer true if not repeated.
+_FORGET_S = 60.0
+#: The farthest aircraft are kept for each of this many equal parts of the horizon.
+_SECTORS = 36
+#: Nothing is received from farther than this: the position is wrong, or not from here.
+_FARTHEST_KM = 800.0
+_AUTOPILOT = (
+    "selected_altitude_ft",
+    "selected_by",
+    "selected_heading_deg",
+    "pressure_hpa",
+    "modes",
+)
 
 
 class AircraftListener(Protocol):
@@ -57,7 +70,18 @@ class _Aircraft:
     track_deg: float | None = None
     track_type: str | None = None
     vertical_rate_fpm: int | None = None
-    trail: deque[tuple[float, float]] = field(default_factory=lambda: deque(maxlen=_TRAIL_POINTS))
+    gnss_minus_baro_ft: int | None = None
+    category: str | None = None
+    squawk: str | None = None
+    emergency: str | None = None
+    status_seen: float = 0.0
+    autopilot: dict[str, Any] = field(default_factory=dict)
+    autopilot_seen: float = 0.0
+    adsb_version: int | None = None
+    accuracy_m: int | None = None
+    trail: deque[tuple[float, float, int | None]] = field(
+        default_factory=lambda: deque(maxlen=_TRAIL_POINTS)
+    )
     trail_seen: float = 0.0
 
     def update(self, fields: dict[str, Any], now: float) -> None:
@@ -68,10 +92,24 @@ class _Aircraft:
         kind = fields["type"]
         if kind == "identification":
             self.callsign = fields["callsign"] or self.callsign
+            self.category = fields.get("category") or self.category
+            return
+        if kind == "status":
+            self.squawk, self.emergency = fields["squawk"], fields["emergency"]
+            self.status_seen = now
+            return
+        if kind in ("autopilot", "equipment"):
+            self.accuracy_m = fields["accuracy_m"]
+            if kind == "equipment":
+                self.adsb_version = fields["adsb_version"]
+            else:
+                self.autopilot = {name: fields[name] for name in _AUTOPILOT}
+                self.autopilot_seen = now
             return
         if kind == "velocity":
             self._move(fields)
             self.vertical_rate_fpm = fields["vertical_rate_fpm"]
+            self.gnss_minus_baro_ft = fields["gnss_minus_baro_ft"]
             return
         self.on_ground = kind == "surface position"
         self.altitude_ft = fields["altitude_ft"]
@@ -82,7 +120,7 @@ class _Aircraft:
             self.position = (fields["latitude"], fields["longitude"])
             self.position_seen = now
             if not self.trail or now - self.trail_seen >= _TRAIL_STEP_S:
-                self.trail.append(self.position)
+                self.trail.append((*self.position, self.altitude_ft))
                 self.trail_seen = now
 
     def _move(self, fields: dict[str, Any]) -> None:
@@ -109,6 +147,9 @@ class AircraftService(Tracker[_Aircraft, Detection]):
     ) -> None:
         super().__init__(listener.on_aircraft, location, clock)
         self._decoder = AdsbDecoder(SAMPLE_RATE)
+        #: Farthest distance in km received in each direction, and where from.
+        self._reach: list[float] = [0.0] * _SECTORS
+        self._reach_from: Location | None = None
 
     @staticmethod
     def receives(center_freq: float, sample_rate: float) -> bool:
@@ -135,6 +176,27 @@ class AircraftService(Tracker[_Aircraft, Detection]):
             aircraft = self._items[icao] = _Aircraft(icao, now)
         aircraft.update(found.fields, now)
         self._messages += 1
+        if found.fields.get("latitude") is not None:
+            self._measure(aircraft.position)
+
+    def _measure(self, position: tuple[float, float] | None) -> None:
+        """Remember how far away it was, if that is a record for its direction."""
+        place = self.location()
+        if place != self._reach_from:
+            self._reach, self._reach_from = [0.0] * _SECTORS, place
+        distance, bearing = self._from_here(place, position)
+        if distance is not None and bearing is not None and distance <= _FARTHEST_KM:
+            sector = bearing * _SECTORS // 360
+            self._reach[sector] = max(self._reach[sector], distance)
+
+    def _clear(self) -> None:
+        super()._clear()
+        self._reach = [0.0] * _SECTORS
+
+    def _more(self) -> dict[str, Any]:
+        # Measured from another place, it means nothing.
+        known = any(self._reach) and self.location() == self._reach_from
+        return {"reach_km": [km or None for km in self._reach] if known else None}
 
     def _remove_old(self) -> None:
         gone = [a.icao for a in self._items.values() if self._as_of - a.seen > _REMOVE_S]
@@ -148,6 +210,10 @@ class AircraftService(Tracker[_Aircraft, Detection]):
     def _describe(self, item: _Aircraft, place: Location | None) -> dict[str, Any]:
         a = item
         distance, bearing = self._from_here(place, a.position)
+
+        def current(seen: float) -> bool:
+            return self._as_of - seen <= _FORGET_S
+
         return {
             "icao": a.icao,
             "callsign": a.callsign,
@@ -160,6 +226,13 @@ class AircraftService(Tracker[_Aircraft, Detection]):
             "track_deg": a.track_deg,
             "track_type": a.track_type,
             "vertical_rate_fpm": a.vertical_rate_fpm,
+            "category": a.category,
+            "gnss_minus_baro_ft": a.gnss_minus_baro_ft,
+            "squawk": a.squawk if current(a.status_seen) else None,
+            "emergency": a.emergency if current(a.status_seen) else None,
+            **{n: a.autopilot.get(n) if current(a.autopilot_seen) else None for n in _AUTOPILOT},
+            "adsb_version": a.adsb_version,
+            "accuracy_m": a.accuracy_m,
             "signal_db": a.signal_db,
             "messages": a.messages,
             "seen_s": self._age(a.seen),

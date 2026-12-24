@@ -249,6 +249,23 @@ export interface Aircraft {
   /** Movement over the ground, or where the nose points. */
   track_type: "track" | "heading" | null;
   vertical_rate_fpm: number | null;
+  /** Kind of aircraft, e.g. "A3"; see `CATEGORIES` in lib/flight.ts. */
+  category: string | null;
+  /** Height above the WGS84 ellipsoid less barometric altitude. */
+  gnss_minus_baro_ft: number | null;
+  /** Four digits assigned by air traffic control. */
+  squawk: string | null;
+  emergency: "none" | "general" | "medical" | "fuel" | "radio" | "unlawful" | "downed" | null;
+  /** What the autopilot and the altimeter are set to. */
+  selected_altitude_ft: number | null;
+  selected_by: "pilot" | "computer" | null;
+  selected_heading_deg: number | null;
+  pressure_hpa: number | null;
+  /** What is switched on, e.g. "autopilot", "approach". */
+  modes: string[] | null;
+  /** Edition of the standard: 0, 1 or 2. */
+  adsb_version: number | null;
+  accuracy_m: number | null;
   signal_db: number;
   messages: number;
   /** Seconds from the last message, and the last position, to the time of the picture. */
@@ -257,8 +274,8 @@ export interface Aircraft {
   stale: boolean;
   distance_km: number | null;
   bearing_deg: number | null;
-  /** Earlier positions, oldest first. */
-  trail: [number, number][];
+  /** Earlier positions, oldest first, with the altitude there. */
+  trail: [latitude: number, longitude: number, altitude_ft: number | null][];
 }
 
 /** What tracking aircraft and tracking ships have in common. */
@@ -275,6 +292,8 @@ export interface TrackingState {
 
 export interface AircraftState extends TrackingState {
   type: "aircraft";
+  /** Farthest received in each of 36 directions, from north clockwise, km. */
+  reach_km: (number | null)[] | null;
   aircraft: Aircraft[];
 }
 

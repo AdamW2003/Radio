@@ -20,16 +20,29 @@ values are ``null``, never 0::
     messages      ADS-B messages received since the stream began
     time          when the picture was right, in seconds since 1970; it stands still unless
                   the status is "live" or "playback"
+    reach_km      farthest distance received since the stream began in each of 36 directions, from
+                  north clockwise; null without a location or if there is none yet
     aircraft      a list of
       icao                  address, six hex digits ("~" in front: not assigned by a country)
       callsign, latitude, longitude, altitude_ft (barometric), on_ground
       speed_kt, speed_type  "ground", or "true" or "indicated" airspeed
       track_deg, track_type "track" over the ground, or "heading" of the nose
       vertical_rate_fpm, signal_db (dBFS), messages
+      category              kind of aircraft: "A1" (light) to "A5" (heavy), "A6" (fast), "A7"
+                            (helicopter), "B1" (glider), "B2" (balloon), "B6" (drone), "C1" (car)
+      gnss_minus_baro_ft    height above the WGS84 ellipsoid less barometric altitude
+      squawk, emergency     "none", "general", "medical", "fuel", "radio", "unlawful" or "downed"
+      selected_altitude_ft, selected_by ("pilot" or "computer"), selected_heading_deg,
+      pressure_hpa, modes   what the autopilot and altimeter are set to; modes is a list of what is
+                            on, such as "autopilot" or "approach"
+      adsb_version (0 to 2), accuracy_m   of the equipment and the position, as it claims
       seen_s, position_s    seconds from the last message and position to ``time``
       stale                 nothing heard for 15 s; after 60 s it leaves the list
       distance_km, bearing_deg   from the stored location
-      trail                 up to 60 earlier positions, [latitude, longitude], oldest first
+      trail                 up to 60 positions, [latitude, longitude, altitude_ft], oldest first
+
+All of this is received. What radiokit infers from it, such as the airline or the closest
+approach, is worked out in the browser (``lib/flight.ts``) and isn't in the message.
 
 The ``ships`` message is the same for AIS. Everything in it is what a transmitter claims, and texts
 can contain any of the characters `` !"#$%&'()*+,-./0-9:;<=>?@A-Z[\\]^_``::

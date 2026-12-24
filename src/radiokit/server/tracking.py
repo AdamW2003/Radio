@@ -117,6 +117,10 @@ class Tracker(ABC, Generic[Item, Found]):
     def _describe(self, item: Item, place: Location | None) -> dict[str, Any]:
         """An entry of the list for browsers."""
 
+    def _clear(self) -> None:
+        """What follows was received elsewhere or at another time. With the lock held."""
+        self._items.clear()
+
     def _more(self) -> dict[str, Any]:
         """What else to tell browsers."""
         return {}
@@ -200,7 +204,7 @@ class Tracker(ABC, Generic[Item, Found]):
             # Real aircraft and ships move on while the radio is elsewhere, and old ones leave the
             # list by themselves. Simulated ones start again, and recordings are of another time.
             if self._next_source != "rtlsdr" or self._source != "rtlsdr":
-                self._items.clear()
+                self._clear()
             self._messages = 0
             self._source = self._next_source
         self._dirty.set()

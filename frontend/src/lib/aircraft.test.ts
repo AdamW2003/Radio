@@ -3,30 +3,7 @@ import {
   compareAircraft, formatAltitude, formatClimb, formatDistance, formatSeen, formatSpeed,
   formatTrack, nameOf, orderRows, speedKind,
 } from "./aircraft"; // prettier-ignore
-import type { Aircraft } from "./protocol";
-
-const make = (icao: string, more: Partial<Aircraft> = {}): Aircraft => ({
-  icao,
-  callsign: null,
-  latitude: null,
-  longitude: null,
-  on_ground: false,
-  altitude_ft: null,
-  speed_kt: null,
-  speed_type: null,
-  track_deg: null,
-  track_type: null,
-  vertical_rate_fpm: null,
-  signal_db: -20,
-  messages: 1,
-  seen_s: 0,
-  position_s: null,
-  stale: false,
-  distance_km: null,
-  bearing_deg: null,
-  trail: [],
-  ...more,
-});
+import { makeAircraft as make } from "./aircraft.fixture";
 
 test("aircraft are sorted by distance, then by callsign or address", () => {
   const list = [

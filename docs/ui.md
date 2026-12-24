@@ -142,8 +142,26 @@ altitude and speed. Changing tabs never changes what the radio does.
 - An aircraft fades 15 seconds after its last message and disappears after 60.
 - **The map** is centered on your location, and on the aircraft if you haven't entered one or if they are far from it, as the
   simulated ones may be. If a highlighted aircraft is outside the view, an arrow at the edge points to it.
-- **Nothing is looked up online.** Coastlines and borders come with radiokit and are rough. Your location is only used
-  on this computer.
+- **On the map** are airports, runways, cities and lakes, depending on how close you look. Under each name is the altitude in
+  hundreds of feet, with an arrow while climbing or descending. The line behind an aircraft is the last four minutes, in the color of
+  the altitude there. The dashed line ahead shows the next two minutes if it goes straight on, or five for the highlighted one.
+  Dotted arcs around you show the farthest distance received in each of 36 directions since tracking began.
+- **Received values** come from these messages: callsign and kind (types 1 to 4), position and altitude (5 to 18), speed (19),
+  squawk and emergency (28), autopilot and altimeter settings (29) and version and accuracy (31). Not every aircraft
+  sends all of them. Squawk, emergency and settings disappear if they aren't repeated for a minute.
+- **Inferred values** are worked out in the browser (`lib/flight.ts`) and always shown apart from received ones, with the reason
+  in the tooltip:
+  - *Airline*: the first three letters of a callsign like `BAW12P`. The list comes from Wikidata and has gaps.
+  - *Registered*: each country has its own range of addresses. Territories count as their country. United States addresses also
+    give the registration, or tell that it isn't a civil one.
+  - *Airport*: a runway if the aircraft is descending in line with it at a usual height; otherwise an airport if there is only
+    one it can be; for climbing aircraft, one where it was low in the last four minutes. When in doubt there is none.
+  - *Closest* and the lines ahead: straight on at the same speed and altitude, which few aircraft do for long. Not for those that
+    send only airspeed, as the wind is unknown.
+  - *Look*: direction and angle above the horizon, for a flat horizon at sea level.
+  - *GPS height*: altitude by air pressure plus the difference the aircraft sends. Above the ellipsoid, not the sea.
+- **Nothing is looked up online.** The map, airports and airlines come with radiokit, are simplified and can be out of
+  date. Your location is only used on this computer.
 - An IQ recording made at 1090 MHz with exactly 2 MS/s shows its aircraft when it is played.
 - On the command line: `radio decode adsb --preset adsb_1090`, with `--json` for all fields.
 
@@ -328,4 +346,6 @@ make check-ui                           # type check, unit tests, browser smoke 
 ```
 
 `frontend/src/assets/map.json` is made by `scripts/make_map.py` from [Natural Earth](https://www.naturalearthdata.com)
-data, which is in the public domain. The page loads it when a tab with a map is first opened.
+data, which is in the public domain. The page loads it when a tab with a map is first opened. `map-fine.json`, from the same
+script, has more points; the aircraft map uses it when you look closely. `aviation.json` is made by `scripts/make_aviation.py` from
+OurAirports, Natural Earth and Wikidata. `lib/countries.ts` has the ranges of addresses from ICAO Annex 10.

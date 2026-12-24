@@ -73,6 +73,54 @@ test("tracks aircraft, links the table and the map, and goes back", async ({ pag
   await expect(page.getByLabel("Mode")).toHaveValue("wbfm");
 });
 
+test("shows what is received and, apart from that, what is inferred", async ({ page }) => {
+  await page.getByRole("tab", { name: "Aircraft" }).click();
+  await page.getByRole("button", { name: /^(Enter|Change) location$/ }).click();
+  await page.getByLabel("Latitude").fill("51.0 N");
+  await page.getByLabel("Longitude").fill("1.9 E");
+  await page.getByRole("button", { name: "Save location" }).click();
+  await track(page);
+
+  // The map has more on it than coasts, and says how far was received.
+  await expect(page.getByTestId("places").locator("[data-airport=EBBR]")).toBeAttached();
+  await expect(page.getByTestId("places")).toContainText("BRU");
+  await expect(page.getByTestId("reach")).toHaveAttribute("d", /^M/);
+  await expect(symbol(page, "F00001").locator("[data-shape=airliner]")).toBeAttached({ timeout: 10_000 });
+  await expect(symbol(page, "F00004").locator("[data-shape=light]")).toBeAttached({ timeout: 10_000 });
+  await expect(symbol(page, "F00001")).toContainText("360");
+
+  // Without a highlighted one, the traffic as a whole.
+  const details = page.getByTestId("details");
+  await expect(details).toContainText("Overview");
+  await expect(details).toContainText("Highest");
+  await expect(details).toContainText("TEST1, 36000 ft");
+  const height = (await details.boundingBox())!.height;
+
+  // From the keyboard, too.
+  await page.getByRole("button", { name: "TEST1" }).focus();
+  await expect(details.getByRole("heading", { name: "TEST1" })).toBeVisible();
+  const received = page.getByTestId("received");
+  await expect(received).toContainText("Heavy aircraft", { timeout: 10_000 });
+  await expect(received).toContainText("2211", { timeout: 10_000 });
+  await expect(received).toContainText("36000 ft, by the pilot", { timeout: 10_000 });
+  await expect(received).not.toContainText("Level flight");
+  const inferred = page.getByTestId("inferred");
+  await expect(inferred).toContainText("Level flight");
+  await expect(inferred).toContainText("above the horizon");
+  await expect(inferred).not.toContainText("Registered"); // no country has such an address
+  await expect(page.locator('[data-ahead="F00001"] text')).not.toHaveCount(0);
+  expect((await details.boundingBox())!.height).toBe(height);
+
+  await page.locator("summary", { hasText: "What the map shows" }).click();
+  await expect(page.getByText("Helicopter", { exact: true })).toBeVisible();
+  await expect(page.getByText("above 35 000 ft")).toBeVisible();
+
+  await page.getByRole("button", { name: "Change location" }).click();
+  await page.getByRole("button", { name: "Forget it" }).click();
+  await expect(page.getByTestId("reach")).toHaveCount(0);
+  await stop(page).click();
+});
+
 test("a click pins an aircraft, pointing takes precedence, Escape lets go", async ({ page }) => {
   await track(page);
   const highlight = page.getByTestId("highlight");
