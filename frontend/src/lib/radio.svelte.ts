@@ -8,9 +8,12 @@ import {
   PROTOCOL_VERSION,
   SOURCE_PROBLEMS,
   type EngineState,
+  type Gallery,
   type Hello,
   type Meter,
   type ModeInfo,
+  type Picture,
+  type PictureLines,
   type Preset,
   type ReceiverSettings,
   type RecordingEntry,
@@ -19,6 +22,8 @@ import {
   type Row,
   type SourceConfig,
   type SpectrumSettings,
+  type SstvSettings,
+  type SstvState,
   type Stats,
 } from "./protocol";
 import type { LinkStatus } from "./socket.worker";
@@ -33,6 +38,8 @@ export interface DisplayPrefs {
   volume: number;
   /** What the record button records. */
   record: RecordChoice;
+  /** The SSTV panel is open. */
+  sstvOpen: boolean;
 }
 
 export type RecordChoice = "both" | "iq" | "audio";
@@ -46,6 +53,7 @@ const DEFAULTS: DisplayPrefs = {
   averaging: 0.6,
   volume: 0.6,
   record: "both",
+  sstvOpen: false,
 };
 
 function loadPrefs(): DisplayPrefs {
@@ -55,6 +63,7 @@ function loadPrefs(): DisplayPrefs {
     if (COLORMAPS.some((c) => c.name === saved.colormap)) prefs.colormap = saved.colormap!;
     if (["both", "iq", "audio"].includes(saved.record!)) prefs.record = saved.record!;
     if (typeof saved.autoRange === "boolean") prefs.autoRange = saved.autoRange;
+    if (typeof saved.sstvOpen === "boolean") prefs.sstvOpen = saved.sstvOpen;
     for (const key of ["floor", "ceiling", "averaging", "volume"] as const) {
       if (Number.isFinite(saved[key])) prefs[key] = saved[key]!;
     }
@@ -91,6 +100,15 @@ class Latest<T> {
   }
 }
 
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  const body = (await response.json()) as T & { message?: string };
+  if (!response.ok) throw new Error(body.message);
+  return body;
+}
+
+export const pictureUrl = (id: string) => `/api/sstv/pictures/${encodeURIComponent(id)}`;
+
 /** Clipping above this fraction of samples is worth a warning. */
 const CLIP_WARNING = 1e-4;
 
@@ -113,6 +131,10 @@ class Radio {
   /** The recordings folder, or why it can't be shown. */
   recordings = $state.raw<RecordingList | null>(null);
   recordingsError = $state<string | null>(null);
+  sstv = $state.raw<SstvState | null>(null);
+  /** Received pictures, or why they can't be shown. */
+  gallery = $state.raw<Gallery | null>(null);
+  galleryError = $state<string | null>(null);
   /** Playback position in seconds. */
   position = $state(0);
   /** The recording problem that the user has dismissed. */
@@ -123,6 +145,9 @@ class Radio {
 
   /** Receives waterfall rows; set by the waterfall. Kept out of reactivity for speed. */
   onRow: ((row: Row) => void) | null = null;
+
+  /** Receives lines of the SSTV picture being received; set by its panel. */
+  onPictureLines: ((lines: PictureLines) => void) | null = null;
 
   private connection: Connection | null = null;
   private output: AudioOutput | null = null;
@@ -140,6 +165,7 @@ class Radio {
     const scheme = location.protocol === "https:" ? "wss" : "ws";
     this.connection = new Connection(`${scheme}://${location.host}/ws`, {
       row: (row) => this.onRow?.(row),
+      picture: (lines) => this.onPictureLines?.(lines),
       status: (status) => {
         this.link = status;
         if (status !== "open") this.stats = this.meter = null;
@@ -150,6 +176,7 @@ class Radio {
           this.hello = m;
           this.dismissedProblem = -1; // the server may have been restarted
           void this.loadRecordings();
+          void this.loadGallery();
           this.outdated = m.protocol !== PROTOCOL_VERSION;
         } else if (m.type === "state") {
           const changed = this.engine && m.recordings_rev !== this.engine.recordings_rev;
@@ -157,6 +184,10 @@ class Radio {
           this.engine = m;
           if (!m.running) this.stats = this.meter = null;
           if (changed) void this.loadRecordings();
+        } else if (m.type === "sstv") {
+          const changed = this.sstv && m.gallery_rev !== this.sstv.gallery_rev;
+          this.sstv = m;
+          if (changed) void this.loadGallery();
         } else if (m.type === "meter") {
           this.meter = m;
           if (m.clipped > CLIP_WARNING) this.showClipping();
@@ -222,20 +253,49 @@ class Radio {
 
   private async loadRecordings(): Promise<void> {
     try {
-      const response = await fetch("/api/recordings");
-      const body = (await response.json()) as RecordingList & { message?: string };
-      if (!response.ok) throw new Error(body.message);
-      this.recordings = body;
+      this.recordings = await getJson<RecordingList>("/api/recordings");
       this.recordingsError = null;
     } catch (e) {
       this.recordingsError = `The recordings could not be loaded. ${e instanceof Error ? e.message : ""}`;
     }
   }
 
-  /** Delete for good. Only call this after the user has confirmed it. Returns any problem. */
-  async deleteRecording(entry: RecordingEntry): Promise<string | null> {
+  private async loadGallery(): Promise<void> {
     try {
-      const url = `/api/recordings/${encodeURIComponent(entry.id)}`;
+      this.gallery = await getJson<Gallery>("/api/sstv");
+      this.galleryError = null;
+    } catch (e) {
+      this.galleryError = `The pictures could not be loaded. ${e instanceof Error ? e.message : ""}`;
+    }
+  }
+
+  /** Change what SSTV decoding does; it is independent of listening. */
+  setSstv(changes: Partial<SstvSettings>): Promise<boolean> {
+    if (!this.sstv) return Promise.resolve(false);
+    const { on, freq, mode } = this.sstv;
+    return this.send({ cmd: "sstv", settings: { on, freq, mode, ...changes } });
+  }
+
+  /** Look for SSTV pictures in a recording, in the background. */
+  findPictures(recording: string): Promise<boolean> {
+    return this.send({ cmd: "sstv_file", recording });
+  }
+
+  stopFindingPictures(): Promise<boolean> {
+    return this.send({ cmd: "sstv_cancel" });
+  }
+
+  /** Delete for good. Only call these after the user has confirmed it. They return any problem. */
+  deleteRecording(entry: RecordingEntry): Promise<string | null> {
+    return this.delete(`/api/recordings/${encodeURIComponent(entry.id)}`);
+  }
+
+  deletePicture(picture: Picture): Promise<string | null> {
+    return this.delete(pictureUrl(picture.id));
+  }
+
+  private async delete(url: string): Promise<string | null> {
+    try {
       const response = await fetch(url, { method: "DELETE" });
       if (response.ok) return null;
       return ((await response.json()) as { message: string }).message;
@@ -249,14 +309,17 @@ class Radio {
   }
 
   /** Apply a preset's radio and receiver settings, keeping the current kind of source. */
-  applyPreset(preset: Preset): Promise<boolean> {
-    if (!this.engine) return Promise.resolve(false);
+  async applyPreset(preset: Preset): Promise<boolean> {
+    if (!this.engine) return false;
     this.chosenStep = null;
-    return this.send({
+    const done = await this.send({
       cmd: "start",
       source: { ...this.engine.live, ...preset.source },
       receiver: preset.receiver ?? { ...this.engine.receiver, freq: preset.freq },
     });
+    if (!done || preset.decoder !== "sstv") return done;
+    this.prefs.sstvOpen = true;
+    return this.setSstv({ on: true, freq: preset.freq });
   }
 
   setCenter(center_freq: number): Promise<boolean> {

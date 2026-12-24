@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -31,6 +31,7 @@ __all__ = [
     "Emitter",
     "FmTone",
     "OokPwm",
+    "SstvStation",
     "SyntheticSource",
     "Tone",
     "default_scene",
@@ -291,11 +292,89 @@ class SyntheticSource(SampleSource):
             yield block
 
 
+@dataclass
+class SstvStation(Emitter):
+    """An FM station that sends a picture by SSTV over and over, with a pause in between.
+
+    Attributes:
+        freq: Carrier frequency (Hz).
+        mode: SSTV mode (see :data:`radiokit.sstv.MODES`).
+        image: RGB picture; a test card by default.
+        deviation_hz: Peak deviation.
+        pause_s: Unmodulated carrier between pictures.
+        doppler_cycles: Doppler shift, accumulated: carrier cycles gained up to time ``t``.
+    """
+
+    freq: float
+    mode: str = "pd120"
+    image: np.ndarray | None = None
+    deviation_hz: float = 3.5e3
+    power_dbfs: float = -30.0
+    pause_s: float = 5.0
+    doppler_cycles: Callable[[Float64Array], Float64Array] | None = None
+
+    _RATE = 48_000.0
+
+    def __post_init__(self) -> None:
+        from radiokit.sstv import color_card, find_mode
+
+        self.bandwidth = 2 * (self.deviation_hz + 2.3e3)
+        self._mode = find_mode(self.mode)
+        if self.image is None:
+            self.image = color_card(self._mode)
+        self._pieces = self._make_pieces()
+        # Phase of the carrier (cycles) at every 1/_RATE s of one repetition. It is worked out
+        # a line at a time when first needed, so that starting the source takes no time.
+        self._phase: Float64Array = np.zeros(1)
+        self._known = 1
+        self._tone_cycles = 0.0
+        self._ends_at = 0.0  # end of the pieces taken so far, seconds
+        self.repeat_s = 0.910 + self._mode.duration_s + self.pause_s
+
+    def _make_pieces(self) -> Iterator[tuple[Float64Array, Float64Array]]:
+        from radiokit.sstv.encoder import tones
+
+        assert self.image is not None
+        yield from tones(self.image, self._mode)
+        yield np.array([self.pause_s + 0.1]), np.array([0.0])
+
+    def _extend(self, samples: int) -> None:
+        """Compute the phase table up to ``samples`` entries."""
+        if self._phase.size == 1:
+            self._phase = np.zeros(math.ceil((self.repeat_s + 0.05) * self._RATE) + 2)
+        while self._known < samples:
+            durations, freqs = next(self._pieces)
+            ends = self._ends_at + np.cumsum(durations)
+            self._ends_at = float(ends[-1])
+            stop = min(math.floor(self._ends_at * self._RATE) + 1, self._phase.size)
+            t = (np.arange(self._known, stop) - 0.5) / self._RATE
+            f = freqs[np.minimum(np.searchsorted(ends, t, side="right"), freqs.size - 1)]
+            cycles = self._tone_cycles + np.cumsum(f) / self._RATE
+            audio = np.where(f > 0, np.sin(_TWO_PI * cycles), 0.0)
+            if cycles.size:
+                self._tone_cycles = float(cycles[-1])
+                last = self._phase[self._known - 1]
+                self._phase[self._known : stop] = last + self.deviation_hz / self._RATE * np.cumsum(
+                    audio
+                )
+            self._known = stop
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        at = np.mod(t, self.repeat_s) * self._RATE
+        self._extend(int(np.max(at)) + 2)
+        i = at.astype(np.int64)
+        phase = self._phase[i] + (self._phase[i + 1] - self._phase[i]) * (at - i)
+        if self.doppler_cycles is not None:
+            phase = phase + self.doppler_cycles(t)
+        return np.asarray(np.exp(1j * _TWO_PI * phase))
+
+
 def default_scene() -> list[Emitter]:
     """A small virtual RF environment used by ``--simulate`` in the CLI.
 
     * FM broadcast stations (88-108 MHz) carrying chords of audio tones,
     * an AM airband carrier at 121.5 MHz,
+    * an SSTV station at 145.8 MHz that repeats a test card in PD120,
     * an NBFM carrier at 146.52 MHz,
     * an OOK/PWM ISM sensor at 433.92 MHz,
     * a CW carrier at 7.1 MHz (HF, for direct-sampling presets).
@@ -307,6 +386,7 @@ def default_scene() -> list[Emitter]:
         FmTone(100.1e6, audio_hz=[440.0, 550.0, 660.0], power_dbfs=-18),
         FmTone(104.3e6, audio_hz=[349.2, 440.0, 523.3], power_dbfs=-28),
         AmTone(121.5e6, audio_hz=800.0, mod_index=0.6, power_dbfs=-30),
+        SstvStation(145.8e6, power_dbfs=-30),
         FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
         Tone(7.1e6, power_dbfs=-30),

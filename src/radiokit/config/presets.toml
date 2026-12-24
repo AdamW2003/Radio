@@ -46,6 +46,15 @@ demod = { mode = "lsb" }
 notes = """Direct sampling bypasses the R820T2: tuner gain has no effect, sensitivity is modest,
 and strong broadcast stations can alias. A long wire + 24 MHz low-pass filter helps."""
 
+[iss_sstv]
+description = "SSTV pictures from the ISS, 145.8 MHz FM (only during occasional events)"
+radio = { center_freq = "145.8M", sample_rate = "1.024M", gain = 40, lo_offset_hz = "250k" }
+demod = { mode = "nbfm", bandwidth_hz = "20k" }
+decoder = "sstv"
+notes = """The ISS sends SSTV only during announced events, usually in PD120: see
+https://www.ariss.org. A pass without an event brings no pictures. 5 kHz deviation; up to
+3.4 kHz of Doppler shift fits in the 20 kHz channel. Squelch must stay open."""
+
 [ham_2m_nbfm]
 description = "2 m amateur FM simplex calling frequency (146.52 MHz, IARU R2), NBFM"
 radio = { center_freq = "146.52M", sample_rate = "1.024M", gain = 35, lo_offset_hz = "200k" }

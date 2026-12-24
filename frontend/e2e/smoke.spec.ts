@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 /** Fraction of the waterfall's pixels that are neither background nor near-black. */
@@ -353,4 +353,78 @@ test("plays, downloads and deletes an audio recording", async ({ page }) => {
   await expect(list.getByRole("button", { name: /^Delete/ })).toHaveCount(1);
   await deleteAll(page);
   await expect(list).toContainText("Nothing recorded yet");
+});
+
+test("draws an SSTV picture while it is being received", async ({ page }) => {
+  await page.getByLabel("Preset").selectOption("iss_sstv");
+  const panel = page.getByTestId("sstv");
+  await expect(panel.getByLabel("Decode pictures")).toBeChecked();
+  await expect(panel.getByLabel("SSTV frequency")).toHaveValue("145.800");
+  await expect(panel.getByTestId("iss-note")).toContainText("only during occasional events");
+  await expect(panel.getByTestId("sstv-status")).toContainText("Receiving PD120", { timeout: 15000 });
+  const waterfall = (await page.locator("canvas.waterfall").boundingBox())!;
+  const beside = (await panel.boundingBox())!;
+  expect(waterfall.width).toBeCloseTo(beside.x, 0); // it fills the space next to the panel
+  expect(beside.y + beside.height).toBeCloseTo(720, 0);
+  const canvas = panel.getByTestId("live-picture");
+  /** Rows of the picture that have been drawn. */
+  const drawn = () =>
+    canvas.evaluate((c: HTMLCanvasElement) => {
+      const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+      let rows = 0;
+      for (let y = 0; y < c.height; y++) if (data[4 * y * c.width + 3]) rows++;
+      return rows;
+    });
+  await expect.poll(drawn).toBeGreaterThan(4);
+  const before = await drawn();
+  await expect.poll(drawn).toBeGreaterThan(before);
+
+  await page.reload(); // the lines from before come from the server
+  await expect.poll(drawn).toBeGreaterThan(before);
+  await page.getByLabel("Center").fill("100");
+  await page.keyboard.press("Enter");
+  await expect(panel.getByTestId("sstv-status")).toContainText("outside the received band");
+  await panel.getByRole("button", { name: "Receive that band" }).click();
+  await expect(page.getByLabel("Center")).toHaveValue("145.550");
+  await panel.getByLabel("Decode pictures").uncheck();
+  await expect(panel.getByTestId("sstv-status")).toHaveText("Off");
+});
+
+test("finds a picture in a recording and shows it in the gallery", async ({ page }) => {
+  const folder = "../out/e2e-recordings";
+  await page.evaluate(async () => {
+    const { pictures } = await (await fetch("/api/sstv")).json();
+    for (const { id } of pictures) await fetch(`/api/sstv/pictures/${id}`, { method: "DELETE" });
+  });
+  await clearRecordings(page);
+  await mkdir(folder, { recursive: true });
+  await copyFile("../data/samples/sstv_robot36_wikipedia.wav", `${folder}/sample.wav`);
+  await page.reload();
+  await page.getByRole("button", { name: "Recordings" }).click();
+  const list = page.getByRole("dialog", { name: "Recordings" });
+  await list.getByRole("button", { name: /^Find SSTV pictures in sample/ }).click();
+  await expect(list.getByTestId("search")).toContainText("Found 1 picture", { timeout: 20000 });
+  await list.getByRole("button", { name: "Show pictures" }).click();
+
+  const gallery = page.getByRole("dialog", { name: "SSTV gallery" });
+  const picture = gallery.getByTestId("picture");
+  await expect(picture).toHaveCount(1);
+  await expect(picture).toContainText("Robot 36, sample.wav");
+  const download = page.waitForEvent("download");
+  await picture.getByRole("link", { name: /^Download/ }).click();
+  const file = await readFile(await (await download).path());
+  expect(file.subarray(1, 4).toString()).toBe("PNG");
+  await picture.getByRole("button", { name: /^Show picture/ }).click();
+  await expect
+    .poll(() => gallery.locator("figure img").evaluate((i: HTMLImageElement) => i.naturalWidth))
+    .toBe(320);
+  await gallery.getByRole("button", { name: "Back to all pictures" }).click();
+  await picture.getByRole("button", { name: /^Delete/ }).click();
+  await page
+    .getByRole("dialog", { name: "Delete this picture?" })
+    .getByRole("button", { name: "Delete" })
+    .click();
+  await expect(gallery).toContainText("No pictures yet");
+  await page.keyboard.press("Escape");
+  await clearRecordings(page);
 });

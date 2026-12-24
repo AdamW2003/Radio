@@ -33,6 +33,7 @@ out/
 # ...except the tiny synthetic fixtures used by tests and examples
 !data/samples/*.sigmf-data
 !data/samples/*.sigmf-meta
+!data/samples/*.wav
 
 # Editors / OS
 .vscode/

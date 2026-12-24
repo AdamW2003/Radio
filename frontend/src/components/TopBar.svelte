@@ -163,6 +163,11 @@
       {radio.engine?.recording ? "Stop recording" : "Record"}
     </button>
     <button onclick={onrecordings}>Recordings</button>
+    <button
+      aria-pressed={radio.prefs.sstvOpen}
+      title="Pictures from the space station"
+      onclick={() => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen)}>SSTV</button
+    >
     <button aria-label="Shortcuts" title="Shortcuts" onclick={onhelp}>?</button>
   </div>
 </header>

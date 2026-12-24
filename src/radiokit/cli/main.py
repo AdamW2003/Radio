@@ -4,8 +4,9 @@ Commands that take live input (``record``, ``listen``, ``spectrum``, ``scan``, `
 accept ``--simulate`` to use a virtual radio instead of a dongle.
 """
 
+import json
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from pydantic import ValidationError
@@ -25,6 +26,9 @@ from radiokit.cli.common import (
     setup_logging,
 )
 from radiokit.units import format_duration, format_freq
+
+if TYPE_CHECKING:
+    from radiokit.decoders import Decoder, Detection
 
 app = typer.Typer(
     name="radio",
@@ -712,10 +716,52 @@ def decoders() -> None:
     console.print(table)
 
 
+def _show_detection(d: "Detection", json_out: bool) -> None:
+    if json_out:
+        print(json.dumps(d.to_dict()), flush=True)
+    else:
+        console.print(f"[bold]{d.time_s:9.4f}s[/] {d.summary}", soft_wrap=True, highlight=False)
+
+
+def _decode_wav(
+    cls: "type[Decoder]",
+    file: Path,
+    options: dict[str, object],
+    json_out: bool,
+    duration: float | None,
+) -> None:
+    """Run a decoder on demodulated audio."""
+    from radiokit.sources.wav import WavReader
+
+    try:
+        with WavReader(file) as wav:
+            decoder = cls.for_audio(wav.sample_rate, **options)
+            if not json_out:
+                console.print(f"Decoding [bold]{cls.name}[/] from {file}  (Ctrl+C to stop)")
+            limit = None if duration is None else round(duration * wav.sample_rate)
+            count = 0
+            try:
+                for block in wav.blocks(limit):
+                    for d in decoder.process_audio(block):
+                        _show_detection(d, json_out)
+                        count += 1
+            except KeyboardInterrupt:
+                pass
+            for d in decoder.flush():
+                _show_detection(d, json_out)
+                count += 1
+    except (OSError, TypeError, ValueError) as exc:
+        fail(f"cannot decode {file}: {exc}")
+    if not json_out:
+        console.print(f"{count} detection(s) in {format_duration(wav.duration_s)} of audio")
+
+
 @app.command()
 def decode(
     decoder: Annotated[str, typer.Argument(help="Decoder name (see `radio decoders`).")],
-    file: Annotated[Path | None, typer.Option("--file", help="Decode a recording.")] = None,
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Decode an IQ recording, or a WAV file (sstv).")
+    ] = None,
     freq: FreqOpt = None,
     preset: PresetOpt = None,
     rate: RateOpt = None,
@@ -733,8 +779,6 @@ def decode(
     simulate: SimOpt = False,
 ) -> None:
     """Run a decoder on a recording (--file) or live input (--freq / --preset)."""
-    import json
-
     from radiokit.decoders import Detection, get_decoder
     from radiokit.pipeline import DecoderSink, run_pipeline
     from radiokit.sources.base import SampleSource
@@ -746,6 +790,9 @@ def decode(
         fail(str(exc).strip('"'))
     options: dict[str, object] = {}
     source: SampleSource
+    if file is not None and file.suffix.lower() == ".wav":
+        _decode_wav(cls, file, _parse_options(option), json_out, duration_opt(duration))
+        return
     if file is not None:
         p = load_preset(preset)
         try:
@@ -768,10 +815,7 @@ def decode(
         open_source_or_fail(source)
 
     def show(d: Detection) -> None:
-        if json_out:
-            print(json.dumps(d.to_dict()), flush=True)
-        else:
-            console.print(f"[bold]{d.time_s:9.4f}s[/] {d.summary}")
+        _show_detection(d, json_out)
 
     if not json_out:
         where = str(file) if file else format_freq(source.center_freq)
@@ -857,6 +901,7 @@ def ui(
         autostart=simulate or freq is not None or preset is not None,
         extra_hosts=allow_host or (),
         recordings=recordings,
+        preset_decoder=p.decoder if p else None,
         open_url=url if open_browser and browser_available() else None,
     )
 

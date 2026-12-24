@@ -54,7 +54,7 @@ class BlockWorker:
         self.skipped = 0
         self.errors = 0
         self._handler = handler
-        self._queue: deque[IqBlock] = deque()
+        self._queue: deque[IqBlock | Callable[[], None]] = deque()
         self._max = max_blocks
         self._cond = threading.Condition()
         self._stopping = False
@@ -70,10 +70,20 @@ class BlockWorker:
             if self._stopping:
                 return
             if len(self._queue) >= self._max:
-                self._queue.popleft()
-                self.skipped += 1
+                for i, item in enumerate(self._queue):  # calls are never discarded
+                    if isinstance(item, IqBlock):
+                        del self._queue[i]
+                        self.skipped += 1
+                        break
             self._queue.append(block)
             self._cond.notify()
+
+    def call(self, fn: Callable[[], None]) -> None:
+        """Run ``fn`` on the worker's thread, after the blocks queued so far."""
+        with self._cond:
+            if not self._stopping:
+                self._queue.append(fn)
+                self._cond.notify()
 
     def stop(self, timeout: float = 5.0) -> None:
         """Process what is queued, then end the thread."""
@@ -92,9 +102,12 @@ class BlockWorker:
                     self._cond.wait()
                 if not self._queue:
                     return
-                block = self._queue.popleft()
+                item = self._queue.popleft()
             try:
-                self._handler(block)
+                if isinstance(item, IqBlock):
+                    self._handler(item)
+                else:
+                    item()
             except Exception:
                 self.errors += 1
                 if self.errors == 1:  # don't fill the log at 70 blocks/s

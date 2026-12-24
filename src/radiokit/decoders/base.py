@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass, field
 from importlib import metadata
 from typing import Any, ClassVar, TypeVar
 
-from radiokit.dsp.types import ComplexArray
+from radiokit.dsp.types import ComplexArray, FloatArray
 
 __all__ = [
     "ENTRY_POINT_GROUP",
@@ -97,6 +97,18 @@ class Decoder(ABC):
     def process(self, iq: ComplexArray) -> list[Detection]:
         """Consume one block; return detections completed within it (often empty)."""
 
+    @classmethod
+    def for_audio(cls, sample_rate: float, **options: Any) -> Decoder:
+        """A decoder for demodulated audio (e.g. a WAV file), fed with :meth:`process_audio`.
+
+        Only decoders whose signals survive as audio offer this.
+        """
+        raise ValueError(f"decoder {cls.name!r} needs IQ, not audio")
+
+    def process_audio(self, audio: FloatArray) -> list[Detection]:
+        """Like :meth:`process`, for a decoder made by :meth:`for_audio`."""
+        raise NotImplementedError
+
     def flush(self) -> list[Detection]:
         """End of stream: return any detection still being assembled."""
         return []
@@ -154,7 +166,8 @@ def _load_entry_points() -> None:
 
 def available_decoders() -> dict[str, type[Decoder]]:
     """All registered decoders: built-ins plus entry-point plugins."""
-    import radiokit.decoders.ook  # noqa: F401 - registers the built-in decoder
+    import radiokit.decoders.ook
+    import radiokit.decoders.sstv  # noqa: F401 - registers the built-in decoders
 
     _load_entry_points()
     return dict(sorted(_REGISTRY.items()))

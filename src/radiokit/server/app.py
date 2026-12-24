@@ -33,7 +33,9 @@ from radiokit.server.hub import ClientChannel, Hub
 from radiokit.server.protocol import (
     PROTOCOL_VERSION,
     Ack,
+    CancelDecoding,
     Center,
+    DecodeRecording,
     EngineCommand,
     Listen,
     Playback,
@@ -42,6 +44,8 @@ from radiokit.server.protocol import (
     SetPpm,
     SetReceiver,
     SetSpectrum,
+    SetSstv,
+    SstvCommand,
     Start,
     StartRecording,
     Stop,
@@ -50,6 +54,7 @@ from radiokit.server.protocol import (
 )
 from radiokit.server.receiver import mode_options
 from radiokit.server.security import LocalOnlyMiddleware
+from radiokit.server.sstv import SstvError, SstvService, mode_choices
 
 __all__ = ["STATIC_DIR", "create_app"]
 
@@ -99,6 +104,7 @@ def _hello() -> str:
             "protocol": PROTOCOL_VERSION,
             "presets": presets,
             "modes": mode_options(),
+            "sstv_modes": mode_choices(),
             "sample_rates": rate_options(),
             "fft_sizes": FFT_SIZES,
             "rows_per_s": [MIN_ROWS_PER_S, MAX_ROWS_PER_S],
@@ -167,7 +173,7 @@ def _add_recordings_api(app: FastAPI, engine: Engine) -> None:
         )
 
     @app.delete("/api/recordings/{recording_id}")
-    async def delete(recording_id: str) -> Response:
+    async def delete_recording(recording_id: str) -> Response:
         try:
             await asyncio.wrap_future(engine.check_deletable(recording_id))
             await asyncio.to_thread(library.delete, recording_id)
@@ -180,6 +186,65 @@ def _add_recordings_api(app: FastAPI, engine: Engine) -> None:
         finally:
             engine.recordings_changed()
         return Response(status_code=204)
+
+
+def _add_sstv_api(app: FastAPI, sstv: SstvService) -> None:
+    """Received pictures: list, view and delete."""
+    gone = "This picture no longer exists."
+
+    @app.get("/api/sstv")
+    async def list_pictures() -> JSONResponse:
+        try:
+            pictures = await asyncio.to_thread(sstv.gallery.list)
+        except OSError as exc:
+            message = f"Could not read {sstv.gallery.folder}: {exc.strerror}"
+            return JSONResponse({"message": message}, 500)
+        content = {"folder": str(sstv.gallery.folder), "pictures": pictures}
+        return JSONResponse(content, headers={"cache-control": "no-store"})
+
+    @app.get("/api/sstv/live")
+    async def live_picture() -> Response:
+        """The picture being received, for browsers that connect halfway through it."""
+        data = await asyncio.to_thread(sstv.live_png)
+        if data is None:
+            return JSONResponse({"message": "No picture is being received."}, 404)
+        return Response(data, media_type="image/png", headers={"cache-control": "no-store"})
+
+    @app.get("/api/sstv/pictures/{picture_id}")
+    async def picture(picture_id: str) -> Response:
+        try:
+            path = await asyncio.to_thread(sstv.gallery.file, picture_id)
+        except OSError:
+            return JSONResponse({"message": gone}, 404)
+        return FileResponse(path, media_type="image/png", headers={"cache-control": "no-cache"})
+
+    @app.delete("/api/sstv/pictures/{picture_id}")
+    async def delete_picture(picture_id: str) -> Response:
+        try:
+            await asyncio.to_thread(sstv.gallery.delete, picture_id)
+        except FileNotFoundError:
+            return JSONResponse({"message": gone}, 404)
+        except OSError as exc:
+            return JSONResponse({"message": f"Could not delete it: {exc.strerror}"}, 500)
+        finally:
+            sstv.deleted(picture_id)
+        return Response(status_code=204)
+
+
+def _run_sstv_command(sstv: SstvService | None, cmd: SstvCommand) -> None:
+    """Carry out an SSTV command (reads files, so not on the event loop)."""
+    if sstv is None:
+        raise EngineError("invalid", "SSTV is not available")
+    try:
+        match cmd:
+            case SetSstv():
+                sstv.configure(cmd.settings)
+            case DecodeRecording():
+                sstv.decode_file(cmd.recording)
+            case CancelDecoding():
+                sstv.cancel_file()
+    except SstvError as exc:
+        raise EngineError("invalid", str(exc)) from exc
 
 
 def _request_id(text: str) -> int | None:
@@ -209,8 +274,12 @@ async def _answer(engine: Engine, text: str, client: ClientChannel) -> dict[str,
         client.listen(cmd.on)
         return reply
     try:
-        future = asyncio.wrap_future(_dispatch(engine, cmd))
-        await asyncio.wait_for(future, _COMMAND_TIMEOUT_S)
+        if isinstance(cmd, SstvCommand):
+            work = asyncio.to_thread(_run_sstv_command, engine.sstv, cmd)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        else:
+            future = asyncio.wrap_future(_dispatch(engine, cmd))
+            await asyncio.wait_for(future, _COMMAND_TIMEOUT_S)
     except EngineError as exc:
         reply |= {"ok": False, "error": {"code": exc.code, "message": exc.message}}
     except TimeoutError:
@@ -290,6 +359,8 @@ def create_app(
                 pusher.cancel()
 
     _add_recordings_api(app, engine)
+    if engine.sstv is not None:
+        _add_sstv_api(app, engine.sstv)
 
     if (static_dir / "index.html").is_file():
         app.mount("/", _Frontend(directory=static_dir, html=True))

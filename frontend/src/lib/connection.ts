@@ -1,4 +1,12 @@
-import { parseRow, type Reply, type Request, type Row, type ServerMessage } from "./protocol";
+import {
+  parsePictureLines,
+  parseRow,
+  type PictureLines,
+  type Reply,
+  type Request,
+  type Row,
+  type ServerMessage,
+} from "./protocol";
 import type { FromWorker, LinkStatus, ToWorker } from "./socket.worker";
 
 /** Acknowledge every few rows; the server allows 32 unacknowledged ones. */
@@ -15,6 +23,7 @@ export class RequestError extends Error {
 
 interface Handlers {
   row(row: Row): void;
+  picture(lines: PictureLines): void;
   message(message: Exclude<ServerMessage, Reply>): void;
   status(status: LinkStatus): void;
 }
@@ -34,7 +43,7 @@ export class Connection {
     private readonly on: Handlers,
   ) {
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-      if (data.type === "binary") this.receiveRow(data.data);
+      if (data.type === "binary") this.receiveBinary(data.data);
       else if (data.type === "text") this.receiveJson(JSON.parse(data.text) as ServerMessage);
       else this.setStatus(data.status);
     };
@@ -57,9 +66,13 @@ export class Connection {
     this.on.status(status);
   }
 
-  private receiveRow(data: ArrayBuffer): void {
+  private receiveBinary(data: ArrayBuffer): void {
     const row = parseRow(data);
-    if (!row) return;
+    if (!row) {
+      const lines = parsePictureLines(data);
+      if (lines) this.on.picture(lines);
+      return;
+    }
     this.on.row(row);
     // Sent from here, not from the worker: it tells the server that the page keeps up.
     if (++this.unacked >= ACK_EVERY) {

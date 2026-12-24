@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { colormapTable, COLORMAPS } from "./colormaps";
 import { formatBytes, formatDuration, formatFreqInput, formatMHz, parseFreq } from "./format";
-import { parseAudio, parseRow, type ModeInfo, type Row } from "./protocol";
+import { PictureBuffer } from "./picture";
+import { parseAudio, parsePictureLines, parseRow, type ModeInfo, type Row } from "./protocol";
 import { Trace } from "./trace";
 import {
   bandwidthFor, binsAt, clampFreq, clampView, follow, freqAt, fullView, passband, snap, stepFrom,
@@ -227,4 +228,43 @@ it("formats durations and sizes", () => {
     "1.0 GB",
     "12 GB",
   ]);
+});
+
+describe("SSTV pictures", () => {
+  function frame(picture: number, first: number, lines: number[][]): ArrayBuffer {
+    const width = lines[0]!.length / 3;
+    const data = new Uint8Array(16 + 3 * width * lines.length);
+    const v = new DataView(data.buffer);
+    v.setUint8(0, 3);
+    v.setUint8(1, 1);
+    v.setUint16(2, width, true);
+    v.setUint32(4, picture, true);
+    v.setUint16(8, first, true);
+    v.setUint16(10, lines.length, true);
+    data.set(lines.flat(), 16);
+    return data.buffer;
+  }
+
+  it("are put together from lines", () => {
+    const p = new PictureBuffer(7, 2, 3);
+    expect(p.add(parsePictureLines(frame(7, 1, [[1, 2, 3, 4, 5, 6]]))!)).toBe(true);
+    expect([...p.rgba.slice(8, 16)]).toEqual([1, 2, 3, 255, 4, 5, 6, 255]);
+    expect(p.add(parsePictureLines(frame(6, 0, [[9, 9, 9, 9, 9, 9]]))!)).toBe(false);
+    expect(p.add(parsePictureLines(frame(7, 3, [[9, 9, 9, 9, 9, 9]]))!)).toBe(false);
+  });
+
+  it("keep newer lines when the earlier ones are fetched", () => {
+    const p = new PictureBuffer(7, 1, 3);
+    p.add(parsePictureLines(frame(7, 1, [[1, 1, 1]]))!);
+    p.fill(new Uint8ClampedArray(12).fill(200), 2);
+    expect([...p.rgba]).toEqual([200, 200, 200, 200, 1, 1, 1, 255, 0, 0, 0, 0]);
+  });
+
+  it("rejects frames of the wrong size or type", () => {
+    const good = frame(1, 0, [[1, 2, 3]]);
+    expect(parsePictureLines(good.slice(0, -1))).toBeNull();
+    expect(parsePictureLines(new ArrayBuffer(4))).toBeNull();
+    expect(parseRow(good)).toBeNull();
+    expect(parseAudio(good)).toBeNull();
+  });
 });

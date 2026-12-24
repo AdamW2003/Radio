@@ -29,12 +29,14 @@ from radiokit.sources.base import SampleSource
 __all__ = [
     "BLOCK_S",
     "FFT_SIZES",
+    "ISS_SSTV_HZ",
     "MAX_ROWS_PER_S",
     "MIN_ROWS_PER_S",
     "SAMPLE_RATES",
     "SourceConfig",
     "SourceKind",
     "SpectrumSettings",
+    "SstvSettings",
     "block_size_for",
     "build_source",
     "check_center_freq",
@@ -50,6 +52,9 @@ SAMPLE_RATES = (250e3, 1.024e6, 1.4e6, 1.8e6, 2.048e6, 2.4e6, 2.8e6, 3.2e6)
 FFT_SIZES = (512, 1024, 2048, 4096, 8192, 16384)
 MIN_ROWS_PER_S = 5.0
 MAX_ROWS_PER_S = 100.0
+
+#: Downlink used by the ISS for SSTV.
+ISS_SSTV_HZ = 145.8e6
 
 #: Seconds of signal the USB queue holds while the engine is busy.
 USB_QUEUE_SECONDS = 3.0
@@ -150,6 +155,16 @@ class SpectrumSettings(BaseModel):
         return v
 
 
+class SstvSettings(BaseModel):
+    """SSTV decoding. ``freq`` is absolute and independent of what is being listened to."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    on: bool = False
+    freq: float = Field(default=ISS_SSTV_HZ, ge=0, le=TUNER_FREQ_RANGE[1])
+    mode: Literal["auto", "pd120", "pd180", "robot36"] = "auto"
+
+
 def build_source(config: SourceConfig) -> SampleSource:
     """Create the (unopened) live source for ``config``."""
     radio = config.to_radio()
@@ -195,6 +210,7 @@ def preset_summary(preset: Preset) -> dict[str, Any]:
         "freq": preset.radio.center_freq,
         "source": source.model_dump(exclude={"kind", "recording"}),
         "receiver": receiver.model_dump() if receiver else None,
+        "decoder": preset.decoder,
     }
 
 

@@ -13,12 +13,14 @@ from radiokit.decoders.base import (
     register_decoder,
 )
 from radiokit.decoders.ook import OokDecoder
+from radiokit.decoders.sstv import SstvDecoder
 
 __all__ = [
     "ENTRY_POINT_GROUP",
     "Decoder",
     "Detection",
     "OokDecoder",
+    "SstvDecoder",
     "available_decoders",
     "create_decoder",
     "get_decoder",

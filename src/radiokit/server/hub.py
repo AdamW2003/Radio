@@ -32,6 +32,9 @@ _ROW_QUEUE = 32
 _ROW_BATCH = 4
 #: Unsent answers after which a client's commands are no longer read.
 _MAX_REPLIES = 64
+#: Pieces of an SSTV picture waiting per client (over a minute's worth), and sent at once.
+_PICTURE_QUEUE = 256
+_PICTURE_BATCH = 16
 #: Audio waiting per client, in seconds; older audio is discarded.
 AUDIO_QUEUE_S = 1.0
 
@@ -53,6 +56,7 @@ class ClientChannel:
         self._audio_s = 0.0
         self._latest: dict[str, str] = {}  # newest message of each type; older are obsolete
         self._replies: deque[str] = deque()
+        self._picture: deque[bytes] = deque(maxlen=_PICTURE_QUEUE)
 
     def _wake(self) -> None:  # call with the lock held
         if self._wake_scheduled:
@@ -96,6 +100,12 @@ class ClientChannel:
             self._latest[kind] = text
             self._wake()
 
+    def put_picture(self, frame: bytes) -> None:
+        """Queue some lines of an SSTV picture."""
+        with self._lock:
+            self._picture.append(frame)
+            self._wake()
+
     async def put_reply(self, text: str) -> None:
         """Queue the answer to a command (on the event loop).
 
@@ -128,6 +138,10 @@ class ClientChannel:
             out += [frame for _, frame in self._audio]
             self._audio.clear()
             self._audio_s = 0.0
+            for _ in range(min(_PICTURE_BATCH, len(self._picture))):
+                out.append(self._picture.popleft())
+            if self._picture:
+                self._ready.set()
             for _ in range(_ROW_BATCH):
                 if not self._rows or len(self._in_flight) >= ROW_WINDOW:
                     break
@@ -153,14 +167,14 @@ class Hub:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._clients: set[ClientChannel] = set()
-        self._state: str | None = None
+        self._current: dict[str, str] = {}  # what a new client has to know
 
     def connect(self, client: ClientChannel) -> None:
         """Add a client; it immediately gets the current state."""
         with self._lock:
             self._clients.add(client)
-            if self._state is not None:
-                client.put_json("state", self._state)
+            for kind, text in self._current.items():
+                client.put_json(kind, text)
 
     def disconnect(self, client: ClientChannel) -> None:
         """Remove a client."""
@@ -190,11 +204,23 @@ class Hub:
                 c.put_json("meter", text)
 
     def on_state(self, state: dict[str, Any]) -> None:
-        text = json.dumps(state)
+        self._announce("state", state)
+
+    def on_sstv(self, state: dict[str, Any]) -> None:
+        self._announce("sstv", state)
+
+    def on_sstv_lines(self, frame: bytes) -> None:
         with self._lock:
-            self._state = text
             for c in self._clients:
-                c.put_json("state", text)
+                c.put_picture(frame)
+
+    def _announce(self, kind: str, message: dict[str, Any]) -> None:
+        """Send a message to all clients now, and to later ones when they connect."""
+        text = json.dumps(message)
+        with self._lock:
+            self._current[kind] = text
+            for c in self._clients:
+                c.put_json(kind, text)
 
     def on_stats(self, stats: dict[str, Any]) -> None:
         text = json.dumps(stats)

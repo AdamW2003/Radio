@@ -90,6 +90,18 @@ describe("JitterBuffer", () => {
     expect(stats.target).toBeCloseTo(0.08);
   });
 
+  it("doesn't count a pause as long as the buffer as a dropout", () => {
+    for (let pause = 0.05; pause < 0.1; pause += 0.002) {
+      const { stats } = play({
+        seconds: 6,
+        delay: (t) => (t > 3 ? pause : 0),
+        epoch: (t) => (t > 3 ? 2 : 1),
+      });
+      expect(stats.underruns, `${pause} s`).toBe(0);
+      expect(stats.level).toBeLessThan(0.15);
+    }
+  });
+
   it("stays silent before anything arrives", () => {
     const buffer = new JitterBuffer(RATE);
     const out = new Float32Array(QUANTUM).fill(1);

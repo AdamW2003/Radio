@@ -3,8 +3,10 @@
 export const PROTOCOL_VERSION = 1;
 const FRAME_ROW = 1;
 const FRAME_AUDIO = 2;
+const FRAME_SSTV = 3;
 const ROW_HEADER_BYTES = 48;
 const AUDIO_HEADER_BYTES = 16;
+const SSTV_HEADER_BYTES = 16;
 
 export type SourceKind = "simulated" | "rtlsdr" | "recording";
 
@@ -82,6 +84,66 @@ export interface Preset {
   freq: number;
   source: SourceSettings;
   receiver: ReceiverSettings | null;
+  /** A decoder that belongs with it, e.g. "sstv". */
+  decoder: string | null;
+}
+
+export type SstvMode = "auto" | "pd120" | "pd180" | "robot36";
+
+export interface SstvSettings {
+  on: boolean;
+  /** Absolute frequency, independent of what is being listened to. */
+  freq: number;
+  mode: SstvMode;
+}
+
+export interface SstvState extends SstvSettings {
+  type: "sstv";
+  /** How far from `freq` the signal is expected because of the Doppler shift. */
+  shift_hz: number;
+  /** The picture being received. */
+  image: {
+    id: number;
+    mode: string;
+    width: number;
+    height: number;
+    lines: number;
+    from_vis: boolean;
+  } | null;
+  /** The newest picture in the gallery that was saved since the start. */
+  last: string | null;
+  notice: string | null;
+  /** Changes when the gallery should be fetched again. */
+  gallery_rev: number;
+  /** The recording last searched for pictures. */
+  job: {
+    recording: string;
+    running: boolean;
+    progress: number;
+    found: number;
+    problem: string | null;
+    /** Frequency searched in an IQ recording. */
+    freq: number | null;
+  } | null;
+}
+
+/** A picture in the gallery, from GET /api/sstv. */
+export interface Picture {
+  id: string;
+  time: string;
+  mode: string | null;
+  freq: number | null;
+  /** "rtlsdr", "simulated" or the name of a recording. */
+  source: string | null;
+  width: number;
+  height: number;
+  lines: number | null;
+  complete: boolean;
+}
+
+export interface Gallery {
+  folder: string;
+  pictures: Picture[];
 }
 
 export interface Hello {
@@ -90,6 +152,7 @@ export interface Hello {
   protocol: number;
   presets: Preset[];
   modes: ModeInfo[];
+  sstv_modes: { name: SstvMode; label: string }[];
   sample_rates: { rate: number; reliable: boolean }[];
   fft_sizes: number[];
   rows_per_s: [number, number];
@@ -172,7 +235,7 @@ export interface Reply {
   error?: Problem;
 }
 
-export type ServerMessage = Hello | EngineState | Stats | Meter | Reply;
+export type ServerMessage = Hello | EngineState | SstvState | Stats | Meter | Reply;
 
 export type Request =
   | { cmd: "start"; source: SourceConfig; receiver?: ReceiverSettings }
@@ -186,6 +249,9 @@ export type Request =
   | { cmd: "record"; iq: boolean; audio: boolean }
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
+  | { cmd: "sstv"; settings: SstvSettings }
+  | { cmd: "sstv_file"; recording: string }
+  | { cmd: "sstv_cancel" }
   | { cmd: "spectrum"; settings: SpectrumSettings };
 
 /** One waterfall row and everything needed to place it. */
@@ -240,5 +306,35 @@ export function parseAudio(buffer: ArrayBuffer): AudioChunk | null {
     seq: v.getUint32(4, true),
     rate: v.getFloat32(8, true),
     samples: new Float32Array(buffer, AUDIO_HEADER_BYTES, count),
+  };
+}
+
+/** Some lines of the picture being received. */
+export interface PictureLines {
+  /** Which picture: {@link SstvState.image}'s id. */
+  picture: number;
+  width: number;
+  first: number;
+  count: number;
+  /** R, G, B, ... */
+  rgb: Uint8Array;
+}
+
+/** Decode a binary frame if it holds picture lines. */
+export function parsePictureLines(buffer: ArrayBuffer): PictureLines | null {
+  const v = new DataView(buffer);
+  if (buffer.byteLength < SSTV_HEADER_BYTES || v.getUint8(0) !== FRAME_SSTV) return null;
+  const width = v.getUint16(2, true);
+  const count = v.getUint16(10, true);
+  const bytes = 3 * width * count;
+  if (v.getUint8(1) !== PROTOCOL_VERSION || buffer.byteLength !== SSTV_HEADER_BYTES + bytes) {
+    return null;
+  }
+  return {
+    picture: v.getUint32(4, true),
+    width,
+    first: v.getUint16(8, true),
+    count,
+    rgb: new Uint8Array(buffer, SSTV_HEADER_BYTES, bytes),
   };
 }

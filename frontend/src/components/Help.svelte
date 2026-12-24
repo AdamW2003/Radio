@@ -20,6 +20,7 @@
     ["M", "Mute / unmute"],
     ["↑ / ↓", "Volume"],
     ["R", "Start / stop recording"],
+    ["P", "Show / hide SSTV pictures"],
     ["S", "Start / stop the radio"],
     ["?", "Show this list"],
   ];

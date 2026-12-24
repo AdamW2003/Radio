@@ -2,9 +2,6 @@
 
 `radio ui` runs a small web server on your computer and opens a page with a live waterfall.
 
-> **Status:** the waterfall, tuning, listening, tuner controls, recording and playback work.
-> SSTV is not implemented yet.
-
 ```bash
 uv sync --extra ui            # or: pip install 'radiokit[ui]'
 make ui                       # source checkout only; released packages include the page
@@ -79,6 +76,31 @@ delete. Deleting asks first and is final.
   you left it.
 - **Audio recordings** play in the list.
 
+### SSTV pictures
+
+**SSTV** (or **P**) opens a panel that decodes slow-scan television, as sent by the
+International Space Station: PD120, PD180 and Robot 36.
+
+> The space station sends pictures only during occasional events, usually a few days long. At all
+> other times there is nothing to receive, however good the pass.
+> [ARISS](https://www.ariss.org) announces the events.
+
+- The `iss_sstv` preset sets everything up: 145.800 MHz, narrow FM, decoding on. With
+  `--simulate`, a virtual station there repeats a test card.
+- Decoding is separate from listening. It has its own frequency and demodulator, so you can tune
+  elsewhere in the band, change the squelch or mute.
+- The picture is drawn as it arrives. The mode is recognized from the code at the start of
+  a transmission (VIS), or from the timing of the sync pulses if you tune in late. If the start is too
+  noisy, choose the mode yourself.
+- When it ends, the picture is decoded once more with the slant and line positions measured over all
+  of it, and saved. Pictures that break off are kept as far as they came.
+- **Gallery** shows what was received, with time, mode and frequency, which are also stored in the PNG
+  files. They are in the `sstv` folder inside the recordings folder.
+- **Recordings → Find pictures** searches an IQ or WAV recording, faster than real time. IQ is searched
+  at the frequency set in the panel or, if the recording doesn't cover that, at the frequency
+  that was being listened to. To decode a WAV file from elsewhere, copy it into the recordings
+  folder, or use `radio decode sstv --file pass.wav`.
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
@@ -102,6 +124,8 @@ flowchart LR
     ENG -->|"bounded queue"| SPEC["Spectrum thread<br/>WaterfallBuilder → uint8 rows"]
     ENG -->|"bounded queue (5 s)"| REC["Recording thread<br/>SigMF and WAV files"]
     AUD -->|"bounded queue"| REC
+    ENG -->|"bounded queue (3.5 s)"| TV["SSTV thread<br/>FM → lines → PNG"]
+    TV --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
     SPEC --> HUB["Hub"]
     AUD --> HUB
@@ -117,6 +141,8 @@ flowchart LR
   a delay in network buffers either.
 - **Recording comes first.** It gets each block before the other consumers, has the longest
   queue and is the only thread that writes to disk, so a slow disk delays nothing else.
+- **SSTV lines keep their place.** If samples are lost, the decoder is given silence of the same
+  length, so a gap costs the lines it falls in and nothing after them.
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the

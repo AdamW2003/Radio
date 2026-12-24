@@ -29,7 +29,7 @@ from radiokit.sources.file import (
     read_recording_info,
 )
 
-__all__ = ["MIN_FREE_BYTES", "RecordingLibrary", "receiver_from_recording"]
+__all__ = ["MIN_FREE_BYTES", "RecordingLibrary", "receiver_from_recording", "regular_files"]
 
 WAV_EXT = ".wav"
 #: Recording doesn't start, and stops, when the disk has less room than this.
@@ -38,6 +38,33 @@ MIN_FREE_BYTES = 500_000_000
 _MIN_RATE = 8e3
 #: The end of names made by radiokit, e.g. ``145.8MHz_nbfm_20260102T030405Z``.
 _NAME_TIME = re.compile(r"_(\d{8}T\d{6})Z(?:-\d+)?$")
+
+
+def _stem(name: str) -> str:
+    return name.removesuffix(WAV_EXT).removesuffix(SIGMF_META_EXT)
+
+
+def _started(stem: str, modified: float) -> dt.datetime:
+    """The time in a name made by radiokit, or else when the file was last changed."""
+    if m := _NAME_TIME.search(stem):
+        with contextlib.suppress(ValueError):
+            return dt.datetime.strptime(m[1], "%Y%m%dT%H%M%S").replace(tzinfo=dt.UTC)
+    return dt.datetime.fromtimestamp(modified, dt.UTC)
+
+
+def regular_files(folder: Path, extensions: tuple[str, ...]) -> Iterator[os.DirEntry[str]]:
+    """The files with these extensions in a folder: no subfolders, no links."""
+    try:
+        with os.scandir(folder) as entries:
+            for e in entries:
+                if (
+                    e.name.endswith(extensions)
+                    and e.name.isprintable()  # not e.g. undecodable bytes
+                    and e.is_file(follow_symlinks=False)
+                ):
+                    yield e
+    except FileNotFoundError:
+        return
 
 
 def receiver_from_recording(info: RecordingInfo) -> ReceiverSettings:
@@ -113,18 +140,9 @@ class RecordingLibrary:
     def _files(self) -> Iterator[os.DirEntry[str]]:
         with self._lock:
             unfinished = set(self._unfinished)
-        try:
-            with os.scandir(self.folder) as entries:
-                for e in entries:
-                    if (
-                        e.name.endswith((SIGMF_META_EXT, WAV_EXT))
-                        and e.name not in unfinished
-                        and e.name.isprintable()  # not e.g. undecodable bytes
-                        and e.is_file(follow_symlinks=False)
-                    ):
-                        yield e
-        except FileNotFoundError:
-            return
+        for e in regular_files(self.folder, (SIGMF_META_EXT, WAV_EXT)):
+            if e.name not in unfinished:
+                yield e
 
     def _find(self, recording_id: str) -> Path:
         for e in self._files():
@@ -173,14 +191,20 @@ class RecordingLibrary:
             raise ValueError("it is empty")
         return info
 
+    def started(self, recording_id: str) -> dt.datetime:
+        """When the recording was started, as well as can be told."""
+        path = self.files(recording_id).get("meta") or self.files(recording_id)["audio"]
+        if path.name.endswith(SIGMF_META_EXT):
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                when = dt.datetime.fromisoformat(self.info(recording_id).datetime or "")
+                return when if when.tzinfo else when.replace(tzinfo=dt.UTC)
+        return _started(_stem(path.name), path.stat().st_mtime)
+
     def _describe(self, entry: os.DirEntry[str]) -> dict[str, Any]:
         stat = entry.stat(follow_symlinks=False)
         audio = entry.name.endswith(WAV_EXT)
-        name = entry.name.removesuffix(WAV_EXT if audio else SIGMF_META_EXT)
-        started = dt.datetime.fromtimestamp(stat.st_mtime, dt.UTC)
-        if m := _NAME_TIME.search(name):
-            with contextlib.suppress(ValueError):
-                started = dt.datetime.strptime(m[1], "%Y%m%dT%H%M%S").replace(tzinfo=dt.UTC)
+        name = _stem(entry.name)
+        started = _started(name, stat.st_mtime)
         out: dict[str, Any] = {
             "id": entry.name,
             "name": name,

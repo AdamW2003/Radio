@@ -11,6 +11,7 @@ thing that can delay reading the source is the source itself.
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import logging
 import queue
 import threading
@@ -44,6 +45,7 @@ from radiokit.server.receiver import (
 from radiokit.server.recorder import Recording
 from radiokit.server.recordings import RecordingLibrary, receiver_from_recording
 from radiokit.server.spectrum import RowMaker
+from radiokit.server.sstv import SstvService, StreamOrigin
 from radiokit.server.workers import BlockWorker, IqBlock
 from radiokit.sources.base import SampleSource, TunableSource
 from radiokit.sources.file import FileSource
@@ -108,6 +110,7 @@ class Engine:
         config: Source settings to offer initially; nothing is opened until :meth:`start`.
         receiver: Initial receiver settings.
         library: The recordings folder.
+        sstv: Decodes pictures from the same blocks, if given.
     """
 
     def __init__(
@@ -117,9 +120,11 @@ class Engine:
         config: SourceConfig | None = None,
         receiver: ReceiverSettings | None = None,
         library: RecordingLibrary | None = None,
+        sstv: SstvService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
+        self.sstv = sstv
         self._factory = source_factory
         self._commands: queue.Queue[tuple[Callable[[], None], Future[None]]] = queue.Queue(
             _MAX_COMMANDS
@@ -158,6 +163,8 @@ class Engine:
         """Start the engine's threads (idle until :meth:`start`)."""
         self._spectrum.start()
         self._audio.start()
+        if self.sstv is not None:
+            self.sstv.launch()
         self._thread.start()
 
     def close(self, timeout: float = 8.0) -> None:
@@ -175,6 +182,8 @@ class Engine:
                 log.error("the disk did not respond; a recording may be incomplete")
         self._audio.stop()
         self._spectrum.stop()
+        if self.sstv is not None:
+            self.sstv.close()
 
     # -- commands (any thread) -----------------------------------------------------------------
     def _submit(self, fn: Callable[[], None]) -> Future[None]:
@@ -293,6 +302,8 @@ class Engine:
             if isinstance(source, FileSource):
                 self._stream = None  # paused at the end
                 self._end_recording()
+                if self.sstv is not None:
+                    self.sstv.end()
                 self._publish_state()
                 return
             # A dongle whose USB read ends without an error was unplugged; live sources never
@@ -315,6 +326,8 @@ class Engine:
         if self._recording is not None:
             self._recording.offer_iq(block)
         self._audio.offer(block)
+        if self.sstv is not None:
+            self.sstv.offer(block)
         self._spectrum.offer(block)
         now = time.monotonic()
         if now >= self._next_stats:
@@ -398,6 +411,7 @@ class Engine:
             self._fail(error)
             raise error from exc
         self._source = source
+        self._announce_origin(source)
         self._begin_stream(source)
         self._publish_state()
 
@@ -407,6 +421,18 @@ class Engine:
         if self._config.kind == "recording":
             return round(rate * BLOCK_S)
         return block_size_for(rate)
+
+    def _announce_origin(self, source: SampleSource) -> None:
+        """Tell the SSTV decoder that an unrelated stream begins, and when it was received."""
+        if self.sstv is None:
+            return
+        name: str = self._config.kind
+        started = None
+        if isinstance(source, FileSource) and self._config.recording is not None:
+            name = self._config.recording
+            started = self.library.started(name) + dt.timedelta(seconds=source.position_s)
+        index = source.stats.samples_delivered + source.stats.dropped_samples
+        self.sstv.begin(StreamOrigin(name, index, started))
 
     def _begin_stream(self, source: SampleSource) -> None:
         self._stream = source.stream(self._block_size)
@@ -588,6 +614,8 @@ class Engine:
         if self._stream is not None:
             self._stream.close()
             self._stream = None
+        if position_s is not None or source.position_s == 0:
+            self._announce_origin(source)
         if play:
             self._begin_stream(source)
         self._publish_state()
@@ -601,6 +629,8 @@ class Engine:
 
     def _release(self) -> None:
         """Close stream and source. Never raises."""
+        if self._source is not None and self.sstv is not None:
+            self.sstv.end()
         stream, self._stream = self._stream, None
         source, self._source = self._source, None
         for closeable in (stream, source):

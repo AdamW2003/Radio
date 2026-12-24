@@ -33,6 +33,20 @@ mono samples::
     12      u32   sample count
     16      f32[] samples, nominally -1..1
 
+SSTV picture lines (type 3): a 16-byte header followed by ``count * width`` RGB triples::
+
+    0       u8    frame type = 3
+    1       u8    protocol version = 1
+    2       u16   width
+    4       u32   picture number, as in the ``sstv`` message
+    8       u16   first line
+    10      u16   line count
+    12      4 B   reserved, zero
+    16      u8[]  R, G, B, ...
+
+A browser that connects in the middle of a picture gets what came before from
+``GET /api/sstv/live``.
+
 The dB range on the wire is wide and fixed. Brightness and contrast are applied in the browser,
 so changing them also affects the rows already on screen.
 
@@ -45,22 +59,26 @@ import struct
 from typing import Annotated, Any, Literal, Self
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
-from radiokit.server.config import SourceConfig, SpectrumSettings
+from radiokit.server.config import SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
 
 __all__ = [
     "AUDIO_HEADER",
     "PROTOCOL_VERSION",
     "ROW_HEADER",
+    "SSTV_HEADER",
     "WIRE_DB_MAX",
     "WIRE_DB_MIN",
     "Ack",
+    "CancelDecoding",
     "Center",
     "Command",
+    "DecodeRecording",
     "EngineCommand",
     "Listen",
     "Playback",
@@ -69,20 +87,25 @@ __all__ = [
     "SetPpm",
     "SetReceiver",
     "SetSpectrum",
+    "SetSstv",
+    "SstvCommand",
     "Start",
     "StartRecording",
     "Stop",
     "StopRecording",
     "encode_audio",
     "encode_row",
+    "encode_sstv_lines",
     "parse_command",
 ]
 
 PROTOCOL_VERSION = 1
 FRAME_ROW = 1
 FRAME_AUDIO = 2
+FRAME_SSTV = 3
 ROW_HEADER = struct.Struct("<BBHIddffI12x")
 AUDIO_HEADER = struct.Struct("<BBHIfI")
+SSTV_HEADER = struct.Struct("<BBHIHH4x")
 
 #: Range covered by the 8-bit rows: 0.55 dB per step, from below the noise floor of the
 #: largest FFT to above a clipped full-scale signal.
@@ -121,6 +144,14 @@ def encode_audio(samples: FloatArray, seq: int, epoch: int) -> bytes:
         samples.size,
     )
     return header + samples.astype("<f4", copy=False).tobytes()
+
+
+def encode_sstv_lines(rgb: NDArray[np.uint8], number: int, first: int, count: int) -> bytes:
+    """Cut lines out of a picture and add the header."""
+    header = SSTV_HEADER.pack(
+        FRAME_SSTV, PROTOCOL_VERSION, rgb.shape[1], number & 0xFFFFFFFF, first, count
+    )
+    return header + rgb[first : first + count].tobytes()
 
 
 class _Message(BaseModel):
@@ -219,6 +250,26 @@ class Playback(_Request):
     position_s: float | None = Field(default=None, ge=0)
 
 
+class SetSstv(_Request):
+    """Switch SSTV decoding on or off, or change its frequency or mode."""
+
+    cmd: Literal["sstv"]
+    settings: SstvSettings
+
+
+class DecodeRecording(_Request):
+    """Look for SSTV pictures in a recording, in the background."""
+
+    cmd: Literal["sstv_file"]
+    recording: str = Field(max_length=255)
+
+
+class CancelDecoding(_Request):
+    """Stop decoding a recording."""
+
+    cmd: Literal["sstv_cancel"]
+
+
 class Listen(_Request):
     """Start or stop sending audio to this browser."""
 
@@ -246,15 +297,16 @@ EngineCommand = (
     | StopRecording
     | Playback
 )
-Command = Annotated[EngineCommand | Listen | Ack, Field(discriminator="cmd")]
+SstvCommand = SetSstv | DecodeRecording | CancelDecoding
+Command = Annotated[EngineCommand | SstvCommand | Listen | Ack, Field(discriminator="cmd")]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
 
 
-def parse_command(text: str) -> EngineCommand | Listen | Ack:
+def parse_command(text: str) -> EngineCommand | SstvCommand | Listen | Ack:
     """Validate one incoming JSON message.
 
     Raises:
         pydantic.ValidationError: For anything that isn't exactly a known command.
     """
-    cmd: EngineCommand | Listen | Ack = _commands.validate_json(text)
+    cmd: EngineCommand | SstvCommand | Listen | Ack = _commands.validate_json(text)
     return cmd

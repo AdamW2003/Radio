@@ -95,7 +95,8 @@ def test_session(port: int) -> None:
         hello = json.loads(conn.recv(timeout=5))
         assert hello["type"] == "hello"
         assert {"airband", "fm_broadcast"} <= {p["name"] for p in hello["presets"]}
-        assert until(conn, "state")["running"] is True
+        while not until(conn, "state")["running"]:
+            pass  # the page may connect before the radio has started
         assert request(conn, cmd="center", center_freq=100.3e6) == {
             "type": "reply",
             "id": 7,

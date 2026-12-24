@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Gallery from "./components/Gallery.svelte";
   import Help from "./components/Help.svelte";
   import Notices from "./components/Notices.svelte";
   import PlaybackBar from "./components/PlaybackBar.svelte";
   import RecordingBar from "./components/RecordingBar.svelte";
   import Recordings from "./components/Recordings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
+  import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
   import { radio } from "./lib/radio.svelte";
@@ -14,6 +16,7 @@
   let panel = $state<WaterfallPanel>();
   let help = $state<Help>();
   let recordings = $state<Recordings>();
+  let gallery = $state<Gallery>();
 
   onMount(() => {
     radio.connect();
@@ -52,6 +55,7 @@
       a: () => (radio.prefs.autoRange = !radio.prefs.autoRange),
       f: () => topBar?.focusFrequency(),
       r: () => void radio.toggleRecording(),
+      p: () => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen),
       s: toggleRadio,
       "?": () => help?.open(),
     }[e.key];
@@ -70,12 +74,16 @@
     <Notices />
     <RecordingBar />
     <PlaybackBar />
-    <WaterfallPanel bind:this={panel} />
+    <div class="middle">
+      <div class="column"><WaterfallPanel bind:this={panel} /></div>
+      {#if radio.prefs.sstvOpen}<SstvPanel ongallery={() => gallery?.open()} />{/if}
+    </div>
   </main>
   <Sidebar />
 </div>
 <Help bind:this={help} />
-<Recordings bind:this={recordings} />
+<Recordings bind:this={recordings} onpictures={() => gallery?.open()} />
+<Gallery bind:this={gallery} />
 
 <style>
   .app {
@@ -87,9 +95,20 @@
 
   main {
     grid-area: main;
+  }
+
+  main,
+  .column {
     display: flex;
+    flex: 1;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
+  }
+
+  .middle {
+    display: flex;
+    flex: 1;
     min-height: 0;
   }
 </style>

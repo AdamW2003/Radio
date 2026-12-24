@@ -19,6 +19,9 @@ const TARGET_MAX_S = 0.3;
 /** More than this above the target (after a stall) is skipped instead of played late. */
 const EXCESS_S = 0.25;
 
+/** Running dry this soon after a restart is the end of the pause before it, not a dropout. */
+const RESTART_S = 0.5;
+
 /** Speed control: proportional and integral gain per second, and limits. */
 const KP = 0.1;
 const KI = KP ** 2 / 4;
@@ -71,6 +74,7 @@ export class JitterBuffer {
   private underruns = 0;
   private starvedIn = -1; // epoch in which the buffer ran dry, or -1
   private epoch = -1;
+  private epochStart = 0; // position of the first sample of this epoch
   private last = 0;
   private fade = 0;
 
@@ -89,7 +93,10 @@ export class JitterBuffer {
       }
       this.starvedIn = -1;
     }
-    this.epoch = epoch;
+    if (epoch !== this.epoch) {
+      this.epoch = epoch;
+      this.epochStart = this.write;
+    }
     for (let i = 0; i < samples.length; i++) this.data[(this.write + i) & MASK] = samples[i]!;
     this.write += samples.length;
     // Never let unread audio be overwritten.
@@ -142,7 +149,10 @@ export class JitterBuffer {
     if (n < out.length) {
       this.decay(out, n);
       this.playing = false;
-      this.starvedIn = this.epoch;
+      // After a short pause the new audio may arrive just before the old runs out. Too little is
+      // buffered then, and filling up again is part of the restart.
+      const restarting = this.write - this.epochStart < RESTART_S * this.inRate;
+      this.starvedIn = restarting ? -1 : this.epoch;
     }
   }
 

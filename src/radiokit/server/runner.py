@@ -15,11 +15,13 @@ from pathlib import Path
 import uvicorn
 
 from radiokit.server.app import create_app
-from radiokit.server.config import SourceConfig
+from radiokit.server.config import SourceConfig, SstvSettings
 from radiokit.server.engine import Engine
+from radiokit.server.gallery import Gallery
 from radiokit.server.hub import Hub
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
+from radiokit.server.sstv import SstvService
 
 __all__ = ["DEFAULT_PORT", "bind", "browser_available", "make_server", "serve"]
 
@@ -61,10 +63,15 @@ def make_server(
     autostart: bool = False,
     extra_hosts: Iterable[str] = (),
     recordings: str | Path = "recordings",
+    preset_decoder: str | None = None,
 ) -> tuple[uvicorn.Server, Engine]:
     """Wire up engine, hub, application and server."""
     hub = Hub()
-    engine = Engine(hub, config=config, receiver=receiver, library=RecordingLibrary(recordings))
+    library = RecordingLibrary(recordings)
+    sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
+    engine = Engine(hub, config=config, receiver=receiver, library=library, sstv=sstv)
+    if config is not None and preset_decoder == "sstv" and receiver is not None:
+        sstv.configure(SstvSettings(on=True, freq=receiver.freq))
 
     def ready() -> None:
         if autostart and config is not None:
@@ -103,6 +110,7 @@ def serve(
     autostart: bool = False,
     extra_hosts: Iterable[str] = (),
     recordings: str | Path = "recordings",
+    preset_decoder: str | None = None,
     open_url: str | None = None,
 ) -> None:
     """Serve on ``sock`` until interrupted. The source is closed on every way out."""
@@ -114,6 +122,7 @@ def serve(
         autostart=autostart,
         extra_hosts=extra_hosts,
         recordings=recordings,
+        preset_decoder=preset_decoder,
     )
     if (
         hasattr(signal, "SIGHUP")
