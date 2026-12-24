@@ -29,26 +29,30 @@ Rules for an agent:
 
 ## 1. Setup
 
-On the computer this was developed on, librtlsdr was **not installed** (checked 24 December 2026).
-
 - [ ] **Driver, permissions, library** (uses sudo, builds from source):
   ```bash
   scripts/setup-linux.sh
   # then unplug and replug the dongle, and log out and in if it says so
   ```
 - [ ] **All green:** `uv run radio doctor` shows ✓ on every line.
+  *24 Dec 2026: all but "DVB-T kernel driver". The blacklist file is in place, so a reboot clears it. Reception
+  works regardless.*
   Otherwise: the table of errors in [linux-setup.md](linux-setup.md#common-errors).
-- [ ] **Found:** `uv run radio devices` lists an R820T/R828D tuner with 29 gain steps.
-- [ ] **USB is good enough:** `rtl_test -s 2400000` for 30 s reports no "lost at least". If it does,
+- [x] **Found:** `uv run radio devices` lists an R820T/R828D tuner with 29 gain steps.
+  *24 Dec 2026: "Generic RTL2832U OEM", R820T, 29 gain steps.*
+- [x] **USB is good enough:** `rtl_test -s 2400000` for 30 s reports no "lost at least". If it does,
   no software change will help: try another port or cable, without a hub.
-- [ ] **The page is built:** `make ui` (needs Node.js 22.12 or newer).
+  *24 Dec 2026: 0 samples per million lost.*
+- [x] **The page is built:** `make ui` (needs Node.js 22.12 or newer).
+  *Done.*
 
 ## 2. Automatic tests
 
 Connect the antenna first. None of these switches the bias tee on.
 
-- [ ] `uv run pytest --hardware -m hardware` passes without skipped tests. About 90 seconds. "no strong
+- [x] `uv run pytest --hardware -m hardware` passes without skipped tests. About 90 seconds. "no strong
   FM station" means that the antenna or the gain in `tests/test_server_hardware.py` needs attention.
+  *24 Dec 2026: 9 of 11 at first. The other two showed one bug, now fixed: a refused setting hung the radio. Both pass since.*
 
 | If this fails | Look at |
 |---|---|
@@ -61,7 +65,8 @@ Connect the antenna first. None of these switches the bias tee on.
 | `test_a_refused_setting_does_not_stop_reception` | `Engine._adjust`: pyrtlsdr closes the dongle on errors; reopening it while the read is still ending may fail or hang |
 | `test_the_dongle_is_free_after_closing` | `Engine.close`, `RtlSdrSource.close` |
 
-- [ ] The browser tests still pass with a dongle attached: `cd frontend && RADIOKIT_HAS_DONGLE=1 npm run e2e`.
+- [x] The browser tests still pass with a dongle attached: `cd frontend && RADIOKIT_HAS_DONGLE=1 npm run e2e`.
+  *24 Dec 2026: 14 passed, 1 skipped as intended.*
 
 ## 3. Endurance
 
@@ -80,8 +85,9 @@ whether it is the server or the page; the script prints both.
 
 Start with `uv run radio ui`, choose *RTL-SDR dongle* under Source, and press **Start radio**.
 
-- [ ] **Starts directly** with `uv run radio ui -f 100.1M` (your station): the station is audible
+- [x] **Starts directly** with `uv run radio ui -f 100.1M` (your station): the station is audible
   after pressing Play.
+  *24 Dec 2026, checked by script: 104.8 MHz plays. Nobody has listened yet.*
 - [ ] **Sound:** a strong FM station is clear, without clicks, hiss or distortion, for some minutes.
   In the Americas and South Korea, set De-emphasis to 75 µs. Look at `demod/fm.py`, `server/receiver.py`.
 - [ ] **Tuning feels immediate:** clicking another station in the band is heard within a quarter of
@@ -89,9 +95,10 @@ Start with `uv run radio ui`, choose *RTL-SDR dongle* under Source, and press **
 - [ ] **Frequencies are right:** a station's peak is at its announced frequency. If all are off by the same
   proportion, set *Correction*; a V3 should need no more than ±2 ppm.
 - [ ] **The spike** in the center of the band is not on the station you tuned to.
-- [ ] **Gain:** the slider has the tuner's real steps, and *Automatic gain* works. With high gain near a
+- [x] **Gain:** the slider has the tuner's real steps, and *Automatic gain* works. With high gain near a
   strong station, *Signal is clipping* appears; it goes away with less. If the warning comes too early or
   never, look at `CLIP_WARNING` in `frontend/src/lib/radio.svelte.ts`.
+  *24 Dec 2026, by script: real steps shown. Automatic gain clips on 104.8 MHz and says so; 29.7 dB is right there.*
 - [ ] **Other modes:** airband (AM), a 2 m or PMR signal (NBFM), and shortwave with the `hf_direct` preset
   (USB/LSB, needs a long wire). Check the squelch: it opens on signals and closes without chatter.
 - [ ] **Recording:** record IQ and audio for a minute, retune within the band meanwhile, then play both from

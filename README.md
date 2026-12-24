@@ -7,8 +7,10 @@ as if it were live, **look at it** (spectrum, waterfall, band scan), **demodulat
 sent by the International Space Station. All of it works from the command line, from Python, and
 most of it in a [browser interface](#browser-interface).
 
-It is also a base to build on (ADS-B, weather satellites, ISM sensors, pagers, scanners…). Hardware is just one interchangeable source, so every part works on a
-machine without a dongle: there is a synthetic "virtual radio" and there are sample recordings.
+It is also a base to build on (ADS-B, weather satellites, ISM sensors, pagers, scanners…). Hardware is just one interchangeable source, so every part works on a machine without a
+dongle: there is a synthetic "virtual radio" and there are sample recordings.
+
+**Just want to use the radio?** Go to [Browser interface](#browser-interface).
 
 > **Receive only.** radiokit never transmits (the V3 can't). **Legal note:** laws on receiving
 > and decoding transmissions vary by country. Decoding encrypted, cellular, private pager or
@@ -43,14 +45,18 @@ uv run radio play recordings/fm.sigmf-meta --demod wbfm
 # 5. See its spectrum and waterfall (a window; or -o fm.png to save a picture)
 uv run radio spectrum --file recordings/fm.sigmf-meta
 
-# 6. Run the test suite
+# 6. Or do all of this in the browser: see "Browser interface" below
+make ui                      # once, and after each update
+uv run radio ui -f 100.1M
+
+# 7. Run the test suite
 make test            # or: uv run pytest
 ```
 
 Tip: `source .venv/bin/activate` lets you type `radio …` instead of `uv run radio …`.
 
 **First time with a real dongle?** Go through [docs/dongle-checklist.md](docs/dongle-checklist.md)
-once. radiokit was developed without one, so some things are still to be confirmed.
+once. It has the commands, the expected results, and what has been confirmed so far.
 
 **No dongle?** Every live command accepts `--simulate`, which uses a virtual radio with FM
 stations at 88.5, 94.9, 99.5, 100.1 and 104.3 MHz, AM airband at 121.5 MHz, NBFM at
@@ -68,35 +74,182 @@ uv run radio scan --start 88M --stop 108M --step 2M --simulate --plot scan.png
 
 ## Browser interface
 
+A complete receiver in your browser: see a whole band at once, click a signal to hear it, record it,
+and decode pictures from the space station.
+
+![The browser interface receiving a real FM station on 104.8 MHz: spectrum on top, waterfall below,
+and the radio's controls on the right](docs/images/ui.png)
+
+**Contents:** [Start it](#start-it) · [Your first station](#your-first-station) ·
+[The screen](#the-screen) · [Tuning](#tuning) · [Antenna length](#antenna-length) ·
+[Gain](#gain) · [Recording](#recording) · [Space station](#space-station-pictures-and-passes) ·
+[Shortcuts](#shortcuts) · [Where your files are](#where-your-files-are) ·
+[If something is wrong](#if-something-is-wrong)
+
+### Start it
+
+Once, and again after updating radiokit (needs Node.js 22.12 or newer):
+
 ```bash
-uv sync --extra ui           # or: pip install 'radiokit[ui]'
-make ui                      # source checkout only: builds the page once (needs Node.js 22.12+)
-uv run radio ui --simulate   # leave out --simulate to use the dongle
+make ui
 ```
 
-![The browser interface: spectrum and waterfall with the tuned channel, an SSTV picture being
-received, passes of the space station, and the radio's controls](docs/images/ui.png)
+Then, each time, from the repository folder:
 
-It runs on your own computer and is reachable only from there. Click a signal to hear it. In it are:
-
-- a live waterfall and spectrum of the whole band, and WBFM, NBFM, AM and SSB audio with squelch
-- the dongle's gain, frequency correction and bias tee (off by default, with a warning)
-- recording and playback of IQ and audio, also while listening
-- SSTV pictures from the space station, drawn while they arrive, with a gallery. The station sends them
-  only during occasional events announced by [ARISS](https://www.ariss.org)
-- when the station passes over a location you type in, and optional recording of those passes
-
-| Do this | Like this |
+| Command | What happens |
 |---|---|
-| Use the dongle | Source: *RTL-SDR dongle*, then **Start radio**; or start with `radio ui -f 100.1M` |
-| Listen | Click a signal, then **Play** (or press Space) |
-| Look closer | Scroll to zoom, drag to pan, `0` for the full band |
-| Record | **Record** (or `R`); play or download it under **Recordings** |
-| Receive SSTV | Preset *iss_sstv*, or **SSTV** (`P`). For a file: **Recordings → Find pictures** |
-| Record a pass | **SSTV**, type in your location, *Record passes automatically* |
-| See all shortcuts | `?` |
+| `uv run radio ui -f 100.1M` | Uses the dongle and tunes to 100.1 MHz right away |
+| `uv run radio ui` | Opens the page; choose the source there |
+| `uv run radio ui --preset airband` | Uses the dongle with a ready-made setup |
+| `uv run radio ui --simulate` | A virtual radio: works without a dongle |
 
-Everything is explained in [docs/ui.md](docs/ui.md).
+Your browser opens <http://127.0.0.1:8073>. If it doesn't, open that address yourself. It has
+been tested in Chromium (the base of Chrome and Edge); Firefox should work but hasn't been tested. **Closing the page doesn't stop the radio**; press **Ctrl+C** in the
+terminal to quit.
+
+Only one program can use the dongle at a time, so close other SDR programs first.
+
+### Your first station
+
+1. Connect the antenna and the dongle. For FM broadcast, set each leg of the dipole to about 71 cm.
+2. Run `uv run radio ui`. On the right, set **Source** to *RTL-SDR dongle* and **Preset** to
+   *fm_broadcast*. Press **Start radio** if it isn't running.
+3. Type the frequency of a local station at the top, such as `104.8`, and press Enter.
+4. Press **Play**. You should hear it at once.
+5. If *Signal is clipping* appears, untick **Automatic gain** and set **Gain** to about 30 dB.
+6. In the Americas and South Korea, use the preset *fm_broadcast_us* instead.
+
+### The screen
+
+- **Top bar:** frequency, tuning step, mode, Play, volume, Record, Recordings and SSTV.
+- **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
+- **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
+- **Highlighted channel:** what you are listening to.
+- **Thin line in the middle of the band:** made by the dongle itself. It isn't a signal.
+- **Right side:** *Radio* (source, sample rate, gain), *Receiver* (signal level, squelch, bandwidth) and
+  *Display* (colors, speed). Scroll it to see everything.
+- **Bottom bar:** *Dropped samples* should stay at 0, *Rows/s* at about 30.
+
+### Tuning
+
+- **Click a signal** to tune to it, or **drag the highlighted channel**. Drag its edges to change the bandwidth.
+- **Scroll** to zoom in, **drag** the background to move sideways, press **0** to see everything again.
+- **← / →** move one step. The step is chosen next to the frequency.
+- You can type `100.1` (MHz), `7100k` or `433.92M`.
+- You see 2.4 MHz at a time. Tuning further away moves the whole view by itself.
+
+Choose the **mode** that fits the signal; the wrong one sounds like noise or garble:
+
+| Mode | For | Preset |
+|---|---|---|
+| WBFM | Broadcast radio, 88–108 MHz | *fm_broadcast* |
+| AM | Aircraft, 118–137 MHz | *airband* |
+| NBFM | Amateur radio, walkie-talkies, the space station | *ham_2m_nbfm*, *iss_sstv* |
+| USB / LSB | Shortwave voice, below 30 MHz (V3 only, with a long wire) | *hf_direct* |
+
+**Squelch** silences the noise between transmissions, which helps on airband and amateur radio. Tick it and
+move the slider just above the level shown when nobody is talking. Leave it off for broadcast radio.
+
+### Antenna length
+
+Set **each leg** of the dipole to 7130 ÷ frequency in MHz, in centimeters. A few centimeters
+don't matter.
+
+| Receiving | Frequency | Each leg |
+|---|---|---|
+| FM broadcast | 100 MHz | 71 cm |
+| Aircraft | 125 MHz | 57 cm |
+| Amateur radio (2 m), space station | 146 MHz | 49 cm |
+| Sensors, remote controls | 434 MHz | 16 cm |
+
+Near a window or outside is best, away from computers. Hold it upright first, then try it flat.
+
+### Gain
+
+- Too little gain and weak signals disappear; too much and false signals appear everywhere.
+- **Automatic gain** is a good start, but it can overload near a strong station. When *Signal is
+  clipping* appears, untick it and lower the gain until the message goes away. 20–30 dB suits strong
+  FM stations, 40 dB or more weak signals.
+- **Correction** is only needed if every station is off by the same small amount.
+- **Leave the bias tee off.** It puts 4.5 V on the antenna port, for amplifiers that need it, and can damage the
+  dongle with other antennas. The antenna that comes with the V3 doesn't need it.
+
+### Recording
+
+Choose what to record next to **Record**, then press it, or **R**. Press again to stop.
+
+| Choice | What you get | Size per hour |
+|---|---|---|
+| Audio | What you hear, as WAV | 0.35 GB |
+| IQ | The whole band. You can tune around in it later | 17 GB at 2.4 MS/s |
+| IQ + audio | Both | |
+
+- While IQ is recorded, sample rate, center and gain are locked. You can still tune inside the band.
+- Recording continues when you close the page. It stops by itself when the disk is nearly full (0.5 GB left).
+- **Recordings** lists everything, to play, download or delete. An IQ recording plays like a live radio, with
+  pause and rewind; **Back to the dongle** returns to live reception.
+
+### Space station pictures and passes
+
+> The International Space Station sends pictures (SSTV) **only during occasional events**. On all other days
+> a pass brings nothing to see, and that isn't a fault. [ARISS](https://www.ariss.org) announces the events.
+
+**To receive pictures:** set each leg to 49 cm, put the antenna outside with a clear view of the sky, and choose the
+preset *iss_sstv*. The **SSTV** panel opens, and pictures appear there line by line. They are saved in the
+**Gallery**. To try it now, use `--simulate`: a virtual station sends a test card.
+
+**To see when the station passes:** open **SSTV** and type in your location (such as `51.5` and `-0.13`). You get a
+countdown, the highest elevation and the direction. Passes above 30° are the good ones. Your location is
+stored only on this computer and never sent anywhere.
+
+**To record passes without being there:** tick **Record passes automatically**. `radio ui` must be running and the
+computer awake. Each pass takes about 1.3 GB, and afterwards the radio goes back to what it was receiving.
+
+**To look for pictures in a recording:** **Recordings → Find pictures**. This also works for WAV files that you copy
+into the recordings folder.
+
+### Shortcuts
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| Space | Play / stop audio | ← / → | Tune one step |
+| M | Mute | Shift + ← / → | Move the view |
+| ↑ / ↓ | Volume | + / − | Zoom |
+| F | Type a frequency | 0 | Show the full band |
+| R | Start / stop recording | A | Automatic color range |
+| S | Start / stop the radio | P | Show / hide SSTV |
+| ? | Show this list | | |
+
+### Where your files are
+
+| What | Where |
+|---|---|
+| Recordings | `recordings/` in the folder where you started it, or `--recordings DIR` |
+| Pictures | `sstv/` inside the recordings folder |
+| Your location | `~/.config/radiokit/station.json` |
+| Your own presets | `~/.config/radiokit/presets.toml` ([how to write them](docs/extending.md#adding-a-preset)) |
+
+### If something is wrong
+
+| What you see | What to do |
+|---|---|
+| *No dongle found* | Plug it in directly, not through a hub, then **Start radio**. Check with `uv run radio devices` |
+| *The dongle driver is not installed* | Run `scripts/setup-linux.sh`, then unplug and replug the dongle |
+| *Another program is using the dongle* | Close other SDR programs and any second `radio ui` |
+| *The dongle was disconnected* | Plug it back in and press **Start radio** |
+| *Signal is clipping* | Lower the gain |
+| Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
+| No sound | Press **Play**; check **Mute**, the volume, and that squelch isn't *closed* |
+| *Dropped samples* or *Behind* | Choose a lower sample rate, use another USB port, close heavy programs |
+| *Audio dropouts* | Close heavy programs. On a laptop, plug in the charger |
+| *Lost the connection to radiokit* | `radio ui` was stopped: start it again. The page reconnects by itself |
+| Port already in use | Another `radio ui` is running, or use `--port 8080` |
+| Anything else | `uv run radio doctor`, then [common errors](docs/linux-setup.md#common-errors) |
+
+**Privacy and safety:** only this computer can open the page. `--host 0.0.0.0` opens it to your whole network, and
+**there is no password**: anyone there could then control the radio and see your location.
+
+More detail and how it works inside: [docs/ui.md](docs/ui.md).
 
 ## Commands
 
