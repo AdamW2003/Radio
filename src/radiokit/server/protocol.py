@@ -64,7 +64,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
-from radiokit.server.config import SourceConfig, SpectrumSettings, SstvSettings
+from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
 
 __all__ = [
@@ -81,9 +81,12 @@ __all__ = [
     "DecodeRecording",
     "EngineCommand",
     "Listen",
+    "PassCommand",
     "Playback",
+    "SetAutoRecord",
     "SetBiasTee",
     "SetGain",
+    "SetLocation",
     "SetPpm",
     "SetReceiver",
     "SetSpectrum",
@@ -93,6 +96,7 @@ __all__ = [
     "StartRecording",
     "Stop",
     "StopRecording",
+    "UpdateOrbit",
     "encode_audio",
     "encode_row",
     "encode_sstv_lines",
@@ -297,16 +301,42 @@ EngineCommand = (
     | StopRecording
     | Playback
 )
+
+
+class SetLocation(_Request):
+    """Set, or with ``null`` forget, where the antenna is. Stored on this computer only."""
+
+    cmd: Literal["location"]
+    location: Location | None
+
+
+class SetAutoRecord(_Request):
+    """Choose whether passes of the space station are recorded by themselves."""
+
+    cmd: Literal["auto_record"]
+    on: bool
+    min_elevation: float = Field(ge=0, le=90)
+
+
+class UpdateOrbit(_Request):
+    """Download new orbit data."""
+
+    cmd: Literal["update_orbit"]
+
+
+PassCommand = SetLocation | SetAutoRecord | UpdateOrbit
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
-Command = Annotated[EngineCommand | SstvCommand | Listen | Ack, Field(discriminator="cmd")]
+Command = Annotated[
+    EngineCommand | SstvCommand | PassCommand | Listen | Ack, Field(discriminator="cmd")
+]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
 
 
-def parse_command(text: str) -> EngineCommand | SstvCommand | Listen | Ack:
+def parse_command(text: str) -> EngineCommand | SstvCommand | PassCommand | Listen | Ack:
     """Validate one incoming JSON message.
 
     Raises:
         pydantic.ValidationError: For anything that isn't exactly a known command.
     """
-    cmd: EngineCommand | SstvCommand | Listen | Ack = _commands.validate_json(text)
+    cmd: EngineCommand | SstvCommand | PassCommand | Listen | Ack = _commands.validate_json(text)
     return cmd

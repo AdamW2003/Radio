@@ -428,3 +428,39 @@ test("finds a picture in a recording and shows it in the gallery", async ({ page
   await page.keyboard.press("Escape");
   await clearRecordings(page);
 });
+
+test("predicts passes for a typed location", async ({ page }) => {
+  await page.getByRole("button", { name: "SSTV", exact: true }).click();
+  const passes = page.getByTestId("passes");
+  const saved = passes.getByRole("button", { name: "Change location" });
+  const latitude = passes.getByLabel("Latitude");
+  await expect(latitude.or(saved)).toBeVisible();
+  if (await saved.isVisible()) {
+    await saved.click(); // left by an earlier, failed run
+    await passes.getByRole("button", { name: "Forget it" }).click();
+  }
+  await expect(passes).toContainText("never sent anywhere");
+  await latitude.fill("95");
+  await passes.getByLabel("Longitude").fill("0.0 E");
+  await passes.getByRole("button", { name: "Save location" }).click();
+  await expect(passes.getByRole("alert")).toContainText("Latitude goes from");
+  await latitude.fill("51.4779 N"); // Greenwich
+  await passes.getByLabel("Longitude").press("Enter");
+
+  await expect(passes.getByTestId("next-pass")).toContainText(/Next in|Above the horizon/);
+  expect(await passes.getByRole("row").count()).toBeGreaterThan(8);
+  await expect(passes.getByRole("row").nth(1)).toContainText(/\d+°.*±\d\.\d kHz/);
+  await expect(passes.getByTestId("orbit-age")).toContainText(/Orbit data is .* old/);
+  await expect(passes.getByRole("button", { name: "Update orbit" })).toBeDisabled(); // too soon
+  await expect(page.getByTestId("iss-note")).toContainText("Most of the time there is nothing");
+
+  await passes.getByLabel("Record passes automatically").check();
+  await expect(passes.getByTestId("auto-note")).toContainText("only if there was an event");
+  await passes.getByLabel("Lowest pass to record").selectOption("60");
+  await page.reload();
+  await expect(passes.getByLabel("Lowest pass to record")).toHaveValue("60");
+  await passes.getByRole("button", { name: "Change location" }).click();
+  await expect(latitude).toHaveValue("51.4779");
+  await passes.getByRole("button", { name: "Forget it" }).click();
+  await expect(passes.getByTestId("next-pass")).toBeHidden();
+});

@@ -28,6 +28,7 @@ from radiokit.dsp.types import ComplexArray
 from radiokit.server.config import (
     BLOCK_S,
     SourceConfig,
+    SourceKind,
     SpectrumSettings,
     block_size_for,
     build_source,
@@ -101,6 +102,14 @@ def _explain_open_failure(exc: Exception) -> EngineError:
     return EngineError(code, str(exc))
 
 
+#: Source, receiver and whether the radio was running.
+_Before = tuple[SourceConfig, ReceiverSettings, bool]
+
+#: How passes are recorded: enough band for one channel, away from the DC spike. 7 GB per hour.
+_PASS_RATE = 1.024e6
+_PASS_BANDWIDTH_HZ = 20e3
+
+
 class Engine:
     """Runs a source and its workers.
 
@@ -155,6 +164,8 @@ class Engine:
         self._finishing: list[Recording] = []  # stopped, but still writing to disk
         self._recording_problem: dict[str, Any] | None = None
         self._recordings_rev = 0  # tells browsers when to fetch the list again
+        # The recording of a pass, the settings it was made with, and those from before it.
+        self._pass: tuple[Recording | None, SourceConfig, _Before] | None = None
         # What to go back to after playing a recording.
         self._live = (self._config, self._receiver.settings)
 
@@ -245,6 +256,23 @@ class Engine:
     def stop_recording(self) -> Future[None]:
         """End the recording. Its files are completed in the background."""
         return self._submit(self._stop_recording)
+
+    def begin_pass(self, freq: float) -> Future[None]:
+        """Tune to ``freq`` and record IQ until :meth:`end_pass`.
+
+        Uses the radio that is running, or else the dongle. Never interrupts another recording,
+        or the playback of one.
+        """
+        return self._submit(lambda: self._begin_pass(freq))
+
+    def end_pass(self) -> Future[None]:
+        """End the recording of :meth:`begin_pass` and go back to what was received before."""
+        return self._submit(self._end_pass)
+
+    @property
+    def receiving(self) -> SourceKind | None:
+        """What kind of source is running."""
+        return self._config.kind if self._stream is not None else None
 
     def set_playback(
         self, paused: bool | None = None, position_s: float | None = None
@@ -572,6 +600,52 @@ class Engine:
     def _stop_recording(self) -> None:
         self._end_recording()
         self._publish_state()
+
+    def _begin_pass(self, freq: float) -> None:
+        if self._recording is not None:
+            raise EngineError("invalid", "Another recording is running.")
+        if self._source is not None and self._config.kind == "recording":
+            raise EngineError("invalid", "A recording is being played.")
+        running = self._source is not None
+        before = (self._config, self._receiver.settings, running)
+        config = self._live[0] if self._config.kind == "recording" else self._config
+        settings = ReceiverSettings(freq=freq, mode="nbfm", bandwidth_hz=_PASS_BANDWIDTH_HZ)
+        config = config.model_copy(
+            update={
+                "kind": config.kind if running else "rtlsdr",
+                "recording": None,
+                "sample_rate": _PASS_RATE,
+                "center_freq": place_center(freq, _PASS_BANDWIDTH_HZ, _PASS_RATE),
+                "direct_sampling": 0,
+            }
+        )
+        try:
+            self._open(config, settings)
+            self._start_recording(iq=True, audio=False)
+        except EngineError:
+            if self._error is None:
+                self._restore(before)
+            raise
+        self._pass = (self._recording, self._config, before)
+
+    def _end_pass(self) -> None:
+        if self._pass is None:
+            return
+        (recording, config, before), self._pass = self._pass, None
+        if recording is self._recording:
+            self._end_recording()
+        # Leave the radio alone if someone has used it for something else meanwhile.
+        if self._source is not None and self._config == config and self._recording is None:
+            self._restore(before)
+        self._publish_state()
+
+    def _restore(self, before: _Before) -> None:
+        config, receiver, running = before
+        if running:
+            self._open(config, receiver)
+        else:
+            self._stop()
+            self._config, self._receiver.settings = config, receiver
 
     def _end_recording(self, problem: str | None = None) -> None:
         """Stop feeding the recording and let it complete its files. Doesn't wait."""

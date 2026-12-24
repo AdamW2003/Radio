@@ -33,6 +33,8 @@ __all__ = [
     "MAX_ROWS_PER_S",
     "MIN_ROWS_PER_S",
     "SAMPLE_RATES",
+    "Location",
+    "PassSettings",
     "SourceConfig",
     "SourceKind",
     "SpectrumSettings",
@@ -163,6 +165,27 @@ class SstvSettings(BaseModel):
     on: bool = False
     freq: float = Field(default=ISS_SSTV_HZ, ge=0, le=TUNER_FREQ_RANGE[1])
     mode: Literal["auto", "pd120", "pd180", "robot36"] = "auto"
+
+
+class Location(BaseModel):
+    """Where the antenna is: degrees north and east, and meters above sea level."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    altitude_m: float = Field(default=0, ge=-500, le=9000)
+
+
+class PassSettings(BaseModel):
+    """What the user has set, as stored on disk."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    location: Location | None = None
+    auto_record: bool = False
+    #: Passes that stay lower than this (degrees) are not recorded.
+    min_elevation: float = Field(default=20, ge=0, le=90)
 
 
 def build_source(config: SourceConfig) -> SampleSource:

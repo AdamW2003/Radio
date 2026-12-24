@@ -11,7 +11,9 @@ import {
   type Gallery,
   type Hello,
   type Meter,
+  type Location,
   type ModeInfo,
+  type PassState,
   type Picture,
   type PictureLines,
   type Preset,
@@ -132,6 +134,7 @@ class Radio {
   recordings = $state.raw<RecordingList | null>(null);
   recordingsError = $state<string | null>(null);
   sstv = $state.raw<SstvState | null>(null);
+  passes = $state.raw<PassState | null>(null);
   /** Received pictures, or why they can't be shown. */
   gallery = $state.raw<Gallery | null>(null);
   galleryError = $state<string | null>(null);
@@ -188,6 +191,8 @@ class Radio {
           const changed = this.sstv && m.gallery_rev !== this.sstv.gallery_rev;
           this.sstv = m;
           if (changed) void this.loadGallery();
+        } else if (m.type === "passes") {
+          this.passes = m;
         } else if (m.type === "meter") {
           this.meter = m;
           if (m.clipped > CLIP_WARNING) this.showClipping();
@@ -274,6 +279,19 @@ class Radio {
     if (!this.sstv) return Promise.resolve(false);
     const { on, freq, mode } = this.sstv;
     return this.send({ cmd: "sstv", settings: { on, freq, mode, ...changes } });
+  }
+
+  /** Set or forget where the antenna is. It is stored by radiokit on its own computer. */
+  setLocation(location: Location | null): Promise<boolean> {
+    return this.send({ cmd: "location", location });
+  }
+
+  setAutoRecord(on: boolean, min_elevation: number): Promise<boolean> {
+    return this.send({ cmd: "auto_record", on, min_elevation });
+  }
+
+  updateOrbit(): Promise<boolean> {
+    return this.send({ cmd: "update_orbit" });
   }
 
   /** Look for SSTV pictures in a recording, in the background. */

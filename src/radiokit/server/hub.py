@@ -206,6 +206,9 @@ class Hub:
     def on_state(self, state: dict[str, Any]) -> None:
         self._announce("state", state)
 
+    def on_passes(self, state: dict[str, Any]) -> None:
+        self._announce("passes", state)
+
     def on_sstv(self, state: dict[str, Any]) -> None:
         self._announce("sstv", state)
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { colormapTable, COLORMAPS } from "./colormaps";
-import { formatBytes, formatDuration, formatFreqInput, formatMHz, parseFreq } from "./format";
+import {
+  compass, formatBytes, formatCountdown, formatDuration, formatFreqInput, formatMHz, parseDegrees, parseFreq,
+} from "./format"; // prettier-ignore
 import { PictureBuffer } from "./picture";
 import { parseAudio, parsePictureLines, parseRow, type ModeInfo, type Row } from "./protocol";
 import { Trace } from "./trace";
@@ -266,5 +268,24 @@ describe("SSTV pictures", () => {
     expect(parsePictureLines(new ArrayBuffer(4))).toBeNull();
     expect(parseRow(good)).toBeNull();
     expect(parseAudio(good)).toBeNull();
+  });
+});
+
+describe("passes", () => {
+  it("reads coordinates as people type them", () => {
+    expect(parseDegrees("51.4779", 90)).toBe(51.4779);
+    expect(parseDegrees(" -0,13 ", 180)).toBe(-0.13);
+    expect(parseDegrees("0.13 W", 180)).toBe(-0.13);
+    expect(parseDegrees("33.9\u00b0S", 90)).toBe(-33.9);
+    for (const bad of ["", "abc", "91", "10 E", "-10 S", "1.2.3", "1e1"]) {
+      expect(parseDegrees(bad, 90), bad).toBeNull();
+    }
+  });
+
+  it("formats directions and countdowns", () => {
+    expect([0, 44, 91, 225, 338, 359].map(compass)).toEqual(["N", "NE", "E", "SW", "N", "N"]);
+    expect([5, 249, 3900, 93600, -3].map(formatCountdown)).toEqual([
+      "5 s", "4 min 09 s", "1 h 05 min", "1 d 2 h", "0 s",
+    ]); // prettier-ignore
   });
 });

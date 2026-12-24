@@ -101,6 +101,29 @@ International Space Station: PD120, PD180 and Robot 36.
   that was being listened to. To decode a WAV file from elsewhere, copy it into the recordings
   folder, or use `radio decode sstv --file pass.wav`.
 
+### Space station passes
+
+The same panel shows when the station is above your horizon: a countdown, the highest elevation, the
+direction it moves in and the Doppler shift. **A pass doesn't mean pictures**; see above.
+
+- **Type in your location** (`51.48`, or `0.13 W`). It is stored in
+  `~/.config/radiokit/station.json`, readable only by you, and never sent anywhere or written into
+  recordings. **Forget it** removes it. If you open radiokit to your network with `--host`,
+  others there can see it in the page.
+- **Orbit data** comes from [CelesTrak](https://celestrak.org). It is downloaded once you have
+  entered a location, then about twice a day while `radio ui` runs, and never more often than every
+  two hours, as their [usage policy](https://celestrak.org/usage-policy.php) asks. After
+  a refusal nothing more is requested until you press **Update orbit**.
+- Without a connection the stored data is used. Its age is shown; after a week, times may be off
+  by minutes.
+- **Doppler:** the signal arrives up to 3.4 kHz high at the start of a pass and as much too low at the end.
+  With a dongle on 145.800 MHz, SSTV decoding follows it by itself. Listening doesn't need to: the
+  shift fits in the 20 kHz channel of the `iss_sstv` preset.
+- **Record passes automatically** records IQ at 1.024 MS/s (about 1.3 GB per pass) from just before
+  the station rises until just after it sets. It uses the radio that is running, or else the
+  dongle, and afterwards goes back to what you were receiving. It never interrupts a recording of
+  yours. `radio ui` has to be running and the computer awake; the page may be closed.
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
@@ -160,6 +183,7 @@ flowchart LR
 - **No digital offset tuning.** `lo_offset_hz` shifts a whole stream circularly, which would
   draw one edge of the band at the wrong frequency. The engine converts it into a hardware
   tuning offset instead (see `radiokit/server/config.py`).
+- **Passes are calculated locally** with [Skyfield](https://rhodesmill.org/skyfield/), once an hour.
 - The message format is documented in `radiokit/server/protocol.py`.
 
 ## Working on the frontend

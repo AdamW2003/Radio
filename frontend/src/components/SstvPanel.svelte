@@ -2,6 +2,7 @@
   import { formatFreqInput, formatMHz, parseFreq } from "../lib/format";
   import type { SstvMode } from "../lib/protocol";
   import { pictureUrl, radio } from "../lib/radio.svelte";
+  import Passes from "./Passes.svelte";
   import SearchStatus from "./SearchStatus.svelte";
   import SstvPicture from "./SstvPicture.svelte";
 
@@ -104,7 +105,7 @@
     <button onclick={ongallery}>Gallery ({pictures.length})</button>
   </section>
 
-  <section>
+  <section class="note">
     <p data-testid="iss-note">
       The space station sends pictures on 145.800 MHz only during occasional events. Most of the
       time there is nothing to receive. <a href="https://www.ariss.org" target="_blank" rel="noreferrer"
@@ -112,6 +113,7 @@
       > announces the next event.
     </p>
   </section>
+  <Passes />
 </aside>
 
 <style>

@@ -127,6 +127,45 @@ export interface SstvState extends SstvSettings {
   } | null;
 }
 
+export interface Location {
+  latitude: number;
+  longitude: number;
+  altitude_m: number;
+}
+
+/** One pass of the space station; angles in degrees, azimuth clockwise from north. */
+export interface Pass {
+  rise: string;
+  culmination: string;
+  set: string;
+  max_elevation: number;
+  rise_azimuth: number;
+  set_azimuth: number;
+  /** Doppler shift when it rises. */
+  max_doppler_hz: number;
+}
+
+export interface PassState {
+  type: "passes";
+  /** Stored on the computer that runs radiokit, and nowhere else. */
+  location: Location | null;
+  auto_record: boolean;
+  min_elevation: number;
+  /** A pass is being recorded automatically. */
+  recording: boolean;
+  notice: string | null;
+  orbit: {
+    epoch: string | null;
+    fetched: string | null;
+    problem: string | null;
+    next_update: string | null;
+    updating: boolean;
+  };
+  passes: Pass[];
+  /** Where it is now, during a pass. */
+  position: { elevation: number; azimuth: number; range_km: number; doppler_hz: number } | null;
+}
+
 /** A picture in the gallery, from GET /api/sstv. */
 export interface Picture {
   id: string;
@@ -235,7 +274,7 @@ export interface Reply {
   error?: Problem;
 }
 
-export type ServerMessage = Hello | EngineState | SstvState | Stats | Meter | Reply;
+export type ServerMessage = Hello | EngineState | SstvState | PassState | Stats | Meter | Reply;
 
 export type Request =
   | { cmd: "start"; source: SourceConfig; receiver?: ReceiverSettings }
@@ -252,6 +291,9 @@ export type Request =
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
   | { cmd: "sstv_cancel" }
+  | { cmd: "location"; location: Location | null }
+  | { cmd: "auto_record"; on: boolean; min_elevation: number }
+  | { cmd: "update_orbit" }
   | { cmd: "spectrum"; settings: SpectrumSettings };
 
 /** One waterfall row and everything needed to place it. */

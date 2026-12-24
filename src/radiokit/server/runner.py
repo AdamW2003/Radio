@@ -19,6 +19,7 @@ from radiokit.server.config import SourceConfig, SstvSettings
 from radiokit.server.engine import Engine
 from radiokit.server.gallery import Gallery
 from radiokit.server.hub import Hub
+from radiokit.server.passes import PassService
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
 from radiokit.server.sstv import SstvService
@@ -73,11 +74,15 @@ def make_server(
     if config is not None and preset_decoder == "sstv" and receiver is not None:
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))
 
+    passes = PassService(hub, engine, sstv)
+
     def ready() -> None:
         if autostart and config is not None:
             engine.start(config)  # a failure is shown in the browser
 
-    app = create_app(engine, hub, bind_host=host, extra_hosts=extra_hosts, on_ready=ready)
+    app = create_app(
+        engine, hub, bind_host=host, extra_hosts=extra_hosts, passes=passes, on_ready=ready
+    )
     server = uvicorn.Server(
         uvicorn.Config(
             app,

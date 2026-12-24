@@ -30,6 +30,7 @@ from radiokit.server.config import (
 )
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.hub import ClientChannel, Hub
+from radiokit.server.passes import PassService
 from radiokit.server.protocol import (
     PROTOCOL_VERSION,
     Ack,
@@ -38,9 +39,12 @@ from radiokit.server.protocol import (
     DecodeRecording,
     EngineCommand,
     Listen,
+    PassCommand,
     Playback,
+    SetAutoRecord,
     SetBiasTee,
     SetGain,
+    SetLocation,
     SetPpm,
     SetReceiver,
     SetSpectrum,
@@ -50,6 +54,7 @@ from radiokit.server.protocol import (
     StartRecording,
     Stop,
     StopRecording,
+    UpdateOrbit,
     parse_command,
 )
 from radiokit.server.receiver import mode_options
@@ -247,6 +252,24 @@ def _run_sstv_command(sstv: SstvService | None, cmd: SstvCommand) -> None:
         raise EngineError("invalid", str(exc)) from exc
 
 
+def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
+    """Carry out a command about passes (may write a file, so not on the event loop)."""
+    if passes is None:
+        raise EngineError("invalid", "Pass prediction is not available")
+    try:
+        match cmd:
+            case SetLocation():
+                passes.set_location(cmd.location)
+            case SetAutoRecord():
+                passes.set_auto_record(cmd.on, cmd.min_elevation)
+            case UpdateOrbit():
+                passes.update_orbit()
+    except ValueError as exc:
+        raise EngineError("invalid", str(exc)) from exc
+    except OSError as exc:
+        raise EngineError("invalid", f"It could not be saved: {exc.strerror}") from exc
+
+
 def _request_id(text: str) -> int | None:
     """The id of a message that failed validation, if it has a usable one."""
     try:
@@ -256,7 +279,9 @@ def _request_id(text: str) -> int | None:
     return value if type(value) is int else None
 
 
-async def _answer(engine: Engine, text: str, client: ClientChannel) -> dict[str, Any] | None:
+async def _answer(
+    engine: Engine, passes: PassService | None, text: str, client: ClientChannel
+) -> dict[str, Any] | None:
     """Run one incoming message and build the reply (``None`` for acknowledgements)."""
     try:
         cmd = parse_command(text)
@@ -276,6 +301,9 @@ async def _answer(engine: Engine, text: str, client: ClientChannel) -> dict[str,
     try:
         if isinstance(cmd, SstvCommand):
             work = asyncio.to_thread(_run_sstv_command, engine.sstv, cmd)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        elif isinstance(cmd, PassCommand):
+            work = asyncio.to_thread(_run_pass_command, passes, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         else:
             future = asyncio.wrap_future(_dispatch(engine, cmd))
@@ -297,18 +325,23 @@ def create_app(
     bind_host: str = "127.0.0.1",
     extra_hosts: Iterable[str] = (),
     static_dir: Path = STATIC_DIR,
+    passes: PassService | None = None,
     on_ready: Callable[[], None] | None = None,
 ) -> FastAPI:
-    """Build the application. It launches ``engine`` on startup and closes it on shutdown."""
+    """Build the application. It launches ``engine`` and ``passes``, and closes them at the end."""
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         engine.launch()
         if on_ready is not None:
             on_ready()
+        if passes is not None:
+            passes.launch()
         try:
             yield
         finally:
+            if passes is not None:
+                await asyncio.to_thread(passes.close)
             await asyncio.to_thread(engine.close)
 
     # No API docs pages: they load scripts from a CDN.
@@ -337,7 +370,7 @@ def create_app(
                 if text is None:
                     await ws.close(1003, "text messages only")
                     return
-                reply = await _answer(engine, text, client)
+                reply = await _answer(engine, passes, text, client)
                 if reply is not None:
                     await client.put_reply(json.dumps(reply))
 

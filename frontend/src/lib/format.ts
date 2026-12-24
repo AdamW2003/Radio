@@ -52,3 +52,30 @@ export function formatCount(n: number): string {
   if (n < 1e4) return String(n);
   return n < 1e6 ? `${(n / 1e3).toFixed(0)}k` : `${(n / 1e6).toFixed(1)}M`;
 }
+
+/** Time left, e.g. "1 h 05 min", "4 min 09 s". */
+export function formatCountdown(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (s >= 86400) return `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h`;
+  if (s >= 3600) return `${Math.floor(s / 3600)} h ${pad(Math.floor((s % 3600) / 60))} min`;
+  if (s >= 60) return `${Math.floor(s / 60)} min ${pad(s % 60)} s`;
+  return `${s} s`;
+}
+
+const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+/** Compass direction of an azimuth in degrees. */
+export const compass = (azimuth: number): string =>
+  POINTS[Math.round((((azimuth % 360) + 360) % 360) / 45) % 8]!;
+
+/** Read degrees as typed, e.g. "51.48", "-0,13" or "0.13 W". Null if it isn't within ±limit. */
+export function parseDegrees(text: string, limit: number): number | null {
+  const m = /^([+-]?\d{1,3}(?:[.,]\d*)?)\s*\u00b0?\s*([NSEW]?)$/i.exec(text.trim());
+  if (!m) return null;
+  const letter = m[2]!.toUpperCase();
+  if (letter && (limit === 90 ? !"NS".includes(letter) : !"EW".includes(letter))) return null;
+  if (letter && /^[+-]/.test(m[1]!)) return null;
+  const value = Number(m[1]!.replace(",", ".")) * (letter === "S" || letter === "W" ? -1 : 1);
+  return Math.abs(value) <= limit ? value : null;
+}
