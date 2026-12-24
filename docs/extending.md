@@ -67,6 +67,9 @@ Rules that make a decoder behave the same on live and recorded data:
 7. **If losing samples would confuse it**, implement `skip(samples)`. It is called with the number of samples that are
    missing before the next block, as `AdsbDecoder` needs for not joining the halves of two messages.
 
+8. **If the center frequency matters**, take an option `center_freq`. `radio decode` fills it in from the radio or the recording. A
+   decoder with `nmea = True` and a list of sentences in the field `nmea` works with `--nmea`. `AisDecoder` does both.
+
 ### Registering it
 
 **In your own script** the `@register_decoder` decorator is enough: importing the module
@@ -86,7 +89,7 @@ it on first use of the registry. A plugin that fails to import produces a warnin
 skipped; it doesn't break the CLI.
 
 **Inside radiokit**, put the module in `src/radiokit/decoders/` and import it in
-`available_decoders()`, as is done for `ook`, `sstv` and `adsb`.
+`available_decoders()`, as is done for `ook`, `sstv`, `adsb` and `ais`.
 
 **Decoders that work on demodulated audio** can also accept WAV files: implement the class method
 `for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` does. `radio decode mything
@@ -106,7 +109,7 @@ iq = src.capture(200_000)
 dets = MyDecoder(1.024e6).process(iq) + ...
 ```
 
-For whole transmissions there are ready-made emitters, such as `SstvStation` and `AdsbTraffic`.
+For whole transmissions there are ready-made emitters, such as `SstvStation`, `AdsbTraffic` and `AisTraffic`.
 
 To create a small committed fixture, follow `scripts/make_fixtures.py`. Use a low sample
 rate (250 kS/s) and cu8 so it stays well under a few hundred KB, and run `make fixtures`.

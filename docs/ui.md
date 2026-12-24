@@ -147,12 +147,42 @@ altitude and speed. Changing tabs never changes what the radio does.
 - An IQ recording made at 1090 MHz with exactly 2 MS/s shows its aircraft when it is played.
 - On the command line: `radio decode adsb --preset adsb_1090`, with `--json` for all fields.
 
+### Ships
+
+The **Ships** tab decodes AIS on 161.975 and 162.025 MHz, both at once: messages in which ships send their number (MMSI), position,
+course, speed and, less often, name, callsign, type, size, destination and draught. Opening it changes nothing.
+
+**It isn't for navigation or avoiding collisions.** Many boats don't send AIS, and messages get lost. A ship missing from the map doesn't
+mean the water is empty. Everything shown is what a transmitter claims. Names and destinations are typed in on board, positions come from
+the ship's own receiver, and anybody can send anything.
+
+- **Start tracking ships** retunes the radio (162 MHz, 288 kS/s, gain 40 dB). **Stop tracking** goes back to the source, frequency, mode,
+  gain and running state from before, also after going directly from one of ship tracking, aircraft tracking and scanning to another.
+  Using the radio for something else also ends tracking. It can't start while something is recorded or played, and is *Paused* during an
+  automatically recorded pass.
+- **Messages read:** position (types 1, 2, 3, 18, 19), base station (4, 11), ship data (5, 19, 24), search and rescue aircraft (9) and aids to
+  navigation, real and virtual (21). Others are only counted, by type.
+- **Names come late.** Ships send them every 6 minutes. Until then the number is shown, with *name not known yet*. Values that a ship sends as
+  "not available" appear as a dash, never as a number. Without a position a ship is in the table but not on the map.
+- **Symbols** differ in shape: a hull that points where the bow does, or along the course if the heading isn't known; a disc for a ship that
+  isn't moving; a ring if the direction isn't known; a triangle for a base station; a diamond for a buoy or light, hollow if it is virtual;
+  a cross for a rescue aircraft; a star for a distress beacon. The highlighted ship also shows where it has been.
+- **Fading** depends on how often something reports. Ships under way do so every 2 to 30 seconds: they fade after 2 minutes and disappear
+  after 10. Ships at anchor or moored, slow class B boats and buoys report every 3 minutes: they fade after 10 and disappear after 30.
+- **The table** is sorted by distance, or by name without a location, and stays in order while you point at it.
+- **The coastline** has steps of about 1 km, so ships in ports and rivers can appear on land. Zoomed in on a harbor it is of no use.
+- Ships are only kept in memory, never in logs or files. **Nothing is looked up online.** Your location is only used on this computer.
+- An IQ recording made at 162 MHz with exactly 288 kS/s shows its ships when it is played.
+- On the command line: `radio decode ais`, with `--json` for all fields or `--nmea` for AIVDM sentences, which other programs read. With
+  `--file`, a recording may have any center and sample rate that include both channels.
+- What may be received, and passed on, differs by country: see the legal note in the [README](../README.md).
+
 ### Scanner
 
 The **Scanner** tab sweeps a band, lists the frequencies in use, and counts how often each was heard. Opening it changes nothing.
 
 - **Start scanning** retunes the radio several times a second. Audio is silent, and the waterfall stands still. **Stop scanning** goes back
-  to the source, frequency, mode, gain and running state from before. Going back and forth between scanning and aircraft tracking doesn't lose
+  to the source, frequency, mode, gain and running state from before. Going back and forth between scanning and tracking aircraft or ships doesn't lose
   them. After **Listen**, *Resume* and *Stop* lead back to the frequency listened to.
 - Using the radio for anything else ends scanning. Changing gain or correction doesn't. Scanning isn't possible during a recording or
   while one is played. During an automatically recorded pass it is *Paused*.
@@ -209,6 +239,8 @@ flowchart LR
     TV --> HUB
     ENG -->|"bounded queue"| AIR["Aircraft thread<br/>PPM → messages → tracks"]
     AIR --> HUB
+    ENG -->|"bounded queue"| AIS["Ships thread<br/>GMSK → messages → tracks"]
+    AIS --> HUB
     ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
     SCN --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
@@ -230,6 +262,11 @@ flowchart LR
   length, so a gap costs the lines it falls in and nothing after them.
 - **Aircraft messages must be right.** Only messages whose 24-bit checksum fits are used; none are repaired. A
   position that would need an impossible speed is dropped. At most 300 aircraft are kept, and browsers get one picture per second.
+- **So must ship messages.** Only those whose 16-bit checksum, length and sender fit are used; none are repaired. A position that would
+  need more than 100 knots (300 for aircraft) is dropped, unless the next one agrees with it: then the earlier ones were wrong. At most 300
+  ships with 40 earlier positions each are kept. What tracking aircraft and ships have in common is in `server/tracking.py`.
+- **Both AIS channels come from one capture.** 288 kS/s around 162 MHz puts them 25 kHz to each side of the DC spike, outside the filters, and
+  is 30 samples per bit. A message is found by its training sequence and start flag, which also give the timing and the frequency error.
 - **Scanning never uses samples from before a retune.** Blocks labelled with the old frequency are ignored, and so are the first 25 ms after the
   new one appears: with a dongle (R820T) the samples were right 3 ms after tuning at the latest, in 120 retunes. A look that lost
   samples is repeated, and one that was skipped in the queue isn't counted.
@@ -264,4 +301,4 @@ make check-ui                           # type check, unit tests, browser smoke 
 ```
 
 `frontend/src/assets/map.json` is made by `scripts/make_map.py` from [Natural Earth](https://www.naturalearthdata.com)
-data, which is in the public domain. The page loads it when the Aircraft tab is first opened.
+data, which is in the public domain. The page loads it when the Aircraft or the Ships tab is first opened.

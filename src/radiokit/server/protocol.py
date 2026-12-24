@@ -3,8 +3,8 @@
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
 ``state``, ``sstv`` and ``passes`` (on every change), ``stats`` (twice a second), ``meter`` (ten
-times a second), ``aircraft`` (at most once a second, when it has changed) and ``scan`` (at most
-twice a second, likewise).
+times a second), ``aircraft`` and ``ships`` (at most once a second, when they have changed) and
+``scan`` (at most twice a second, likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -30,6 +30,30 @@ values are ``null``, never 0::
       stale                 nothing heard for 15 s; after 60 s it leaves the list
       distance_km, bearing_deg   from the stored location
       trail                 up to 60 earlier positions, [latitude, longitude], oldest first
+
+The ``ships`` message is the same for AIS. Everything in it is what a transmitter claims, and texts
+can contain any of the characters `` !"#$%&'()*+,-./0-9:;<=>?@A-Z[\\]^_``::
+
+    status, started_here, source, time   as above, receiving at 162 MHz
+    messages      AIS messages received since the stream began
+    types         how many of them there were of each type, by number; most aren't read
+    ships         a list of, at most 300
+      mmsi                  nine digits
+      kind                  "ship", "base" (station on shore), "aid" (to navigation), "sar" (search
+                            and rescue aircraft) or "beacon" (distress)
+      station               "A" or "B", the class of a ship's equipment
+      name, callsign, imo, destination, eta (UTC, "month-day hour:minute" or a part of that)
+      ship_type             in words, also for aids to navigation
+      length_m, beam_m, draught_m
+      virtual, off_position only for aids to navigation: exists only as a message; has drifted
+      latitude, longitude, speed_kn, course (over ground), heading (of the bow)
+      turning               "left", "right" or null: straight on, or unknown
+      status                navigational status, in words
+      altitude_m            of an aircraft
+      signal_db, messages, seen_s, position_s, distance_km, bearing_deg   as above
+      stale                 not heard for several times as long as usual: 2 min, or 10 min if it
+                            isn't moving. After 10 and 30 min it leaves the list
+      trail                 up to 40 positions, [latitude, longitude], oldest first
 
 The ``scan`` message is likewise everything the scanner knows::
 
@@ -129,6 +153,7 @@ from radiokit.server.scanplan import (
     ScanMode,
     custom_band,
 )
+from radiokit.server.tracking import Tracked
 
 __all__ = [
     "AUDIO_HEADER",
@@ -324,10 +349,11 @@ class Playback(_Request):
 
 
 class Track(_Request):
-    """Start tracking aircraft, which retunes the radio, or stop and go back."""
+    """Start tracking aircraft or ships, which retunes the radio, or stop and go back."""
 
     cmd: Literal["track"]
     on: bool
+    what: Tracked = "aircraft"
 
 
 class ScanRange(_Message):

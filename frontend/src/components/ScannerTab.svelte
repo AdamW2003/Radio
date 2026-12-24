@@ -141,7 +141,7 @@
       <span class="muted" id="scan-note">
         {#if band && !same}Starts a new list.{/if}
         {#if status === "stopped"}
-          Retunes the radio{radio.aircraft?.started_here ? " and ends aircraft tracking" : ""}.
+          Retunes the radio{radio.endedBy("scanning")}.
         {/if}
       </span>
       <button

@@ -1,9 +1,10 @@
 /** The table of aircraft: order and wording. */
 
+import { formatDistance, formatTrack, UNKNOWN } from "./format";
 import { holdOrder } from "./order";
 import type { Aircraft } from "./protocol";
 
-export const UNKNOWN = "–";
+export { formatDistance, formatTrack, UNKNOWN };
 
 /** What an aircraft is called: its callsign or, until that is known, its address. */
 export const nameOf = (a: Aircraft): string => a.callsign ?? a.icao;
@@ -36,18 +37,9 @@ export const formatAltitude = (a: Aircraft): string =>
 
 export const formatSpeed = (a: Aircraft): string => whole(a.speed_kt);
 
-/** Three digits, as pilots write it: 007°. North is 000°. */
-export const formatTrack = (degrees: number | null): string =>
-  degrees === null ? UNKNOWN : `${String(Math.round(degrees) % 360).padStart(3, "0")}°`;
-
 export function formatClimb(fpm: number | null): string {
   if (fpm === null) return UNKNOWN;
   return fpm === 0 ? "0" : `${fpm > 0 ? "↑" : "↓"} ${Math.abs(fpm)}`;
-}
-
-export function formatDistance(km: number | null): string {
-  if (km === null) return UNKNOWN;
-  return km < 9.95 ? km.toFixed(1) : km.toFixed(0);
 }
 
 export const formatSeen = (seconds: number): string => `${Math.floor(seconds)} s`;

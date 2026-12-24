@@ -84,6 +84,8 @@ class Decoder(ABC):
     default_preset: ClassVar[str | None] = None
     #: Lowest sample rate the decoder works at.
     min_sample_rate: ClassVar[float] = 0.0
+    #: Whether detections have a field ``nmea``: a list of sentences for ``--nmea``.
+    nmea: ClassVar[bool] = False
 
     def __init__(self, sample_rate: float) -> None:
         if sample_rate < self.min_sample_rate:
@@ -173,6 +175,7 @@ def _load_entry_points() -> None:
 def available_decoders() -> dict[str, type[Decoder]]:
     """All registered decoders: built-ins plus entry-point plugins."""
     import radiokit.decoders.adsb
+    import radiokit.decoders.ais
     import radiokit.decoders.ook
     import radiokit.decoders.sstv  # noqa: F401 - registers the built-in decoders
 

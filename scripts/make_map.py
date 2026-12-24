@@ -1,4 +1,4 @@
-"""Make the map for the Aircraft tab of `radio ui`: coastlines and country borders.
+"""Make the map for the Aircraft and Ships tabs of `radio ui`: coastlines and country borders.
 
     uv run python scripts/make_map.py
 
@@ -124,7 +124,7 @@ def encode(line: list[Point]) -> list[int]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Make the map for the Aircraft tab.")
+    parser = argparse.ArgumentParser(description="Make the map for the Aircraft and Ships tabs.")
     parser.add_argument("--from", dest="folder", type=Path, help="folder with the GeoJSON files")
     folder = parser.parse_args().folder
     result: dict[str, object] = {

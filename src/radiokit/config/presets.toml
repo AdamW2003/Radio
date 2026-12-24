@@ -41,6 +41,14 @@ decoder = "adsb"
 notes = """The decoder needs exactly 2 MS/s with 1090 MHz in the center: half a bit is 0.5 µs, so
 there is one sample for each. Antenna near a window or outside, each leg about 6.9 cm."""
 
+[ais]
+description = "Ships: AIS on 161.975 and 162.025 MHz, 288 kS/s (decoder: ais)"
+radio = { center_freq = "162M", sample_rate = "288k", gain = 40 }
+decoder = "ais"
+notes = """Both channels at once, 25 kHz to each side of the DC spike. Vertical antenna, each leg
+about 44 cm, as high as possible and with a view of the water. Turn the gain down if strong
+transmitters nearby overload the tuner."""
+
 [hf_direct]
 description = "HF via direct sampling (Q branch), 40 m amateur band, LSB"
 radio = { center_freq = "7.1M", sample_rate = "2.048M", direct_sampling = 2, gain = "auto" }

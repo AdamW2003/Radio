@@ -79,3 +79,16 @@ export function parseDegrees(text: string, limit: number): number | null {
   const value = Number(m[1]!.replace(",", ".")) * (letter === "S" || letter === "W" ? -1 : 1);
   return Math.abs(value) <= limit ? value : null;
 }
+
+/** What stands for a value that isn't known. */
+export const UNKNOWN = "–";
+
+/** Kilometers, with a decimal below 10. */
+export function formatDistance(km: number | null): string {
+  if (km === null) return UNKNOWN;
+  return km < 9.95 ? km.toFixed(1) : km.toFixed(0);
+}
+
+/** A direction with three digits, as pilots and sailors write it: 007°. North is 000°. */
+export const formatTrack = (degrees: number | null): string =>
+  degrees === null ? UNKNOWN : `${String(Math.round(degrees) % 360).padStart(3, "0")}°`;

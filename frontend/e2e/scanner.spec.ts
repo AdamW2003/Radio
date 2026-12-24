@@ -202,7 +202,7 @@ test("the top bar fits into 1280 px, whatever it shows", async ({ page }) => {
   await frequency(page).press("Enter");
   await expect(page.getByText("Try 100.1 or 7100k")).toBeVisible();
   await fits();
-  for (const name of ["Aircraft", "Scanner"]) {
+  for (const name of ["Aircraft", "Ships", "Scanner"]) {
     await tab(page, name).click();
     await fits();
   }

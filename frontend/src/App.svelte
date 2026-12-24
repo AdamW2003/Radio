@@ -8,12 +8,13 @@
   import RecordingBar from "./components/RecordingBar.svelte";
   import ScannerTab from "./components/ScannerTab.svelte";
   import ScanStrip from "./components/ScanStrip.svelte";
+  import ShipsTab from "./components/ShipsTab.svelte";
   import Recordings from "./components/Recordings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
-  import { channelHighlight, highlight } from "./lib/highlight.svelte";
+  import { channelHighlight, highlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
   import { radio, type Tab } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
@@ -22,6 +23,7 @@
   let recordings = $state<Recordings>();
   let gallery = $state<Gallery>();
   let aircraft = $state<AircraftTab>();
+  let ships = $state<ShipsTab>();
 
   onMount(() => {
     radio.connect();
@@ -66,16 +68,21 @@
       p: () => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen),
       s: toggleRadio,
     };
-    const map = {
-      "+": () => aircraft?.zoom(1.6),
-      "=": () => aircraft?.zoom(1.6),
-      "-": () => aircraft?.zoom(1 / 1.6),
-      "0": () => aircraft?.reset(),
+    const map = (tab: AircraftTab | ShipsTab | undefined, highlight: Highlight) => ({
+      "+": () => tab?.zoom(1.6),
+      "=": () => tab?.zoom(1.6),
+      "-": () => tab?.zoom(1 / 1.6),
+      "0": () => tab?.reset(),
       Escape: () => highlight.clear(),
-    };
+    });
     const scanner = { Escape: () => channelHighlight.clear() };
     // Only what can be seen reacts.
-    const byTab: Record<Tab, Record<string, () => void>> = { receiver, aircraft: map, scanner };
+    const byTab: Record<Tab, Record<string, () => void>> = {
+      receiver,
+      aircraft: map(aircraft, highlight),
+      ships: map(ships, shipHighlight),
+      scanner,
+    };
     const keys: Record<string, () => void> = { ...common, ...byTab[radio.prefs.tab] };
     const action = keys[e.key];
     if (action) {
@@ -115,6 +122,15 @@
     {#if radio.prefs.tab === "aircraft"}<AircraftTab bind:this={aircraft} />{/if}
   </div>
   <div
+    class="ships"
+    role="tabpanel"
+    id="view-ships"
+    aria-labelledby="tab-ships"
+    hidden={radio.prefs.tab !== "ships"}
+  >
+    {#if radio.prefs.tab === "ships"}<ShipsTab bind:this={ships} />{/if}
+  </div>
+  <div
     class="scanner"
     role="tabpanel"
     id="view-scanner"
@@ -137,6 +153,7 @@
 
   .receiver,
   .aircraft,
+  .ships,
   .scanner,
   .column {
     display: flex;
@@ -146,6 +163,7 @@
   }
 
   .aircraft,
+  .ships,
   .scanner,
   .column {
     flex-direction: column;

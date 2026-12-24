@@ -4,6 +4,7 @@ Use :func:`available_decoders` to list them and :func:`create_decoder` to instan
 """
 
 from radiokit.decoders.adsb import AdsbDecoder
+from radiokit.decoders.ais import AisDecoder
 from radiokit.decoders.base import (
     ENTRY_POINT_GROUP,
     Decoder,
@@ -19,6 +20,7 @@ from radiokit.decoders.sstv import SstvDecoder
 __all__ = [
     "ENTRY_POINT_GROUP",
     "AdsbDecoder",
+    "AisDecoder",
     "Decoder",
     "Detection",
     "OokDecoder",

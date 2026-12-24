@@ -4,7 +4,7 @@ A clean, tested Python foundation for working with an **RTL-SDR Blog V3** on Lin
 **acquire** IQ from the dongle, **record** it to SigMF without dropping samples, **play it back**
 as if it were live, **look at it** (spectrum, waterfall, band scan), **demodulate** it
 (WBFM, NBFM, AM, USB/LSB) and **decode** it with plug-in decoders, including ADS-B from
-aircraft and SSTV pictures as sent by the International Space Station. All of it works from the command line, from Python, and
+aircraft, AIS from ships and SSTV pictures as sent by the International Space Station. All of it works from the command line, from Python, and
 most of it in a [browser interface](#browser-interface).
 
 It is also a base to build on (weather satellites, ISM sensors, pagers, scanners…). Hardware is just one interchangeable source, so every part works on a machine without a
@@ -122,7 +122,7 @@ Only one program can use the dongle at a time, so close other SDR programs first
 
 ### The screen
 
-- **Top bar:** the tabs *Receiver* and [*Aircraft*](#aircraft) and [*Scanner*](#scanner), frequency, tuning step, mode, Play, volume, Record,
+- **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Ships*](#ships) and [*Scanner*](#scanner), frequency, tuning step, mode, Play, volume, Record,
   Recordings and SSTV.
 - **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
 - **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
@@ -162,6 +162,7 @@ don't matter.
 | FM broadcast | 100 MHz | 71 cm |
 | Airband (voice) | 125 MHz | 57 cm |
 | Amateur radio (2 m), space station | 146 MHz | 49 cm |
+| Ships (AIS), marine radio | 162 MHz | 44 cm |
 | Sensors, remote controls | 434 MHz | 16 cm |
 | Aircraft positions (ADS-B) | 1090 MHz | 6.9 cm |
 
@@ -231,6 +232,27 @@ and usually silent. Nothing in a voice transmission tells which aircraft on the 
 
 The map is rough, works offline and isn't meant for navigation.
 
+### Ships
+
+Larger ships, and some smaller boats, send their position, course and name on two channels near 162 MHz (AIS). The **Ships** tab
+shows them on a map and in a table.
+
+> **Not for navigation or avoiding collisions.** Many boats don't send AIS, and a receiver misses messages. A ship missing from the
+> map doesn't mean the water is empty. What is shown is what the ships sent: it is typed in or set up on board, and can be wrong or faked.
+
+1. Set each leg of the dipole to about 44 cm. Hold it upright, as high as possible and with a view of the water: hills and houses
+   in between block these signals.
+2. Open **Ships** and press **Start tracking ships**. This retunes the radio. **Stop tracking** goes back to what you were receiving.
+3. Be patient. Ships at anchor report only every 3 minutes, and names come every 6 minutes. Until then the table shows the ship's
+   number (MMSI) and *name not known yet*.
+4. Enter your location if you want range rings and distances. It is stored only on this computer.
+
+Point at a ship to see its callsign, destination, status, size and draught. **What the symbols mean** explains the shapes: ships under
+way, ships that aren't moving, buoys and lights, base stations and rescue aircraft. To try it without a dongle, use `--simulate`.
+
+The coastline is simplified, so ships in ports and rivers can appear on land. Far from the sea, a port or a busy river there is nothing to receive. Whether you may
+receive this, and what you may do with it, depends on where you live: see the [legal note](#radiokit) at the top.
+
 ### Scanner
 
 The **Scanner** tab sweeps a band and lists the frequencies on which it heard something, and how often.
@@ -263,7 +285,7 @@ What you may listen to depends on where you live: see the [legal note](#radiokit
 | S | Start / stop the radio | P | Show / hide SSTV |
 | ? | Show this list | | |
 
-In the **Aircraft** tab, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows all aircraft, **Esc** lets go of the
+In the **Aircraft** and **Ships** tabs, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows everything, **Esc** lets go of the
 highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner** tab, Space, M, R, ? and Esc work the
 same way. The other keys do nothing in these tabs.
 
@@ -287,6 +309,7 @@ same way. The other keys do nothing in these tabs.
 | *Signal is clipping* | Lower the gain |
 | Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
 | *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.9 cm. Wait a minute |
+| *Nothing heard yet* (Ships) | Each antenna leg about 44 cm, upright, as high as possible, with a view of the water. Wait several minutes |
 | *Nothing heard yet* (Scanner) | Try *FM broadcast* first: it is always busy. Then check the antenna, and move *Sensitivity* to the left |
 | No sound | Press **Play**; check **Mute**, the volume, and that squelch isn't *closed* |
 | *Dropped samples* or *Behind* | Choose a lower sample rate, use another USB port, close heavy programs |
@@ -313,9 +336,9 @@ More detail and how it works inside: [docs/ui.md](docs/ui.md).
 | `radio listen -f 100.1M --demod wbfm` | Live demodulation |
 | `radio spectrum -f 433.92M [--live] [--file REC] [-o img.png]` | PSD + waterfall, detected signals, clipping |
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
-| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), or `adsb` |
+| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb` or `ais` (`--nmea` prints AIVDM sentences for other programs) |
 | `radio decoders` | List decoders and their options |
-| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft map, scanner and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
+| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft and ship maps, scanner and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -339,7 +362,7 @@ flowchart LR
     end
     subgraph Proc["processing"]
         DEM["demod/<br/>WBFM · NBFM · AM · USB · LSB"]
-        DEC["decoders/<br/>plugin registry (ook, sstv, adsb, …)"]
+        DEC["decoders/<br/>plugin registry (ook, sstv, adsb, ais, …)"]
         ANA["analysis/<br/>spectrum · detection · scanner"]
     end
     subgraph Sinks["sinks/ (Sink)"]
@@ -419,14 +442,15 @@ src/radiokit/
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
-  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, ADS-B
+  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, ADS-B, AIS
   sstv/       SSTV modes (PD120, PD180, Robot 36), receiver, encoder for tests
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
+  ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml
   cli/        `radio` (typer)
-  server/     `radio ui`: engine, recorder, SSTV, passes, aircraft, scanner, WebSocket protocol, web server
+  server/     `radio ui`: engine, recorder, SSTV, passes, aircraft, ships, scanner, WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
   pipeline.py run_pipeline, DemodSink, DecoderSink
@@ -453,7 +477,7 @@ make check-ui     # its type check, unit tests and browser smoke test
 make fixtures     # regenerate data/samples/
 ```
 
-The coastlines and borders of the aircraft map are simplified from [Natural Earth](https://www.naturalearthdata.com)
+The coastlines and borders of the maps are simplified from [Natural Earth](https://www.naturalearthdata.com)
 (public domain) by `scripts/make_map.py`.
 
 CI (GitHub Actions) runs lint, `mypy --strict` and the tests on Python 3.11 and 3.13, without
@@ -487,6 +511,10 @@ CelesTrak; the passes have not been compared with observations.
 ADS-B decoding has been checked against published messages and, for a few minutes, with a dongle: aircraft appeared in the
 command line and in the browser. Their positions have not been compared with another source.
 
+AIS decoding has been checked against published sentences with known contents, and its demodulator only against simulated signals:
+no recording by others was found whose license allows using it. A dongle received on 162 MHz for four
+minutes without errors but heard no ship, which may only mean that none was in range. Receiving real ships is unconfirmed.
+
 The scanner in the browser has run for a few minutes with a dongle: a sweep of the airband took 1.2 seconds, and the
 strong FM station at 104.8 MHz appeared where it belongs. The rest of what it listed has not been compared with another source.
 
@@ -498,7 +526,7 @@ expected results. `make test-hardware` runs the automatic part with the dongle a
 Deliberately out of scope for the foundation:
 
 - WBFM **stereo** (19 kHz pilot, 38 kHz L-R) and **RDS** decoding
-- Decoders: POCSAG/FLEX pagers, AIS, **Meteor-M
+- Decoders: POCSAG/FLEX pagers, **Meteor-M
   LRPT** (QPSK; NOAA APT ended in 2025), device-specific ISM protocols (or bridge to `rtl_433`)
 - Adaptive resampling to lock audio to the sound card clock on long `listen` sessions (the
   browser interface already does this)

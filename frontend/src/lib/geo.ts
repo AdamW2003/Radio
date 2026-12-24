@@ -1,5 +1,5 @@
 /**
- * Geometry of the aircraft map. Positions are [latitude, longitude] in degrees.
+ * Geometry of the maps of aircraft and ships. Positions are [latitude, longitude] in degrees.
  *
  * The map is a plane in km around an origin, x to the east and y to the north, on which
  * distances and directions from the origin are true (azimuthal equidistant). Circles around the

@@ -212,6 +212,9 @@ class Hub:
     def on_aircraft(self, state: dict[str, Any]) -> None:
         self._announce("aircraft", state)
 
+    def on_ships(self, state: dict[str, Any]) -> None:
+        self._announce("ships", state)
+
     def on_scan(self, state: dict[str, Any]) -> None:
         self._announce("scan", state)
 

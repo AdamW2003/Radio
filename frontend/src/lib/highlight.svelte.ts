@@ -1,6 +1,6 @@
-/** Which aircraft or channel is highlighted, shared by the map or graph and the table. */
+/** Which aircraft, ship or channel is highlighted, shared by the map or graph and the table. */
 
-class Highlight {
+export class Highlight {
   /** Under the pointer, in either. */
   hovered = $state<string | null>(null);
   /** Has the keyboard focus in the table. */
@@ -36,5 +36,7 @@ class Highlight {
 
 /** Of an aircraft, by its address. */
 export const highlight = new Highlight();
+/** Of a ship, by its MMSI. */
+export const shipHighlight = new Highlight();
 /** Of a channel in the scanner, by its frequency. */
 export const channelHighlight = new Highlight();
