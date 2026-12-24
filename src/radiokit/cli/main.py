@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
@@ -785,6 +786,72 @@ def decode(
             f"{len(sink.detections)} detection(s) in "
             f"{format_duration(res.samples / source.sample_rate)} of signal"
         )
+
+
+@app.command()
+def ui(
+    host: Annotated[str, typer.Option("--host", help="Address to listen on.")] = "127.0.0.1",
+    port: Annotated[
+        int, typer.Option("--port", min=0, max=65535, help="0 = any free port.")
+    ] = 8073,
+    allow_host: Annotated[
+        list[str] | None,
+        typer.Option("--allow-host", help="Extra host name browsers may use (repeatable)."),
+    ] = None,
+    freq: FreqOpt = None,
+    preset: PresetOpt = None,
+    rate: RateOpt = None,
+    gain: GainOpt = None,
+    ppm: PpmOpt = None,
+    direct_sampling: DirectOpt = None,
+    device: DeviceOpt = None,
+    simulate: SimOpt = False,
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the page in your browser.")
+    ] = True,
+) -> None:
+    """Open the browser interface: a live waterfall served from this computer.
+
+    The receiver starts right away with --simulate, --freq or --preset; otherwise choose a
+    source in the browser.
+    """
+    try:
+        from radiokit.server.config import SourceConfig
+        from radiokit.server.runner import bind, browser_available, serve
+        from radiokit.server.security import is_loopback
+    except ModuleNotFoundError as exc:
+        fail(
+            f"the browser interface needs extra packages ({exc.name} is missing). Install them "
+            "with `uv sync --extra ui` or `pip install 'radiokit[ui]'`"
+        )
+    p = load_preset(preset or (None if freq else "fm_broadcast"))
+    settings = radio_settings(p, freq=freq, rate=rate, gain=gain, ppm=ppm,
+                              direct_sampling=direct_sampling, device=device)  # fmt: skip
+    try:
+        config = SourceConfig.from_radio("simulated" if simulate else "rtlsdr", settings)
+    except ValidationError as exc:
+        reasons = [e["msg"].removeprefix("Value error, ") for e in exc.errors()]
+        fail(f"invalid radio settings: {'; '.join(reasons)}")
+    try:
+        sock = bind(host, port)
+    except OSError as exc:
+        fail(f"cannot listen on {host}:{port}: {exc.strerror or exc}. Try another --port")
+    shown = "localhost" if host in ("0.0.0.0", "::") else f"[{host}]" if ":" in host else host
+    url = f"http://{shown}:{sock.getsockname()[1]}/"
+    if not is_loopback(host):
+        console.print(
+            "[bold yellow]warning:[/] anyone who can reach this address can control the radio; "
+            "there is no password."
+        )
+    console.print(f"radiokit is running at [bold]{url}[/]  (Ctrl+C to stop)")
+    serve(
+        sock,
+        host,
+        config=config,
+        autostart=simulate or freq is not None or preset is not None,
+        extra_hosts=allow_host or (),
+        open_url=url if open_browser and browser_available() else None,
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover

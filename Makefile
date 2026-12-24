@@ -1,7 +1,7 @@
 # radiokit developer tasks. Requires uv (https://docs.astral.sh/uv/).
 UV ?= uv
 
-.PHONY: setup test test-hardware lint fmt typecheck check fixtures linux-setup clean
+.PHONY: setup test test-hardware lint fmt typecheck check ui check-ui dist fixtures linux-setup clean
 
 setup:            ## Create the virtualenv and install everything (incl. dev tools)
 	$(UV) sync
@@ -23,7 +23,21 @@ fmt:              ## Auto-format and apply safe lint fixes
 typecheck:        ## Static type checking (mypy --strict on src/)
 	$(UV) run mypy
 
-check: lint typecheck test  ## Everything CI runs
+check: lint typecheck test  ## Python checks (no Node.js needed)
+
+frontend/node_modules: frontend/package-lock.json
+	cd frontend && npm ci
+	@touch $@
+
+ui: frontend/node_modules  ## Build the browser interface for `radio ui` (needs Node.js)
+	cd frontend && npm run build
+
+check-ui: ui      ## Frontend type check, unit tests and browser smoke test
+	cd frontend && npm run check && npm test
+	cd frontend && npx playwright install chromium && npm run e2e
+
+dist: ui          ## Build a wheel and sdist that include the browser interface
+	$(UV) build
 
 fixtures:         ## Regenerate the small synthetic recordings in data/samples/
 	$(UV) run python scripts/make_fixtures.py

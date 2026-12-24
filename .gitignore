@@ -9,6 +9,10 @@ dist/
 build/
 *.egg-info/
 
+# Browser interface: dependencies and build output (`make ui`)
+node_modules/
+/src/radiokit/server/static/
+
 # Recordings and outputs: large; never commit
 recordings/
 out/

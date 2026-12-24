@@ -237,7 +237,11 @@ class WelchAccumulator:
 
 
 class WaterfallBuilder:
-    """Streaming spectrogram: feed blocks, get waterfall rows (dB arrays) as they complete."""
+    """Streaming spectrogram: feed blocks, get waterfall rows (dB arrays) as they complete.
+
+    ``max_row_times`` bounds :attr:`row_times` (one entry per row, kept for
+    :meth:`to_spectrogram`), for live displays that run indefinitely.
+    """
 
     def __init__(
         self,
@@ -248,9 +252,11 @@ class WaterfallBuilder:
         overlap: float = 0.0,
         center_freq: float = 0.0,
         scaling: Scaling = "spectrum",
+        max_row_times: int | None = None,
     ) -> None:
         self.sample_rate = sample_rate
         self.nfft = nfft
+        self.max_row_times = max_row_times
         self.frames_per_row = max(1, frames_per_row)
         self.center_freq = center_freq
         self.hop = max(1, round(nfft * (1.0 - overlap)))
@@ -271,6 +277,16 @@ class WaterfallBuilder:
         offsets = np.fft.fftshift(np.fft.fftfreq(self.nfft, 1.0 / self.sample_rate))
         return offsets + self.center_freq
 
+    def discard_pending(self) -> None:
+        """Drop the partial row, e.g. at a gap, so no row mixes samples from both sides."""
+        self._consumed += self._pending.size
+        self._pending = np.zeros(0, dtype=np.complex64)
+
+    def retune(self, center_freq: float) -> None:
+        """Continue at a new center frequency; samples from before the change are discarded."""
+        self.discard_pending()
+        self.center_freq = center_freq
+
     def add(self, x: ComplexArray) -> Iterator[Float64Array]:
         """Consume a block and yield each completed row (``power_db``, length ``nfft``)."""
         buf = np.concatenate([self._pending, x]) if self._pending.size else x
@@ -281,6 +297,8 @@ class WaterfallBuilder:
             p = _frame_power(frames[: self.frames_per_row], self.window)
             p = np.fft.fftshift(p / self.frames_per_row / self._norm)
             self.row_times.append((self._consumed + start) / self.sample_rate)
+            if self.max_row_times is not None:
+                del self.row_times[: max(0, len(self.row_times) - self.max_row_times)]
             yield 10.0 * np.log10(p + _EPS)
             start += self.samples_per_row
         self._consumed += start

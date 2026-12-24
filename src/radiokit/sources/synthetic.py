@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from radiokit.config.models import RadioSettings
 from radiokit.dsp.convert import cf32_to_cu8, cu8_to_cf32
 from radiokit.dsp.types import ComplexArray, Float64Array
 from radiokit.sources.base import SampleSource, SourceInfo
@@ -33,6 +34,7 @@ __all__ = [
     "SyntheticSource",
     "Tone",
     "default_scene",
+    "simulated_radio",
 ]
 
 _TWO_PI = 2.0 * math.pi
@@ -309,3 +311,21 @@ def default_scene() -> list[Emitter]:
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
         Tone(7.1e6, power_dbfs=-30),
     ]
+
+
+def simulated_radio(settings: RadioSettings, realtime: bool = True) -> SyntheticSource:
+    """A stand-in for a dongle with ``settings``, receiving :func:`default_scene`.
+
+    Used by ``--simulate`` on the command line and by the browser interface.
+    """
+    return SyntheticSource(
+        settings.sample_rate,
+        settings.center_freq,
+        default_scene(),
+        # ~1 LSB of the 8-bit ADC, like a dongle at sensible gain (dithers quantization)
+        noise_dbfs=-42,
+        realtime=realtime,
+        emulate_rtlsdr=True,
+        lo_offset_hz=settings.lo_offset_hz,
+        seed=time.time_ns() // 1_000_000_000,
+    )

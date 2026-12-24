@@ -60,6 +60,18 @@ uv run radio decode ook --file data/samples/ism433_ook_synthetic.sigmf-meta
 uv run radio scan --start 88M --stop 108M --step 2M --simulate --plot scan.png
 ```
 
+## Browser interface
+
+```bash
+uv sync --extra ui           # or: pip install 'radiokit[ui]'
+make ui                      # source checkout only: builds the page once (needs Node.js 22.12+)
+uv run radio ui --simulate   # leave out --simulate to use the dongle
+```
+
+This serves a live full-bandwidth waterfall and spectrum on your own computer, with zoom, pan
+and a frequency/level readout. It is under construction: listening, recording and SSTV are not
+in it yet. See [docs/ui.md](docs/ui.md).
+
 ## Commands
 
 | Command | What it does |
@@ -75,6 +87,7 @@ uv run radio scan --start 88M --stop 108M --step 2M --simulate --plot scan.png
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
 | `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin |
 | `radio decoders` | List decoders and their options |
+| `radio ui [--simulate] [--preset NAME] [--port 8073]` | Live waterfall in the browser (needs the `ui` extra) |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -183,13 +196,15 @@ src/radiokit/
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml
   cli/        `radio` (typer)
+  server/     `radio ui`: engine, WebSocket protocol, web server (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
   pipeline.py run_pipeline, DemodSink, DecoderSink
 tests/        unit, round-trip, chunk-boundary, mocked-dongle, CLI, examples, @hardware
+frontend/     browser interface (TypeScript, Svelte, WebGL2)
 examples/     record_fm, demod_to_wav, waterfall_from_file, scan_fm_band, run_decoder,
               custom_decoder_plugin, async_stream
 data/samples/ two tiny synthetic cu8 SigMF recordings (FM station, 433 MHz OOK sensor)
-docs/         linux-setup, rtl-sdr-v3-notes, dsp-primer, extending
+docs/         linux-setup, rtl-sdr-v3-notes, dsp-primer, extending, ui
 scripts/      setup-linux, blacklist-dvb-driver, install-udev-rules,
               build-librtlsdr-blog, make_fixtures
 ```
@@ -201,6 +216,8 @@ make setup        # uv sync
 make test         # pytest, no hardware needed
 make test-hardware  # also runs @pytest.mark.hardware tests (dongle attached)
 make lint fmt typecheck
+make ui           # build the browser interface (needs Node.js)
+make check-ui     # its type check, unit tests and browser smoke test
 make fixtures     # regenerate data/samples/
 ```
 
@@ -216,6 +233,7 @@ librtlsdr or PortAudio installed.
 - [docs/dsp-primer.md](docs/dsp-primer.md): IQ, sample rate vs bandwidth, mixing, filtering,
   decimation, demodulation, linked to the code
 - [docs/extending.md](docs/extending.md): writing a decoder plugin and a preset
+- [docs/ui.md](docs/ui.md): the browser interface: use, network access, how it works
 
 ## Verified vs. needs hardware
 
@@ -237,4 +255,4 @@ Deliberately out of scope for the foundation:
 - Squelch with hysteresis and a frequency-hopping **scanner that stops on activity**
 - `rtl_tcp` network source; multi-dongle coherent capture
 - SigMF archives (`.sigmf` tar) and multi-capture recordings with retuning
-- A faster live view (e.g. pyqtgraph or a web UI) once a GUI dependency is acceptable
+- Listening, recording and SSTV reception in the browser interface
