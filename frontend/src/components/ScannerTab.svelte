@@ -10,7 +10,7 @@
 
   let busy = $state(false);
   let rangeProblem = $state<string | null>(null);
-  let sensitivity = $state<number | null>(null); // while the slider is being dragged
+  let sensitivity = $state<number | null>(null); // until the radio has taken it over
 
   // Nothing is pointed at in a view that is gone. What was clicked stays.
   onDestroy(() => (highlight.hovered = highlight.focused = null));
@@ -129,16 +129,27 @@
     if (live && id !== "custom") void start();
   }
 
+  /** Several steps may follow each other faster than the radio answers: the last one counts. */
+  let sending = false;
   async function changeSensitivity(value: number) {
-    prefs.scanThreshold = value;
-    const band = info?.band;
-    if (going && live && band) {
-      const { id, start_hz, stop_hz, mode } = band;
+    prefs.scanThreshold = sensitivity = value;
+    if (sending) return; // the loop below goes on with it
+    sending = true;
+    let sent: number | null = null;
+    while (live && info?.band && sensitivity !== null && sensitivity !== sent) {
+      const { id, start_hz, stop_hz, mode } = info.band;
       const range = id === "custom" ? { start_hz, stop_hz, mode } : {};
-      await radio.startScanning({ band: id, threshold_db: value, ...range });
+      sent = sensitivity;
+      if (!(await radio.startScanning({ band: id, threshold_db: sent, ...range }))) sent = null;
+      if (sent === null) break;
     }
-    sensitivity = null;
+    sending = false;
+    if (sent === null) sensitivity = null;
   }
+  // The radio's own value counts again once it has arrived there.
+  $effect(() => {
+    if (!going || info?.threshold_db === sensitivity) untrack(() => sending || (sensitivity = null));
+  });
 </script>
 
 <div class="head">

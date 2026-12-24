@@ -30,6 +30,7 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.getByLabel("Preset").selectOption("fm_broadcast"); // ends scanning, too
   await expect(frequency(page)).toHaveValue("100.100");
   await tab(page, "Scanner").click();
+  await expect(status(page)).toContainText("Stopped");
   await band(page).selectOption("airband");
   const clear = button(page, "Clear results"); // of an earlier test
   if (await clear.isEnabled()) await clear.click();
@@ -205,12 +206,15 @@ test("bands, a custom range and the sensitivity", async ({ page }) => {
   await slider.focus();
   for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
   await expect(page.getByTestId("threshold")).toHaveText("15 dB");
+  await page.waitForTimeout(1200); // for the radio's own value to arrive
+  await expect(page.getByTestId("threshold")).toHaveText("15 dB");
   await expect(status(page)).toContainText("Scanning");
 
   // Another band is another list.
   await band(page).selectOption("pmr446");
   await expect(status(page)).toContainText("Nothing heard yet");
   await expect(rows(page)).toHaveCount(0);
+  await expect(page.getByTestId("interval")).toContainText("Watched"); // it has looked at least once
   await expect(button(page, "Stop scanning")).toBeVisible();
   await button(page, "Stop scanning").click();
   await expect(button(page, "Resume scanning")).toBeVisible();
