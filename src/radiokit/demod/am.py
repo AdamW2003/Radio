@@ -71,3 +71,6 @@ class AmDemod(Demodulator):
 
     def _reset_demod(self) -> None:
         self._make_state()
+
+    def _on_new_signal(self) -> None:
+        self.agc.reset()

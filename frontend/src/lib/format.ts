@@ -30,6 +30,10 @@ export function formatSpan(hz: number): string {
   return hz < 1e6 ? `${(hz / 1e3).toFixed(hz < 1e5 ? 1 : 0)} kHz` : `${(hz / 1e6).toFixed(2)} MHz`;
 }
 
+export function formatKHz(hz: number): string {
+  return `${parseFloat((hz / 1e3).toFixed(2))} kHz`;
+}
+
 export function formatCount(n: number): string {
   if (n < 1e4) return String(n);
   return n < 1e6 ? `${(n / 1e3).toFixed(0)}k` : `${(n / 1e6).toFixed(1)}M`;

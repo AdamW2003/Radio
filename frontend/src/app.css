@@ -35,7 +35,8 @@ select {
 
 button,
 select,
-input[type="text"] {
+input[type="text"],
+input[type="number"] {
   height: 28px;
   background: var(--raised);
   border: 1px solid var(--line);
@@ -81,4 +82,54 @@ input[type="range"] {
 .num {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Sidebar sections */
+aside section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+}
+
+aside section + section {
+  border-top: 1px solid var(--line);
+}
+
+aside h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+aside p {
+  margin: 0;
+  color: var(--muted);
+}
+
+aside label {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  color: var(--muted);
+}
+
+aside label.slider {
+  display: block;
+}
+
+aside label.slider > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+aside label.check {
+  display: flex;
+  gap: 8px;
+  color: var(--text);
+}
+
+aside .value,
+aside select {
+  color: var(--text);
 }

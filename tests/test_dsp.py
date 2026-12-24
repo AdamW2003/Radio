@@ -7,6 +7,7 @@ import pytest
 from scipy import signal
 
 from helpers import dominant_freq, process_in_chunks, tone
+from radiokit.demod import Channelizer
 from radiokit.dsp import (
     Agc,
     DcBlocker,
@@ -15,6 +16,7 @@ from radiokit.dsp import (
     IirFilter,
     Nco,
     Resampler,
+    Squelch,
     WaterfallBuilder,
     WelchAccumulator,
     band_power_db,
@@ -287,3 +289,72 @@ def test_agc_fast_attack_slow_decay() -> None:
     step = y[24_000:48_000]
     assert np.argmax(step < 0.35) < int(0.25 * fs)  # attack ~ τ/10 = 50 ms
     assert y[-1] < 0.3 * 0.5  # after the drop the gain recovers only slowly (τ = 0.5 s)
+
+
+class TestSquelch:
+    FS = 48e3
+
+    @staticmethod
+    def burst(levels_db: list[float], n: int = 4800) -> np.ndarray:
+        return np.concatenate([np.full(n, 10 ** (db / 20), np.complex64) for db in levels_db])
+
+    def run(self, x: np.ndarray, threshold: float | None, sizes: list[int] | None = None):  # type: ignore[no-untyped-def]
+        gate = Squelch(self.FS, threshold)
+        ones = np.ones(x.size, np.float32)
+        i, out = 0, []
+        for n in sizes or [x.size]:
+            out.append(gate.process(x[i : i + n], ones[i : i + n]))
+            i += n
+        assert i == x.size
+        return np.concatenate(out), gate
+
+    def test_opens_and_closes(self) -> None:
+        out, gate = self.run(self.burst([-80, -20, -80]), -50)
+        assert np.all(out[:4800] == 0)
+        assert out[9000] == pytest.approx(1)
+        assert np.all(out[-1000:] == 0)
+        assert not gate.is_open
+
+    def test_hysteresis(self) -> None:
+        out, _ = self.run(self.burst([-52, -49, -52, -54]), -50)
+        assert out[4700] == 0  # below the threshold: stays closed
+        assert out[14000] > 0.99  # same level, but it was open: stays open
+        assert out[-1] == 0
+
+    def test_fades_instead_of_switching(self) -> None:
+        out, _ = self.run(self.burst([-80, -20, -80]), -50)
+        assert np.max(np.abs(np.diff(out))) < 0.02
+
+    def test_does_not_depend_on_block_size(self) -> None:
+        x = self.burst([-80, -49, -52, -80])
+        whole, _ = self.run(x, -50)
+        parts, _ = self.run(x, -50, [1, 999, 4000, 7200, 7000])
+        assert np.allclose(whole, parts, atol=1e-6)
+
+    def test_open_without_a_threshold(self) -> None:
+        out, gate = self.run(self.burst([-120]), None)
+        assert gate.is_open
+        assert out[-1] == pytest.approx(1)
+
+
+def test_channelizer_retunes_without_a_phase_jump() -> None:
+    fs = 1.024e6
+    ch = Channelizer(fs, 100e3, 20e3, 48e3)
+    x = tone(100e3, fs, 400_000)
+    out = []
+    for i, offset in enumerate([100e3, 101e3, 100e3, 99e3] * 5):
+        ch.retune(offset)
+        out.append(ch.process(x[i * 20_000 : (i + 1) * 20_000]))
+    y = np.concatenate(out)[200:]
+    turn = np.angle(y[1:] * np.conj(y[:-1])) * ch.output_rate / (2 * np.pi)
+    assert np.max(np.abs(turn)) < 1100  # never more than the 1 kHz detuning
+    with pytest.raises(ValueError, match="does not fit"):
+        ch.retune(510e3)
+
+
+def test_nco_keeps_its_phase_when_returned_to_zero() -> None:
+    nco = Nco(1000.0, FS)
+    ones = np.ones(777, np.complex64)
+    last = nco.process(ones)[-1]
+    nco.shift_hz = 0.0
+    assert nco.process(ones)[0] == pytest.approx(last, abs=0.05)

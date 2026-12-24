@@ -5,13 +5,14 @@ hardware off to one side and shift the *whole stream* back digitally. That is fi
 channel, but the shift is circular: the strip that leaves one band edge re-enters at the other,
 so a full-bandwidth waterfall would show it at the wrong frequency (and an 8-bit recording of
 the shifted stream is no longer lossless). The engine therefore always streams what the
-hardware captured. A preset's offset only decides where the *hardware* is tuned; the wanted
-signal is then found off-center, away from the DC spike.
+hardware captured. A preset's offset only decides where the *hardware* is tuned, and the
+receiver picks the wanted signal out of the band. Presets without an offset get one here too, so
+the DC spike never lands on what you are listening to.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -22,6 +23,7 @@ from radiokit.device import (
     TUNER_FREQ_RANGE,
     VALID_RATE_RANGES,
 )
+from radiokit.server.receiver import ReceiverSettings, place_center
 from radiokit.sources.base import SampleSource
 
 __all__ = [
@@ -36,6 +38,8 @@ __all__ = [
     "build_source",
     "check_center_freq",
     "preset_summary",
+    "rate_options",
+    "receiver_for",
 ]
 
 SourceKind = Literal["simulated", "rtlsdr"]
@@ -80,7 +84,7 @@ class SourceConfig(BaseModel):
     kind: SourceKind
     center_freq: float = Field(default=100e6, ge=0, le=TUNER_FREQ_RANGE[1])
     sample_rate: float = 2.4e6
-    gain: float | Literal["auto"] = "auto"
+    gain: Annotated[float, Field(ge=-10, le=100)] | Literal["auto"] = "auto"
     ppm: int = Field(default=0, ge=-200, le=200)
     direct_sampling: Literal[0, 1, 2] = 0
     device_index: int = Field(default=0, ge=0, le=15)
@@ -98,14 +102,20 @@ class SourceConfig(BaseModel):
         return self
 
     @classmethod
-    def from_radio(cls, kind: SourceKind, radio: RadioSettings) -> SourceConfig:
+    def from_radio(
+        cls, kind: SourceKind, radio: RadioSettings, receiver: ReceiverSettings | None = None
+    ) -> SourceConfig:
         """Convert radio settings, turning a digital offset into a hardware one.
 
-        The bias tee is deliberately not carried over: it must be switched on explicitly.
+        With a ``receiver`` and no offset, the hardware is placed clear of the channel. The
+        bias tee is deliberately not carried over: it must be switched on explicitly.
         """
+        center = radio.center_freq + radio.lo_offset_hz
+        if receiver is not None and not radio.lo_offset_hz:
+            center = place_center(receiver.freq, receiver.bandwidth, radio.sample_rate)
         return cls(
             kind=kind,
-            center_freq=radio.center_freq + radio.lo_offset_hz,
+            center_freq=center,
             sample_rate=radio.sample_rate,
             gain=radio.gain,
             ppm=radio.ppm,
@@ -148,14 +158,37 @@ def build_source(config: SourceConfig) -> SampleSource:
     )
 
 
+def receiver_for(preset: Preset | None, freq: float) -> ReceiverSettings | None:
+    """How to listen to ``freq``.
+
+    Without a preset: broadcast FM in the broadcast band, else narrow FM. ``None`` for a preset
+    that has no demodulator; its signal is not meant for listening and stays centered.
+    """
+    if preset is None:
+        return ReceiverSettings(freq=freq, mode="wbfm" if 87.5e6 <= freq <= 108e6 else "nbfm")
+    if preset.demod is None:
+        return None
+    d = preset.demod
+    deemphasis = 50 if d.deemphasis_us is None else round(d.deemphasis_us)
+    return ReceiverSettings(
+        freq=freq + d.offset_hz,
+        mode=d.mode,
+        bandwidth_hz=d.bandwidth_hz,
+        squelch_db=d.squelch_db,
+        deemphasis_us=deemphasis if deemphasis in (0, 75) else 50,
+    )
+
+
 def preset_summary(preset: Preset) -> dict[str, Any]:
     """What the browser needs to offer and apply a preset."""
-    source = SourceConfig.from_radio("simulated", preset.radio)
+    receiver = receiver_for(preset, preset.radio.center_freq)
+    source = SourceConfig.from_radio("simulated", preset.radio, receiver)
     return {
         "name": preset.name,
         "description": preset.description,
         "freq": preset.radio.center_freq,
         "source": source.model_dump(exclude={"kind"}),
+        "receiver": receiver.model_dump() if receiver else None,
     }
 
 

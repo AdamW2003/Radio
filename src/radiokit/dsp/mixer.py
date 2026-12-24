@@ -50,6 +50,9 @@ def freq_shift(
 class Nco:
     """Stateful frequency shifter (numerically controlled oscillator + mixer).
 
+    :attr:`shift_hz` may be changed between blocks. The phase carries on from where it was, so
+    the output has no jump.
+
     Example:
         >>> nco = Nco(shift_hz=-250e3, sample_rate=2.4e6)
         >>> # y = nco.process(block) for each block; phase continues seamlessly
@@ -62,7 +65,7 @@ class Nco:
 
     def process(self, x: ComplexArray) -> ComplexArray:
         """Shift one block; state (phase) is carried to the next call."""
-        if self.shift_hz == 0.0:
+        if self.shift_hz == 0.0 and self.phase == 0.0:
             return x
         y, self.phase = freq_shift(x, self.shift_hz, self.sample_rate, self.phase)
         return y

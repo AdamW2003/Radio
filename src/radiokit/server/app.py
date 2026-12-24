@@ -33,12 +33,19 @@ from radiokit.server.hub import ClientChannel, Hub
 from radiokit.server.protocol import (
     PROTOCOL_VERSION,
     Ack,
+    Center,
+    EngineCommand,
+    Listen,
+    SetBiasTee,
+    SetGain,
+    SetPpm,
+    SetReceiver,
     SetSpectrum,
     Start,
     Stop,
-    Tune,
     parse_command,
 )
+from radiokit.server.receiver import mode_options
 from radiokit.server.security import LocalOnlyMiddleware
 
 __all__ = ["STATIC_DIR", "create_app"]
@@ -88,6 +95,7 @@ def _hello() -> str:
             "version": __version__,
             "protocol": PROTOCOL_VERSION,
             "presets": presets,
+            "modes": mode_options(),
             "sample_rates": rate_options(),
             "fft_sizes": FFT_SIZES,
             "rows_per_s": [MIN_ROWS_PER_S, MAX_ROWS_PER_S],
@@ -95,14 +103,22 @@ def _hello() -> str:
     )
 
 
-def _dispatch(engine: Engine, cmd: Start | Stop | Tune | SetSpectrum) -> Future[None]:
+def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
     match cmd:
         case Start():
-            return engine.start(cmd.source)
+            return engine.start(cmd.source, cmd.receiver)
         case Stop():
             return engine.stop()
-        case Tune():
-            return engine.tune(cmd.center_freq)
+        case Center():
+            return engine.set_center(cmd.center_freq)
+        case SetReceiver():
+            return engine.set_receiver(cmd.settings)
+        case SetGain():
+            return engine.set_gain(cmd.gain)
+        case SetPpm():
+            return engine.set_ppm(cmd.ppm)
+        case SetBiasTee():
+            return engine.set_bias_tee(cmd.on, confirmed=cmd.confirmed)
         case SetSpectrum():
             return engine.set_spectrum(cmd.settings)
 
@@ -130,6 +146,9 @@ async def _answer(engine: Engine, text: str, client: ClientChannel) -> dict[str,
         client.ack(cmd.seq)
         return None
     reply: dict[str, Any] = {"type": "reply", "id": cmd.id, "ok": True}
+    if isinstance(cmd, Listen):
+        client.listen(cmd.on)
+        return reply
     try:
         future = asyncio.wrap_future(_dispatch(engine, cmd))
         await asyncio.wait_for(future, _COMMAND_TIMEOUT_S)
@@ -172,16 +191,14 @@ def create_app(
     async def websocket(ws: WebSocket) -> None:
         await ws.accept()
         client = ClientChannel(asyncio.get_running_loop())
-        sending = asyncio.Lock()  # replies and pushed messages come from different tasks
 
         async def push() -> None:
             while True:
                 for message in await client.next_messages():
-                    async with sending:
-                        if isinstance(message, str):
-                            await ws.send_text(message)
-                        else:
-                            await ws.send_bytes(message)
+                    if isinstance(message, str):
+                        await ws.send_text(message)
+                    else:
+                        await ws.send_bytes(message)
 
         async def serve() -> None:
             while True:
@@ -194,8 +211,7 @@ def create_app(
                     return
                 reply = await _answer(engine, text, client)
                 if reply is not None:
-                    async with sending:
-                        await ws.send_text(json.dumps(reply))
+                    await client.put_reply(json.dumps(reply))
 
         pusher: asyncio.Task[None] | None = None
         try:

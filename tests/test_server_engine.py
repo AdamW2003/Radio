@@ -18,6 +18,7 @@ pytest.importorskip("fastapi", reason="needs the 'ui' extra")
 
 from pydantic import ValidationError
 
+from radiokit.config import RadioSettings
 from radiokit.config.presets import load_presets
 from radiokit.device import LibrtlsdrUnavailableError
 from radiokit.dsp.types import ComplexArray
@@ -26,10 +27,12 @@ from radiokit.server.config import (
     SpectrumSettings,
     block_size_for,
     preset_summary,
+    receiver_for,
 )
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.hub import ROW_WINDOW, ClientChannel, Hub
 from radiokit.server.protocol import (
+    AUDIO_HEADER,
     ROW_HEADER,
     WIRE_DB_MAX,
     WIRE_DB_MIN,
@@ -38,6 +41,7 @@ from radiokit.server.protocol import (
     encode_row,
     parse_command,
 )
+from radiokit.server.receiver import ReceiverSettings, channel_fits
 from radiokit.server.spectrum import RowMaker
 from radiokit.server.workers import BlockWorker, IqBlock
 from radiokit.sources import RtlSdrSource, SyntheticSource, Tone
@@ -53,10 +57,19 @@ class Recorder:
     def __init__(self) -> None:
         self.rows: list[tuple[int, bytes]] = []
         self.states: list[dict[str, Any]] = []
+        self.audio: list[tuple[float, bytes]] = []
+        self.meters: list[dict[str, Any]] = []
         self.stats: list[dict[str, Any]] = []
 
     def on_row(self, seq: int, frame: bytes) -> None:
         self.rows.append((seq, frame))
+
+    def on_audio(self, seconds: float, frame: bytes) -> None:
+        self.audio.append((seconds, frame))
+
+    def on_meter(self, meter: dict[str, Any]) -> None:
+        json.dumps(meter)
+        self.meters.append(meter)
 
     def on_state(self, state: dict[str, Any]) -> None:
         json.dumps(state)  # must be serializable
@@ -123,12 +136,28 @@ def test_blocks_are_short_and_whole_usb_transfers() -> None:
 
 
 def test_presets_tune_the_hardware_off_to_the_side() -> None:
-    airband = preset_summary(load_presets()["airband"])
+    presets = {n: preset_summary(p) for n, p in load_presets().items()}
+    airband = presets["airband"]
+    assert airband["receiver"]["mode"] == "am"
+    assert presets["fm_broadcast_us"]["receiver"]["deemphasis_us"] == 75
+    assert presets["fm_broadcast"]["source"]["center_freq"] == 100.35e6  # clear of the DC spike
+    assert presets["adsb_1090"]["receiver"] is None
     assert airband["freq"] == 121.5e6
     assert airband["source"]["center_freq"] == 121.7e6  # preset has lo_offset_hz = 200k
     radio = SourceConfig(kind="simulated", **airband["source"]).to_radio()
     assert radio.lo_offset_hz == 0  # never shifted digitally: that would wrap the band edges
     assert radio.bias_tee is False
+
+
+def test_a_plain_frequency_is_received_clear_of_the_dc_spike() -> None:
+    """``radio ui -f 100.1M``, without a preset."""
+    for freq, mode in ((100.1e6, "wbfm"), (145.8e6, "nbfm")):
+        receiver = receiver_for(None, freq)
+        assert receiver is not None
+        assert (receiver.freq, receiver.mode) == (freq, mode)
+        config = SourceConfig.from_radio("rtlsdr", RadioSettings(center_freq=freq), receiver)
+        assert abs(config.center_freq - freq) > receiver.bandwidth / 2
+        assert channel_fits(freq, receiver.bandwidth, config.center_freq, config.sample_rate)
 
 
 @pytest.mark.parametrize(
@@ -172,12 +201,17 @@ def test_commands_are_validated() -> None:
         '{"cmd":"reboot","id":1}',
         '{"cmd":"stop"}',
         '{"cmd":"stop","id":1,"extra":true}',
-        '{"cmd":"tune","id":1,"center_freq":1e999}',
-        '{"cmd":"tune","id":1,"center_freq":-1}',
+        '{"cmd":"center","id":1,"center_freq":1e999}',
+        '{"cmd":"center","id":1,"center_freq":-1}',
         '{"cmd":"spectrum","id":1,"settings":{"nfft":1000}}',
         '{"cmd":"spectrum","id":1,"settings":{"nfft":1024,"rows_per_s":1e6}}',
         '{"cmd":"start","id":1,"source":{"kind":"file"}}',
         '{"cmd":"ack","seq":-1}',
+        '{"cmd":"receiver","id":1,"settings":{"freq":1e8,"mode":"wbfm","bandwidth_hz":5}}',
+        '{"cmd":"receiver","id":1,"settings":{"freq":1e8,"mode":"cw"}}',
+        '{"cmd":"receiver","id":1,"settings":{"freq":1e8,"deemphasis_us":60}}',
+        '{"cmd":"gain","id":1,"gain":"max"}',
+        '{"cmd":"ppm","id":1,"ppm":1000}',
     ):
         with pytest.raises(ValidationError):
             parse_command(bad)
@@ -292,10 +326,10 @@ def test_engine_streams_labelled_rows(make_engine: Callable[..., Engine], out: R
 
 def test_tuning_and_restarting(make_engine: Callable[..., Engine], out: Recorder) -> None:
     engine = make_engine()
-    engine.tune(100.1e6).result(5)  # allowed while stopped
+    engine.set_center(100.1e6).result(5)  # allowed while stopped
     assert out.states[-1]["source"]["center_freq"] == 100.1e6
     engine.start(SIM).result(5)
-    engine.tune(100.3e6).result(5)
+    engine.set_center(100.3e6).result(5)
     engine.start(SIM.model_copy(update={"sample_rate": 2.048e6})).result(5)
     engine.set_spectrum(SpectrumSettings(nfft=1024, rows_per_s=60)).result(5)
     wait_for(lambda: bool(out.rows) and decode(out.rows[-1][1])[1].size == 1024)
@@ -390,6 +424,159 @@ def test_blocks_queued_before_a_retune_keep_their_frequency() -> None:
     assert seen[-1] == 101e6
 
 
+# -- tuning ----------------------------------------------------------------------------------
+def test_tuning_moves_the_hardware_only_when_needed(
+    make_engine: Callable[..., Engine], out: Recorder
+) -> None:
+    engine = make_engine()
+    engine.start(SIM, ReceiverSettings(freq=100.2e6, mode="nbfm")).result(5)
+    now = lambda: (out.states[-1]["receiver"]["freq"], out.states[-1]["source"]["center_freq"])  # noqa: E731
+    tune = lambda f: engine.set_receiver(ReceiverSettings(freq=f, mode="nbfm")).result(5)  # noqa: E731
+    tune(99.6e6)
+    assert now() == (99.6e6, 100e6)
+    tune(145.8e6)  # out of band: received to one side of the DC spike
+    assert now() == (145.8e6, 145.8e6 + 250e3)
+    engine.set_center(145.7e6).result(5)
+    assert now() == (145.8e6, 145.7e6)  # still in the band, so listening goes on
+    engine.set_center(433e6).result(5)
+    assert now() == (433.1e6, 433e6)
+    engine.start(SIM).result(5)  # keeps listening, so the requested center has to give way
+    assert now() == (433.1e6, 433.1e6 + 250e3)
+
+
+def test_changing_mode_near_the_band_edge_moves_the_hardware(
+    make_engine: Callable[..., Engine], out: Recorder
+) -> None:
+    engine = make_engine()
+    engine.start(SIM, ReceiverSettings(freq=100.5e6, mode="nbfm")).result(5)
+    assert out.states[-1]["source"]["center_freq"] == 100e6
+    engine.set_receiver(ReceiverSettings(freq=100.5e6, mode="wbfm")).result(5)
+    s = out.states[-1]
+    assert channel_fits(100.5e6, 200e3, s["source"]["center_freq"], FS)
+
+
+# -- tuner controls --------------------------------------------------------------------------
+DONGLE = SourceConfig(kind="rtlsdr", center_freq=100e6, sample_rate=FS)
+
+
+def test_gain_ppm_and_bias_tee(make_engine: Callable[..., Engine], out: Recorder) -> None:
+    fake = FakeRtlSdr(callback_interval_s=0.005)
+    engine = make_engine(fake_dongle(fake))
+    engine.start(DONGLE).result(5)
+    assert out.states[-1]["tuner"]["gains_db"][-1] == 49.6
+    engine.set_gain(30).result(5)
+    assert out.states[-1]["tuner"]["gain_db"] == 29.7  # nearest valid step
+    assert out.states[-1]["source"]["gain"] == 29.7
+    engine.set_gain("auto").result(5)
+    assert out.states[-1]["tuner"]["gain_db"] is None
+    for ppm in (3, 0, 0):
+        engine.set_ppm(ppm).result(5)
+    assert [v for name, v in fake.calls if name == "ppm"] == [3, 0]  # "no change" isn't sent
+
+    with pytest.raises(EngineError, match="confirmed"):
+        engine.set_bias_tee(True).result(5)
+    assert fake.bias_tee is False
+    engine.set_bias_tee(True, confirmed=True).result(5)
+    assert fake.bias_tee is True
+    assert out.states[-1]["tuner"]["bias_tee"] is True
+
+
+def test_bias_tee_survives_a_rate_change_but_not_a_stop(
+    make_engine: Callable[..., Engine], out: Recorder
+) -> None:
+    fakes: list[FakeRtlSdr] = []
+
+    def factory(c: SourceConfig) -> SampleSource:
+        fakes.append(FakeRtlSdr(callback_interval_s=0.005))
+        return fake_dongle(fakes[-1])(c)
+
+    engine = make_engine(factory)
+    engine.start(DONGLE).result(5)
+    engine.set_bias_tee(True, confirmed=True).result(5)
+    engine.start(DONGLE.model_copy(update={"sample_rate": 2.048e6})).result(5)
+    assert [f.bias_tee for f in fakes] == [False, True]
+    engine.stop().result(5)
+    engine.start(DONGLE).result(5)
+    assert [f.bias_tee for f in fakes] == [False, False, False]
+
+
+def test_a_refused_setting_reopens_the_dongle(
+    make_engine: Callable[..., Engine], out: Recorder
+) -> None:
+    """pyrtlsdr closes the device when a setting fails; listening must go on regardless."""
+    fakes: list[FakeRtlSdr] = []
+
+    class Picky(FakeRtlSdr):
+        def set_freq_correction(self, ppm: int) -> None:
+            self.close()
+            raise OSError(-9, "Could not set freq. offset")
+
+    def factory(c: SourceConfig) -> SampleSource:
+        fakes.append(Picky(callback_interval_s=0.005))
+        return fake_dongle(fakes[-1])(c)
+
+    engine = make_engine(factory)
+    engine.start(DONGLE).result(5)
+    with pytest.raises(EngineError) as info:
+        engine.set_ppm(5).result(5)
+    assert info.value.code == "rejected"
+    assert len(fakes) == 2
+    state = out.states[-1]
+    assert (state["running"], state["error"], state["source"]["ppm"]) == (True, None, 0)
+
+
+def test_simulated_radio_has_no_tuner_controls(
+    make_engine: Callable[..., Engine], out: Recorder
+) -> None:
+    engine = make_engine()
+    engine.start(SIM).result(5)
+    assert out.states[-1]["tuner"] is None
+    for request in (engine.set_gain(20), engine.set_bias_tee(True, True), engine.set_ppm(1)):
+        with pytest.raises(EngineError):
+            request.result(5)
+
+
+# -- audio out of the engine -------------------------------------------------------------------
+def test_engine_audio_and_meter(make_engine: Callable[..., Engine], out: Recorder) -> None:
+    engine = make_engine()
+    engine.start(SIM, ReceiverSettings(freq=100.2e6, mode="nbfm")).result(5)
+    wait_for(lambda: sum(s for s, _ in out.audio) > 0.5 and len(out.meters) >= 3)
+    seqs = []
+    for seconds, frame in out.audio:
+        kind, version, epoch, seq, rate, n = AUDIO_HEADER.unpack_from(frame)
+        assert (kind, version, epoch, rate) == (2, 1, 1, 48_000)
+        assert len(frame) == AUDIO_HEADER.size + 4 * n
+        assert seconds == n / 48_000
+        seqs.append(seq)
+    assert seqs == list(range(len(seqs)))
+    assert out.meters[-1]["level_db"] == pytest.approx(-20, abs=0.5)  # Tone's default power
+    assert out.meters[-1]["clipped"] == 0
+
+
+def test_audio_goes_first_and_only_to_listeners() -> None:
+    async def scenario() -> None:
+        hub, a, b = Hub(), *(ClientChannel(asyncio.get_running_loop()) for _ in range(2))
+        hub.connect(a)
+        hub.connect(b)
+        a.listen(True)
+        for i in range(10):
+            hub.on_row(i, b"row")
+        hub.on_audio(0.01, b"audio")
+        assert await a.next_messages() == [b"audio"] + [b"row"] * 4
+        hub.on_audio(0.01, b"more")
+        assert await a.next_messages() == [b"more"] + [b"row"] * 4
+        assert await b.next_messages() == [b"row"] * 4
+        for i in range(500):  # a stalled listener keeps only the latest second
+            hub.on_audio(0.01, b"%d" % i)
+        assert len(a._audio) == pytest.approx(100, abs=1)
+        assert b"499" in await a.next_messages()
+        a.listen(False)
+        hub.on_audio(0.01, b"late")
+        assert not a._audio
+
+    asyncio.run(scenario())
+
+
 # -- slow browsers ---------------------------------------------------------------------------
 def test_a_client_that_stops_reading_only_loses_old_rows() -> None:
     async def scenario() -> None:
@@ -397,7 +584,7 @@ def test_a_client_that_stops_reading_only_loses_old_rows() -> None:
         hub.connect(client)
         for i in range(ROW_WINDOW):
             hub.on_row(i, b"%d" % i)
-        first = await client.next_messages()
+        first = [m for _ in range(ROW_WINDOW // 4) for m in await client.next_messages()]
         assert len(first) == ROW_WINDOW
         for i in range(ROW_WINDOW, 1000):  # nothing acknowledged: all of these must wait
             hub.on_row(i, b"%d" % i)
@@ -406,7 +593,7 @@ def test_a_client_that_stops_reading_only_loses_old_rows() -> None:
         pushed = await client.next_messages()
         assert pushed == ['{"type": "stats", "n": 999}']  # status still gets through, latest only
         client.ack(ROW_WINDOW - 1)
-        rest = await client.next_messages()
+        rest = [m for _ in range(8) for m in await client.next_messages()]
         assert rest[-1] == b"999"  # back in the present at once
         assert client.skipped_rows == 1000 - ROW_WINDOW - len(rest)
 
@@ -419,7 +606,8 @@ def test_bogus_acknowledgements_are_harmless() -> None:
         client.ack(12345)
         for i in range(ROW_WINDOW * 2):
             client.put_row(i, b"x")
-        await client.next_messages()
+        for _ in range(ROW_WINDOW // 4):
+            await client.next_messages()
         client.ack(99999)
         assert len(client._in_flight) == ROW_WINDOW
 

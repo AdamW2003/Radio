@@ -1,28 +1,45 @@
 <script lang="ts">
-  import { formatCount, formatFreqInput, parseFreq } from "../lib/format";
+  import { formatFreqInput, formatKHz, parseFreq } from "../lib/format";
+  import type { Mode } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
+  import { stepFrom } from "../lib/view";
 
   let { onhelp }: { onhelp: () => void } = $props();
+
+  const MODE_NAMES: Record<Mode, string> = {
+    wbfm: "WBFM",
+    nbfm: "NBFM",
+    am: "AM",
+    usb: "USB",
+    lsb: "LSB",
+  };
+  const STEPS = [10, 100, 1e3, 5e3, 6.25e3, 25e3 / 3, 10e3, 12.5e3, 25e3, 50e3, 100e3, 200e3, 1e6];
 
   let input: HTMLInputElement;
   let draft = $state<string | null>(null); // null = show the radio's frequency
   let invalid = $state(false);
 
-  const current = $derived(
-    radio.engine ? formatFreqInput(radio.engine.source.center_freq) : "",
-  );
+  const current = $derived(radio.receiver ? formatFreqInput(radio.receiver.freq) : "");
+  const ready = $derived(radio.link === "open" && radio.receiver !== null);
 
   export function focusFrequency() {
     input.focus();
     input.select();
   }
 
-  async function submit(e: SubmitEvent) {
+  export function step(by: 1 | -1) {
+    if (radio.receiver) radio.receive({ freq: stepFrom(radio.receiver.freq, radio.step, by) });
+  }
+
+  function submit(e: SubmitEvent) {
     e.preventDefault();
     if (draft === null) return;
     const hz = parseFreq(draft);
     invalid = hz === null;
-    if (hz !== null && (await radio.tune(hz))) draft = null;
+    if (hz !== null) {
+      radio.receive({ freq: hz });
+      draft = null;
+    }
   }
 
   function reset() {
@@ -30,19 +47,21 @@
     invalid = false;
   }
 
-  const link = $derived(
-    { connecting: "Connecting", open: "Connected", lost: "Reconnecting" }[radio.link],
-  );
-  const lagging = $derived((radio.stats?.behind_s ?? 0) > 0.5);
+  const sound = $derived.by(() => {
+    const p = radio.player;
+    if (radio.audio !== "on" || !p) return "";
+    if (!radio.engine?.running) return "Radio stopped";
+    return p.playing ? `Buffer ${Math.round(p.level * 1000)} ms` : "Buffering";
+  });
 </script>
 
 <header>
   <strong>radiokit</strong>
 
   <form onsubmit={submit}>
-    <label for="center">Center</label>
+    <label for="freq">Frequency</label>
     <input
-      id="center"
+      id="freq"
       class="num"
       type="text"
       inputmode="decimal"
@@ -63,34 +82,69 @@
       onblur={() => {
         if (draft === current || draft === "") reset();
       }}
-      disabled={!radio.engine || radio.link !== "open"}
+      disabled={!ready}
       aria-invalid={invalid}
-      aria-describedby={invalid ? "center-error" : undefined}
+      aria-describedby={invalid ? "freq-error" : undefined}
     />
     <span class="unit">MHz</span>
-    <button type="submit" disabled={draft === null}>Tune</button>
-    {#if invalid}<span id="center-error" class="bad" role="alert">Try 100.1 or 7100k</span>{/if}
+    {#if invalid}
+      <span id="freq-error" class="bad" role="alert">Try 100.1 or 7100k</span>
+    {:else if draft !== null}
+      <button type="submit">Tune</button>
+    {/if}
   </form>
 
-  <dl class="num">
-    <div class={{ bad: (radio.stats?.dropped_samples ?? 0) > 0 }}>
-      <dt>Dropped samples</dt>
-      <dd data-testid="dropped">{radio.stats ? formatCount(radio.stats.dropped_samples) : "–"}</dd>
-    </div>
-    <div>
-      <dt>Rows/s</dt>
-      <dd data-testid="rows">{radio.stats?.rows_per_s?.toFixed(0) ?? "–"}</dd>
-    </div>
-    {#if lagging}
-      <div class="bad">
-        <dt>Behind</dt>
-        <dd>{radio.stats!.behind_s.toFixed(1)} s</dd>
-      </div>
-    {/if}
-  </dl>
+  <div class="group">
+    <button aria-label="One step down" disabled={!ready} onclick={() => step(-1)}>−</button>
+    <select
+      aria-label="Tuning step"
+      value={radio.step}
+      disabled={!ready}
+      onchange={(e) => (radio.chosenStep = Number(e.currentTarget.value))}
+    >
+      {#each STEPS as s (s)}
+        <option value={s}>{s < 1000 ? `${s} Hz` : formatKHz(s)}</option>
+      {/each}
+    </select>
+    <button aria-label="One step up" disabled={!ready} onclick={() => step(1)}>+</button>
+  </div>
 
-  <span class={["link", { lost: radio.link === "lost" }]} role="status">{link}</span>
-  <button onclick={onhelp}>Shortcuts</button>
+  <select
+    aria-label="Mode"
+    value={radio.receiver?.mode}
+    disabled={!ready}
+    onchange={(e) => radio.receive({ mode: e.currentTarget.value as Mode })}
+  >
+    {#each radio.hello?.modes ?? [] as m (m.name)}
+      <option value={m.name}>{MODE_NAMES[m.name]}</option>
+    {/each}
+  </select>
+
+  <div class="audio">
+    {#if radio.audio === "off"}
+      <button class="primary" disabled={!ready} onclick={() => radio.play()}>Play</button>
+    {:else}
+      <button onclick={() => radio.silence()}>Stop audio</button>
+    {/if}
+    <button aria-pressed={radio.muted} onclick={() => radio.toggleMute()}>
+      {radio.muted ? "Unmute" : "Mute"}
+    </button>
+    <input
+      type="range"
+      aria-label="Volume"
+      min="0"
+      max="1"
+      step="0.01"
+      value={radio.muted ? 0 : radio.prefs.volume}
+      oninput={(e) => radio.setVolume(Number(e.currentTarget.value))}
+    />
+    <span class="num sound" data-testid="audio-status">{sound}</span>
+    {#if radio.player?.underruns}
+      <span class="num bad" data-testid="underruns">{radio.player.underruns} dropouts</span>
+    {/if}
+  </div>
+
+  <button class="help" onclick={onhelp}>Shortcuts</button>
 </header>
 
 <style>
@@ -98,17 +152,20 @@
     grid-area: top;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 14px;
     padding: 8px 12px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
+    white-space: nowrap;
   }
 
   strong {
     font-size: 15px;
   }
 
-  form {
+  form,
+  .group,
+  .audio {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -116,48 +173,38 @@
 
   label,
   .unit,
-  dt {
+  .sound {
     color: var(--muted);
   }
 
-  #center {
-    width: 128px;
+  #freq {
+    width: 124px;
     font-size: 16px;
     text-align: right;
   }
 
-  #center[aria-invalid="true"] {
+  #freq[aria-invalid="true"] {
     border-color: var(--bad);
   }
 
-  dl {
-    display: flex;
-    gap: 18px;
-    margin: 0 0 0 auto;
+  .audio input {
+    width: 90px;
   }
 
-  dl div {
-    display: flex;
-    gap: 6px;
+  .sound {
+    min-width: 13ch;
   }
 
-  dt {
-    font-family: system-ui, sans-serif;
+  button[aria-pressed="true"] {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 
-  dd {
-    margin: 0;
-    min-width: 2ch;
-    text-align: right;
-  }
-
-  .bad,
-  .bad dt,
-  .lost {
+  .bad {
     color: var(--bad);
   }
 
-  .link:not(.lost) {
-    color: var(--muted);
+  .help {
+    margin-left: auto;
   }
 </style>

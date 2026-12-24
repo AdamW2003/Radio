@@ -89,7 +89,7 @@ def test_session(port: int) -> None:
         assert hello["type"] == "hello"
         assert {"airband", "fm_broadcast"} <= {p["name"] for p in hello["presets"]}
         assert until(conn, "state")["running"] is True
-        assert request(conn, cmd="tune", center_freq=101e6) == {
+        assert request(conn, cmd="center", center_freq=100.3e6) == {
             "type": "reply",
             "id": 7,
             "ok": True,
@@ -101,9 +101,41 @@ def test_session(port: int) -> None:
         assert request(conn, cmd="stop")["ok"] is True
 
 
+def test_audio_is_sent_only_while_listening(port: int) -> None:
+    with ws(port) as conn:
+        assert request(conn, cmd="audio", on=True)["ok"] is True
+        end, seconds = time.monotonic() + 5, 0.0
+        while seconds < 0.3:
+            assert time.monotonic() < end
+            m = conn.recv(timeout=5)
+            if isinstance(m, bytes) and m[0] == 2:
+                seconds += (len(m) - 16) / 4 / 48_000
+        request(conn, cmd="audio", on=False)
+        kinds = [m[0] for _ in range(60) if isinstance(m := conn.recv(timeout=5), bytes)]
+        assert 2 not in kinds
+
+
+def test_a_change_is_visible_before_its_reply(port: int) -> None:
+    """The page relies on this to switch from the value it asked for to the real one."""
+    settings = {"freq": 100.0e6, "mode": "am"}
+    with ws(port) as conn:
+        for step in range(20):
+            settings["freq"] = 100.0e6 + step
+            conn.send(json.dumps({"id": step, "cmd": "receiver", "settings": settings}))
+            state: dict[str, Any] = {}
+            while True:
+                m = conn.recv(timeout=5)
+                d = json.loads(m) if isinstance(m, str) else {}
+                if d.get("type") == "state":
+                    state = d
+                elif d.get("type") == "reply":
+                    break
+            assert state["receiver"]["freq"] == settings["freq"]
+
+
 def test_invalid_commands_get_an_answer(port: int) -> None:
     with ws(port) as conn:
-        r = request(conn, cmd="tune", center_freq="high")
+        r = request(conn, cmd="center", center_freq="high")
         assert (r["id"], r["ok"], r["error"]["code"]) == (7, False, "invalid")
         conn.send("not json")
         r = until(conn, "reply")

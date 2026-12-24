@@ -7,12 +7,18 @@
 
   const KEYS: [string, string][] = [
     ["Scroll", "Zoom at the pointer"],
-    ["Drag", "Pan"],
+    ["Click", "Tune to the nearest step (Shift: exactly there)"],
+    ["Drag the channel", "Tune; drag its edges to change the bandwidth"],
+    ["Drag elsewhere", "Pan"],
+    ["← / →", "Tune one step down / up"],
+    ["Shift + ← / →", "Pan"],
     ["+ / −", "Zoom in / out"],
-    ["← / →", "Pan"],
     ["0", "Show the full band"],
     ["A", "Auto range on / off"],
-    ["F", "Edit the center frequency"],
+    ["F", "Type a frequency"],
+    ["Space", "Play / stop audio"],
+    ["M", "Mute / unmute"],
+    ["↑ / ↓", "Volume"],
     ["S", "Start / stop the radio"],
     ["?", "Show this list"],
   ];

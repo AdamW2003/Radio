@@ -24,12 +24,17 @@
 
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
+    if (e.key === " " && target.closest("button")) return; // presses the button
     if (e.ctrlKey || e.metaKey || e.altKey || target.closest("input, select, textarea, dialog")) {
       return;
     }
     const action = {
-      ArrowLeft: () => panel?.pan(-0.1),
-      ArrowRight: () => panel?.pan(0.1),
+      ArrowLeft: () => (e.shiftKey ? panel?.pan(-0.1) : topBar?.step(-1)),
+      ArrowRight: () => (e.shiftKey ? panel?.pan(0.1) : topBar?.step(1)),
+      ArrowUp: () => radio.setVolume(radio.prefs.volume + 0.05),
+      ArrowDown: () => radio.setVolume(radio.prefs.volume - 0.05),
+      " ": () => void (radio.audio === "off" ? radio.play() : radio.silence()),
+      m: () => radio.toggleMute(),
       "+": () => panel?.zoom(0.6),
       "=": () => panel?.zoom(0.6),
       "-": () => panel?.zoom(1 / 0.6),
@@ -61,7 +66,7 @@
 <style>
   .app {
     display: grid;
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 256px;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 264px;
     grid-template-areas: "top top" "main side";
     height: 100vh;
   }

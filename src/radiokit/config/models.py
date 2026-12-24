@@ -92,7 +92,7 @@ class DemodSettings(BaseModel):
         deemphasis_us: FM de-emphasis time constant: 50 µs (Europe/most of the world) or
             75 µs (Americas, South Korea). ``0`` disables it.
         bandwidth_hz: Channel bandwidth override (mode-specific default when omitted).
-        squelch_db: Mute audio when channel power is below this (dBFS); NBFM/AM only.
+        squelch_db: Mute audio when channel power is below this (dBFS).
     """
 
     model_config = ConfigDict(extra="forbid")

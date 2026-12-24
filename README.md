@@ -68,9 +68,9 @@ make ui                      # source checkout only: builds the page once (needs
 uv run radio ui --simulate   # leave out --simulate to use the dongle
 ```
 
-This serves a live full-bandwidth waterfall and spectrum on your own computer, with zoom, pan
-and a frequency/level readout. It is under construction: listening, recording and SSTV are not
-in it yet. See [docs/ui.md](docs/ui.md).
+This serves a receiver on your own computer: a live full-bandwidth waterfall and spectrum,
+click-to-tune, WBFM/NBFM/AM/SSB audio, squelch and the dongle's gain controls. It is under
+construction: recording and SSTV are not in it yet. See [docs/ui.md](docs/ui.md).
 
 ## Commands
 
@@ -87,7 +87,7 @@ in it yet. See [docs/ui.md](docs/ui.md).
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
 | `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin |
 | `radio decoders` | List decoders and their options |
-| `radio ui [--simulate] [--preset NAME] [--port 8073]` | Live waterfall in the browser (needs the `ui` extra) |
+| `radio ui [--simulate] [--preset NAME] [--port 8073]` | Live waterfall and receiver in the browser (needs the `ui` extra) |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -251,8 +251,9 @@ Deliberately out of scope for the foundation:
 - WBFM **stereo** (19 kHz pilot, 38 kHz L-R) and **RDS** decoding
 - Decoders: **ADS-B/Mode S** (1090 MHz PPM + CRC-24), POCSAG/FLEX pagers, AIS, **Meteor-M
   LRPT** (QPSK; NOAA APT ended in 2025), device-specific ISM protocols (or bridge to `rtl_433`)
-- Adaptive resampling to lock audio to the sound card clock on long `listen` sessions
-- Squelch with hysteresis and a frequency-hopping **scanner that stops on activity**
+- Adaptive resampling to lock audio to the sound card clock on long `listen` sessions (the
+  browser interface already does this)
+- A frequency-hopping **scanner that stops on activity**
 - `rtl_tcp` network source; multi-dongle coherent capture
 - SigMF archives (`.sigmf` tar) and multi-capture recordings with retuning
-- Listening, recording and SSTV reception in the browser interface
+- Recording and SSTV reception in the browser interface

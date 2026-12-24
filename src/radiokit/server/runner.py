@@ -16,6 +16,7 @@ from radiokit.server.app import create_app
 from radiokit.server.config import SourceConfig
 from radiokit.server.engine import Engine
 from radiokit.server.hub import Hub
+from radiokit.server.receiver import ReceiverSettings
 
 __all__ = ["DEFAULT_PORT", "bind", "browser_available", "make_server", "serve"]
 
@@ -53,12 +54,13 @@ def make_server(
     host: str,
     *,
     config: SourceConfig | None = None,
+    receiver: ReceiverSettings | None = None,
     autostart: bool = False,
     extra_hosts: Iterable[str] = (),
 ) -> tuple[uvicorn.Server, Engine]:
     """Wire up engine, hub, application and server."""
     hub = Hub()
-    engine = Engine(hub, config=config)
+    engine = Engine(hub, config=config, receiver=receiver)
 
     def ready() -> None:
         if autostart and config is not None:
@@ -93,13 +95,16 @@ def serve(
     host: str,
     *,
     config: SourceConfig | None = None,
+    receiver: ReceiverSettings | None = None,
     autostart: bool = False,
     extra_hosts: Iterable[str] = (),
     open_url: str | None = None,
 ) -> None:
     """Serve on ``sock`` until interrupted. The source is closed on every way out."""
 
-    server, engine = make_server(host, config=config, autostart=autostart, extra_hosts=extra_hosts)
+    server, engine = make_server(
+        host, config=config, receiver=receiver, autostart=autostart, extra_hosts=extra_hosts
+    )
     if open_url is not None:
         threading.Thread(target=_open_when_ready, args=(server, open_url), daemon=True).start()
     try:

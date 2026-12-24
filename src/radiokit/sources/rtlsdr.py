@@ -254,6 +254,23 @@ class RtlSdrSource(SampleSource):
             self._sdr.set_gain(gain if gain == "auto" else float(gain))
             self.actual_gain_db = None if gain == "auto" else float(self._sdr.get_gain())
 
+    def set_ppm(self, ppm: int) -> None:
+        """Change the frequency correction while open."""
+        ppm = int(ppm)
+        if self._sdr is not None and ppm != self.ppm:  # librtlsdr rejects "no change"
+            self._sdr.set_freq_correction(ppm)
+        self.ppm = ppm
+
+    def set_bias_tee(self, on: bool) -> None:
+        """Switch the 4.5 V supply on the antenna port while open.
+
+        Raises:
+            RuntimeError: If the installed librtlsdr cannot do it.
+        """
+        if self._sdr is not None:
+            self._set_bias_tee(on, strict=True)
+        self.bias_tee = on
+
     def _processors(self) -> list[Callable[[ComplexArray], ComplexArray]]:
         procs: list[Callable[[ComplexArray], ComplexArray]] = []
         if self.lo_offset_hz:

@@ -8,6 +8,9 @@ still sit in the TCP buffers and in the browser, and the display would lag furth
 behind. So browsers acknowledge rows, and at most :data:`ROW_WINDOW` unacknowledged rows are in
 flight. Beyond that, rows wait in the channel, where the oldest are discarded. A browser that
 falls behind therefore loses old rows but always catches up to the present.
+
+**Audio** goes out before rows, and rows go out a few at a time, so a burst of rows cannot delay
+it. Audio is only discarded if a browser takes none for :data:`AUDIO_QUEUE_S` seconds.
 """
 
 from __future__ import annotations
@@ -19,12 +22,18 @@ import threading
 from collections import deque
 from typing import Any
 
-__all__ = ["ROW_WINDOW", "ClientChannel", "Hub"]
+__all__ = ["AUDIO_QUEUE_S", "ROW_WINDOW", "ClientChannel", "Hub"]
 
 #: Unacknowledged rows allowed in flight (1 s at the default speed).
 ROW_WINDOW = 32
 #: Rows waiting per client; older ones are discarded.
 _ROW_QUEUE = 32
+#: Rows sent before looking for new audio again.
+_ROW_BATCH = 4
+#: Unsent answers after which a client's commands are no longer read.
+_MAX_REPLIES = 64
+#: Audio waiting per client, in seconds; older audio is discarded.
+AUDIO_QUEUE_S = 1.0
 
 
 class ClientChannel:
@@ -32,13 +41,18 @@ class ClientChannel:
 
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self.skipped_rows = 0
+        self.skipped_audio = 0
         self._loop = loop
         self._lock = threading.Lock()
         self._ready = asyncio.Event()
         self._wake_scheduled = False
         self._rows: deque[tuple[int, bytes]] = deque()
         self._in_flight: deque[int] = deque()
+        self._listening = False
+        self._audio: deque[tuple[float, bytes]] = deque()  # (seconds, frame)
+        self._audio_s = 0.0
         self._latest: dict[str, str] = {}  # newest message of each type; older are obsolete
+        self._replies: deque[str] = deque()
 
     def _wake(self) -> None:  # call with the lock held
         if self._wake_scheduled:
@@ -57,10 +71,41 @@ class ClientChannel:
             if len(self._in_flight) < ROW_WINDOW:
                 self._wake()
 
+    def listen(self, on: bool) -> None:
+        """Start or stop queueing audio for this client."""
+        with self._lock:
+            self._listening = on
+            self._audio.clear()
+            self._audio_s = 0.0
+
+    def put_audio(self, seconds: float, frame: bytes) -> None:
+        """Queue audio if the client is listening."""
+        with self._lock:
+            if not self._listening:
+                return
+            self._audio.append((seconds, frame))
+            self._audio_s += seconds
+            while self._audio_s > AUDIO_QUEUE_S and len(self._audio) > 1:
+                self._audio_s -= self._audio.popleft()[0]
+                self.skipped_audio += 1
+            self._wake()
+
     def put_json(self, kind: str, text: str) -> None:
         """Queue a status message, replacing an unsent one of the same kind."""
         with self._lock:
             self._latest[kind] = text
+            self._wake()
+
+    async def put_reply(self, text: str) -> None:
+        """Queue the answer to a command (on the event loop).
+
+        It is sent after any state change the command caused. A client that sends commands
+        without reading the answers is made to wait.
+        """
+        while len(self._replies) >= _MAX_REPLIES:
+            await asyncio.sleep(0.05)
+        with self._lock:
+            self._replies.append(text)
             self._wake()
 
     def ack(self, seq: int) -> None:
@@ -78,14 +123,24 @@ class ClientChannel:
             self._wake_scheduled = False
             out: list[str | bytes] = list(self._latest.values())
             self._latest.clear()
-            while self._rows and len(self._in_flight) < ROW_WINDOW:
+            out += self._replies
+            self._replies.clear()
+            out += [frame for _, frame in self._audio]
+            self._audio.clear()
+            self._audio_s = 0.0
+            for _ in range(_ROW_BATCH):
+                if not self._rows or len(self._in_flight) >= ROW_WINDOW:
+                    break
                 seq, frame = self._rows.popleft()
                 self._in_flight.append(seq & 0xFFFFFFFF)
                 out.append(frame)
+            else:
+                if self._rows:
+                    self._ready.set()  # more to send, after whatever audio arrives meanwhile
             return out
 
     async def next_messages(self) -> list[str | bytes]:
-        """Wait until something can be sent and return it, status messages first."""
+        """Wait until something can be sent and return it, status and audio first."""
         while True:
             await self._ready.wait()
             if out := self._take():
@@ -122,6 +177,17 @@ class Hub:
         with self._lock:
             for c in self._clients:
                 c.put_row(seq, frame)
+
+    def on_audio(self, seconds: float, frame: bytes) -> None:
+        with self._lock:
+            for c in self._clients:
+                c.put_audio(seconds, frame)
+
+    def on_meter(self, meter: dict[str, Any]) -> None:
+        text = json.dumps(meter)
+        with self._lock:
+            for c in self._clients:
+                c.put_json("meter", text)
 
     def on_state(self, state: dict[str, Any]) -> None:
         text = json.dumps(state)

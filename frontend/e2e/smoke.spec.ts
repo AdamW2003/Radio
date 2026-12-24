@@ -18,6 +18,37 @@ async function brightPixels(page: Page): Promise<number> {
   }, shot.toString("base64"));
 }
 
+/** Let the tests hear what goes to the speakers: tap everything connected to the output. */
+function tapAudio() {
+  const connect = AudioNode.prototype.connect as (this: AudioNode, ...a: unknown[]) => AudioNode;
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+    if (args[0] instanceof AudioDestinationNode) {
+      const tap = new AnalyserNode(this.context, { fftSize: 8192, smoothingTimeConstant: 0 });
+      connect.call(this, tap);
+      (window as unknown as { tap: AnalyserNode }).tap = tap;
+    }
+    return connect.apply(this, args);
+  } as typeof AudioNode.prototype.connect;
+}
+
+/** Strongest audible frequency in Hz, or 0 if it is (nearly) silent. */
+const heard = (page: Page): Promise<number> =>
+  page.evaluate(() => {
+    const { tap } = window as unknown as { tap?: AnalyserNode };
+    if (!tap) return 0;
+    const db = new Float32Array(tap.frequencyBinCount);
+    tap.getFloatFrequencyData(db);
+    const k = db.reduce((best, v, i) => (v > db[best]! ? i : best), 0);
+    return db[k]! < -60 ? 0 : (k * tap.context.sampleRate) / tap.fftSize;
+  });
+
+/** The simulated stations play chords; these are their notes. */
+const isStation = (hz: number, notes: number[]) => notes.some((n) => Math.abs(n - hz) < 7);
+const S100_1 = [440, 550, 660];
+const S99_5 = [392, 493.9];
+
+const frequency = (page: Page) => page.getByLabel("Frequency", { exact: true });
+
 const problems: string[] = [];
 
 test.beforeEach(async ({ page }) => {
@@ -26,8 +57,20 @@ test.beforeEach(async ({ page }) => {
   page.on("console", (m) => {
     if (m.type() === "error") problems.push(m.text());
   });
+  await page.addInitScript(tapAudio);
   await page.goto("/");
   await expect(page.getByRole("status")).toHaveText("Connected");
+  await page.getByLabel("Preset").selectOption("fm_broadcast");
+  await expect(frequency(page)).toHaveValue("100.100");
+  // The picture follows when the first rows of the new band arrive: 0.25 MHz left of center.
+  await expect
+    .poll(async () => {
+      const panel = (await page.locator("canvas.waterfall").boundingBox())!;
+      const channel = await page.getByTestId("channel").boundingBox();
+      if (!channel) return NaN;
+      return (channel.x + channel.width / 2 - panel.x) / panel.width;
+    })
+    .toBeCloseTo(0.5 - 0.25 / 2.4, 2);
 });
 
 test.afterEach(() => expect(problems).toEqual([]));
@@ -40,9 +83,10 @@ test("shows a live waterfall", async ({ page }) => {
 });
 
 test("reads out the strongest station where it belongs", async ({ page }) => {
-  await page.getByLabel("Center", { exact: true }).fill("100.4");
+  await page.getByLabel("Center").fill("100.4");
   await page.keyboard.press("Enter");
-  await expect(page.getByLabel("Center", { exact: true })).toHaveValue("100.400");
+  await expect(page.getByLabel("Center")).toHaveValue("100.400");
+  await expect(frequency(page)).toHaveValue("100.100"); // still in the band
   // The simulated 100.1 MHz station is now 0.3 MHz left of center.
   const box = (await page.locator("canvas.trace").boundingBox())!;
   const x = box.x + box.width * (0.5 - 0.3 / 2.4);
@@ -61,7 +105,7 @@ test("reads out the strongest station where it belongs", async ({ page }) => {
 test("zooms at the pointer, pans and resets", async ({ page }) => {
   const readout = page.getByTestId("readout");
   const box = (await page.locator("canvas.waterfall").boundingBox())!;
-  await page.mouse.move(box.x + 300, box.y + 100);
+  await page.mouse.move(box.x + 700, box.y + 100); // clear of the channel, which would tune
   await expect(readout).toContainText("MHz");
   const before = parseFloat((await readout.textContent())!);
   await page.mouse.wheel(0, -200);
@@ -70,7 +114,7 @@ test("zooms at the pointer, pans and resets", async ({ page }) => {
   expect(Math.abs(parseFloat((await readout.textContent())!) - before)).toBeLessThan(0.003);
 
   await page.mouse.down();
-  await page.mouse.move(box.x + 400, box.y + 100, { steps: 4 });
+  await page.mouse.move(box.x + 760, box.y + 100, { steps: 4 });
   await page.mouse.up();
   await expect
     .poll(async () => Math.abs(parseFloat((await readout.textContent())!) - before))
@@ -93,13 +137,14 @@ test("changes display settings and keeps them", async ({ page }) => {
 
 test("applies a preset, stops and starts from the keyboard", async ({ page }) => {
   await page.getByLabel("Preset").selectOption("airband");
-  await expect(page.getByLabel("Center", { exact: true })).toHaveValue("121.700");
-  await expect(page.getByText("200 kHz above")).toBeVisible();
+  await expect(frequency(page)).toHaveValue("121.500");
+  await expect(page.getByLabel("Center")).toHaveValue("121.700"); // clear of the DC spike
+  await expect(page.getByLabel("Mode")).toHaveValue("am");
   await page.locator("header strong").click(); // leave the select box
   await page.keyboard.press("s");
   await expect(page.getByText("The radio is stopped.")).toBeVisible();
   await page.keyboard.press("s");
-  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop radio" })).toBeVisible();
   await page.keyboard.press("?");
   await expect(page.getByRole("dialog")).toBeVisible();
 });
@@ -112,5 +157,80 @@ test("explains a missing dongle and offers the simulated radio", async ({ page }
   await expect(page.getByRole("alert")).toHaveCount(1);
   await error.getByRole("button", { name: "Use simulated radio" }).click();
   await expect(error).toBeHidden();
-  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop radio" })).toBeVisible();
+});
+
+test("plays the station that is clicked, dragged to or typed", async ({ page }) => {
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByTestId("audio-status")).toContainText("Buffer ");
+  await expect.poll(async () => isStation(await heard(page), S100_1)).toBe(true);
+
+  // Center is 100.35 MHz, so 99.5 MHz is 0.85 MHz to the left. Click slightly off: it snaps.
+  const box = (await page.locator("canvas.waterfall").boundingBox())!;
+  const at = (mhz: number) => box.x + box.width * (0.5 + (mhz - 100.35) / 2.4);
+  await page.mouse.click(at(99.53), box.y + 200);
+  await expect(frequency(page)).toHaveValue("99.500");
+  await expect.poll(async () => isStation(await heard(page), S99_5)).toBe(true);
+
+  await page.mouse.move(at(99.52), box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(at(100.12), box.y + 200, { steps: 15 });
+  await page.mouse.up();
+  await expect(frequency(page)).toHaveValue("100.100");
+  await expect(page.getByLabel("Center")).toHaveValue("100.350"); // the hardware didn't move
+  await expect.poll(async () => isStation(await heard(page), S100_1)).toBe(true);
+
+  await frequency(page).fill("104.3");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Center")).toHaveValue("104.550"); // out of band: it had to
+  await expect.poll(async () => isStation(await heard(page), [349.2, 440, 523.3])).toBe(true);
+  await expect(page.getByTestId("underruns")).toBeHidden();
+
+  await page.getByRole("button", { name: "Mute" }).click();
+  await expect.poll(() => heard(page)).toBe(0);
+  await page.getByRole("button", { name: "Stop audio" }).click();
+  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+test("changes the bandwidth by dragging a channel edge", async ({ page }) => {
+  await page.getByLabel("Mode").selectOption("nbfm");
+  await expect(page.getByTestId("bandwidth")).toHaveText("12.5 kHz");
+  const panel = page.locator("canvas.waterfall");
+  const box = (await panel.boundingBox())!;
+  const channel = page.getByTestId("channel");
+  // Zoom in on the channel until its edges can be grabbed.
+  const middle = (await channel.boundingBox())!;
+  await page.mouse.move(middle.x + middle.width / 2, box.y + 100);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -200);
+  await expect.poll(async () => (await channel.boundingBox())!.width).toBeGreaterThan(60);
+  const c = (await channel.boundingBox())!;
+  const edge = c.x + c.width - 1;
+  await page.mouse.move(edge, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(edge + c.width / 2, box.y + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => parseFloat((await page.getByTestId("bandwidth").textContent())!))
+    .toBeGreaterThan(24);
+  await expect(frequency(page)).toHaveValue("100.100"); // only the width changed
+});
+
+test("squelch, meter and tuning steps", async ({ page }) => {
+  await page.getByLabel("Preset").selectOption("ham_2m_nbfm");
+  const level = page.getByTestId("level");
+  await expect.poll(async () => parseFloat((await level.textContent())!)).toBeCloseTo(-30, 0);
+  await expect(page.getByRole("checkbox", { name: /Squelch/ })).toBeChecked();
+  await page.locator("header strong").click();
+  await page.keyboard.press("ArrowRight");
+  await expect(frequency(page)).toHaveValue("146.525"); // next multiple of 12.5 kHz
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText("closed")).toBeVisible();
+});
+
+test("offers tuner controls only with a dongle", async ({ page }) => {
+  await expect(page.getByText("need a dongle")).toBeVisible();
+  await expect(page.getByLabel("Automatic gain")).toBeDisabled();
+  await expect(page.getByLabel("Correction")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Off", exact: true })).toBeDisabled();
 });

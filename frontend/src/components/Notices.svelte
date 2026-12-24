@@ -3,9 +3,9 @@
   import { radio } from "../lib/radio.svelte";
 
   const ADVICE: Record<string, string> = {
-    no_device: "Plug it in, then press Start.",
-    device_busy: "Close other SDR programs, then press Start.",
-    device_lost: "Plug it back in, then press Start.",
+    no_device: "Plug it in, then press Start radio.",
+    device_busy: "Close other SDR programs, then press Start radio.",
+    device_lost: "Plug it back in, then press Start radio.",
   };
 
   const error = $derived(radio.engine?.error ?? null);

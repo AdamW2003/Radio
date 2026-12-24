@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { colormapTable, COLORMAPS } from "./colormaps";
 import { formatFreqInput, formatMHz, parseFreq } from "./format";
-import { parseRow, type Row } from "./protocol";
+import { parseAudio, parseRow, type ModeInfo, type Row } from "./protocol";
 import { Trace } from "./trace";
-import { binsAt, clampView, follow, freqAt, fullView, ticks, xAt, zoomAt } from "./view";
+import {
+  bandwidthFor, binsAt, clampFreq, clampView, follow, freqAt, fullView, passband, snap, stepFrom,
+  ticks, xAt, zoomAt,
+} from "./view"; // prettier-ignore
 
 const band = { center: 100e6, rate: 2.4e6 };
 
@@ -153,4 +156,55 @@ it("builds complete colormaps", () => {
     expect(table.length).toBe(1024);
     expect(table.filter((_, i) => i % 4 === 3).every((a) => a === 255)).toBe(true);
   }
+});
+
+describe("tuning", () => {
+  const nbfm: ModeInfo = {
+    name: "nbfm", default_bandwidth: 12500, min_bandwidth: 3000, max_bandwidth: 50000,
+    step: 12500, side: 0, near: 0, far_ratio: 0.5,
+  }; // prettier-ignore
+  const lsb: ModeInfo = { ...nbfm, name: "lsb", side: -1, near: 300, far_ratio: 0.45 };
+
+  it("steps along the grid from anywhere", () => {
+    expect(stepFrom(145_800_000, 12_500, 1)).toBe(145_812_500);
+    expect(stepFrom(145_803_000, 12_500, 1)).toBe(145_812_500);
+    expect(stepFrom(145_803_000, 12_500, -1)).toBe(145_800_000);
+    expect(stepFrom(5, 1000, -1)).toBe(0);
+  });
+
+  it("never gets stuck on 8.33 kHz steps", () => {
+    let f = 118_000_000;
+    for (let i = 0; i < 300; i++) f = stepFrom(f, 25000 / 3, 1);
+    expect(f).toBe(120_500_000);
+    for (let i = 0; i < 300; i++) f = stepFrom(f, 25000 / 3, -1);
+    expect(f).toBe(118_000_000);
+  });
+
+  it("snaps to whole hertz", () => {
+    expect(snap(121_508_000, 25000 / 3)).toBe(121_508_333);
+    expect(snap(100_140_000, 100_000)).toBe(100_100_000);
+  });
+
+  it("places and measures the channel", () => {
+    expect(passband(nbfm, 12_500)).toEqual([-6250, 6250]);
+    expect(passband(lsb, 6000)).toEqual([-2700, -300]);
+    expect(bandwidthFor(lsb, 2700)).toBe(6000);
+    expect(bandwidthFor(nbfm, 1e6)).toBe(50_000);
+    expect(clampFreq(200e6, band, 200e3)).toBe(101.1e6);
+  });
+});
+
+it("decodes audio frames", () => {
+  const buffer = new ArrayBuffer(16 + 8);
+  const v = new DataView(buffer);
+  v.setUint8(0, 2);
+  v.setUint8(1, 1);
+  v.setUint16(2, 3, true);
+  v.setUint32(4, 9, true);
+  v.setFloat32(8, 48000, true);
+  v.setUint32(12, 2, true);
+  v.setFloat32(20, 0.5, true);
+  expect(parseAudio(buffer)).toMatchObject({ epoch: 3, seq: 9, rate: 48000 });
+  expect([...parseAudio(buffer)!.samples]).toEqual([0, 0.5]);
+  expect(parseRow(buffer)).toBeNull();
 });

@@ -2,9 +2,8 @@
 
 `radio ui` runs a small web server on your computer and opens a page with a live waterfall.
 
-> **Status:** the waterfall, spectrum, source selection and center frequency work. Listening,
-> gain control, recording, playback and SSTV are not implemented yet; use the other `radio`
-> commands for those.
+> **Status:** the waterfall, tuning, listening and tuner controls work. Recording, playback of
+> recordings and SSTV are not implemented yet; use the other `radio` commands for those.
 
 ```bash
 uv sync --extra ui            # or: pip install 'radiokit[ui]'
@@ -16,19 +15,39 @@ uv run radio ui -f 145.8M     # start the dongle right away
 
 ## Using it
 
-- **Scroll** to zoom at the pointer, **drag** to pan, **0** for the full band. Hover to read
-  frequency and level. Press **?** for all shortcuts.
+- **Click** a signal to tune to it; the frequency snaps to the tuning step (hold Shift for the
+  exact spot). **Drag the highlighted channel** to tune, or **its edges** to change the
+  bandwidth. Or type a frequency, or step with **←** and **→**.
+- **Scroll** to zoom at the pointer, **drag** elsewhere to pan, **0** for the full band. Hover to
+  read frequency and level. Press **?** for all shortcuts.
+- Press **Play** to listen. The number next to the volume is the audio waiting in the buffer;
+  dropouts are counted there if they happen.
+- **Squelch** silences the audio below the marked signal level. It opens at that level and
+  closes 3 dB lower, so it doesn't chatter.
 - Frequencies are in MHz unless you add a unit: `100.1`, `7100k`, `433.92M`.
 - **Auto range** keeps the noise near the bottom of the color scale. Moving *Floor* or
   *Ceiling* turns it off. Colors and range apply to the whole history, not just new rows.
 - After retuning, older rows stay at their true frequencies. Parts that were not being received
   then are blank.
-- The narrow line at the center frequency is the dongle's DC spike, not a signal. Presets with
-  offset tuning place the hardware to one side of the frequency you want, away from the spike.
-- FFT size, speed and tuning are shared by all open pages. Colors, range and averaging belong to
-  each browser.
+- The narrow line at the center frequency is the dongle's DC spike, not a signal. The hardware is
+  therefore tuned to one side of what you listen to. *Center* moves the hardware; the receiver
+  stays on its frequency if that is still inside the captured band. Tuning outside the band
+  moves the hardware by itself.
+- FFT size, speed, tuning and mode are shared by all open pages. Colors, range, averaging and volume
+  belong to each browser.
 
-The top bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
+### Dongle controls
+
+- **Gain** is automatic or one of the tuner's valid steps. If *Signal is clipping* appears, lower
+  it: clipping creates false signals across the whole band.
+- **Correction** compensates for the dongle's frequency error, in parts per million.
+- **Bias tee** puts 4.5 V on the antenna port, for an amplifier or active antenna that needs it.
+  It is off by default, asks for confirmation, and is switched off when the radio stops. It can
+  damage a dongle whose antenna connects the center pin to ground.
+
+### Status
+
+The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
 everything) and **Rows/s**. *Behind* appears if this computer cannot process the signal in real
 time; choose a lower sample rate.
 
@@ -47,9 +66,12 @@ it with `--allow-host shack.local`.
 flowchart LR
     SRC["SampleSource"] --> ENG["Engine thread<br/>applies commands<br/>between blocks"]
     ENG -->|"bounded queue"| SPEC["Spectrum thread<br/>WaterfallBuilder → uint8 rows"]
+    ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
     SPEC --> HUB["Hub"]
-    HUB -->|"bounded, acknowledged"| WS["WebSocket<br/>one per browser"]
-    WS --> TEX["Ring-buffer texture<br/>shader: placement, dB range, colors"]
+    AUD --> HUB
+    HUB -->|"audio first; rows bounded,<br/>acknowledged"| WS["WebSocket<br/>in a Web Worker"]
+    WS -->|rows| TEX["Ring-buffer texture<br/>shader: placement, dB range, colors"]
+    WS -->|audio| JIT["AudioWorklet<br/>jitter buffer"]
 ```
 
 - **The engine is the only reader of the source** and never waits for anything downstream.
@@ -59,6 +81,16 @@ flowchart LR
   a delay in network buffers either.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the
   USB queue are drawn at the old frequency, and no row mixes the two.
+- **Audio never passes through the page.** The worker that owns the WebSocket hands it straight
+  to the audio thread, so slow drawing cannot interrupt it. The buffer there holds about 80 ms
+  and adds 30 ms after each dropout. The dongle's clock and the sound card's differ slightly;
+  playback speed is adjusted by up to 0.5% to keep the buffer level.
+- **Tuning doesn't rebuild anything.** Only the oscillator changes, without a phase jump. A new
+  mode or bandwidth needs new filters; they are warmed up on the last 40 ms of signal and
+  cross-faded in.
+- **Lost samples become silence** of the same length, so the sound stays in step with time.
+- **A refused setting isn't fatal.** pyrtlsdr closes the dongle if a setting fails; the engine
+  then reopens it with the settings that worked.
 - **No digital offset tuning.** `lo_offset_hz` shifts a whole stream circularly, which would
   draw one edge of the band at the wrong frequency. The engine converts it into a hardware
   tuning offset instead (see `radiokit/server/config.py`).

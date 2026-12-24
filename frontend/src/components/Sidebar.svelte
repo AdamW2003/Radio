@@ -1,8 +1,10 @@
 <script lang="ts">
   import { COLORMAPS } from "../lib/colormaps";
-  import { formatRate, formatSpan } from "../lib/format";
+  import { formatFreqInput, formatRate, parseFreq } from "../lib/format";
   import type { SourceKind } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
+  import BiasTee from "./BiasTee.svelte";
+  import ReceiverControls from "./ReceiverControls.svelte";
 
   const engine = $derived(radio.engine);
   const hello = $derived(radio.hello);
@@ -15,10 +17,21 @@
       (p) =>
         p.source.center_freq === engine?.source.center_freq &&
         p.source.sample_rate === engine.source.sample_rate &&
-        p.source.direct_sampling === engine.source.direct_sampling,
+        p.source.direct_sampling === engine.source.direct_sampling &&
+        (!p.receiver ||
+          (p.receiver.freq === radio.receiver?.freq &&
+            p.receiver.mode === radio.receiver.mode &&
+            p.receiver.deemphasis_us === radio.receiver.deemphasis_us)),
     ),
   );
-  const offset = $derived(preset ? preset.source.center_freq - preset.freq : 0);
+
+  const tuner = $derived(engine?.tuner ?? null);
+  const gains = $derived(tuner?.gains_db ?? []);
+  const gainWorks = $derived(ready && tuner !== null && tuner.gain_works && gains.length > 0);
+  let gainIndex = $state<number | null>(null); // while the slider is being dragged
+  const shownGain = $derived(
+    gainIndex !== null ? gains[gainIndex]! : (tuner?.gain_db ?? gains[gains.length >> 1] ?? 0),
+  );
 
   // Rates from a preset or the command line may not be in the list.
   const rates = $derived.by(() => {
@@ -32,7 +45,7 @@
 
   function applyPreset(name: string) {
     const chosen = hello?.presets.find((p) => p.name === name);
-    if (chosen) void radio.start(chosen.source);
+    if (chosen) void radio.applyPreset(chosen);
   }
 
   function setFloor(value: number) {
@@ -45,6 +58,18 @@
     prefs.autoRange = false;
     prefs.ceiling = value;
     prefs.floor = Math.min(prefs.floor, value - 10);
+  }
+
+  function changeCenter(e: Event & { currentTarget: HTMLInputElement }) {
+    const hz = parseFreq(e.currentTarget.value);
+    if (hz === null) e.currentTarget.value = formatFreqInput(engine!.source.center_freq);
+    else void radio.setCenter(hz);
+  }
+
+  function changePpm(e: Event & { currentTarget: HTMLInputElement }) {
+    const ppm = Math.round(e.currentTarget.valueAsNumber);
+    if (Number.isFinite(ppm) && Math.abs(ppm) <= 200) void radio.setPpm(ppm);
+    else e.currentTarget.value = String(engine!.source.ppm);
   }
 
   function changeSource(e: Event & { currentTarget: HTMLSelectElement }) {
@@ -75,12 +100,6 @@
         {/each}
       </select>
     </label>
-    {#if offset}
-      <p>
-        Tuned {formatSpan(Math.abs(offset))} {offset > 0 ? "above" : "below"} the preset's frequency
-        to keep the spike at the center clear of it.
-      </p>
-    {/if}
     <label>
       Sample rate
       <select
@@ -93,12 +112,80 @@
         {/each}
       </select>
     </label>
+    <label>
+      Center
+      <span class="field">
+        <input
+          class="num"
+          type="text"
+          value={engine ? formatFreqInput(engine.source.center_freq) : ""}
+          disabled={!ready}
+          onchange={changeCenter}
+        />
+        MHz
+      </span>
+    </label>
+
+    {#if engine && engine.source.kind !== "rtlsdr"}
+      <p>Gain, correction and bias tee need a dongle.</p>
+    {:else if tuner && !tuner.gain_works}
+      <p>Gain has no effect with direct sampling.</p>
+    {/if}
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={tuner ? tuner.gain_db === null : engine?.source.gain === "auto"}
+        disabled={!gainWorks}
+        onchange={(e) => radio.setGain(e.currentTarget.checked ? "auto" : shownGain)}
+      />
+      Automatic gain
+    </label>
+    <label class="slider">
+      <span>
+        Gain
+        <span class="num value" data-testid="gain">
+          {!tuner ? "–" : tuner.gain_db === null && gainIndex === null ? "auto" : `${shownGain} dB`}
+        </span>
+      </span>
+      <input
+        type="range"
+        min="0"
+        max={Math.max(1, gains.length - 1)}
+        aria-valuetext="{shownGain} dB"
+        value={gainIndex ?? Math.max(0, gains.indexOf(shownGain))}
+        disabled={!gainWorks}
+        oninput={(e) => {
+          gainIndex = Number(e.currentTarget.value);
+          radio.setGain(gains[gainIndex]!);
+        }}
+        onchange={() => (gainIndex = null)}
+      />
+    </label>
+    <label>
+      Correction
+      <span class="field">
+        <input
+          class="num"
+          type="number"
+          min="-200"
+          max="200"
+          value={engine?.source.ppm ?? 0}
+          disabled={!ready || engine?.source.kind !== "rtlsdr"}
+          onchange={changePpm}
+        />
+        ppm
+      </span>
+    </label>
+    <BiasTee />
+
     {#if engine?.running}
-      <button disabled={!ready} onclick={() => radio.stop()}>Stop</button>
+      <button disabled={!ready} onclick={() => radio.stop()}>Stop radio</button>
     {:else}
-      <button class="primary" disabled={!ready} onclick={() => radio.start()}>Start</button>
+      <button class="primary" disabled={!ready} onclick={() => radio.start()}>Start radio</button>
     {/if}
   </section>
+
+  <ReceiverControls />
 
   <section aria-labelledby="display-title">
     <h2 id="display-title">Display</h2>
@@ -172,52 +259,15 @@
     overflow-y: auto;
   }
 
-  section {
+  .field {
     display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px;
-  }
-
-  section + section {
-    border-top: 1px solid var(--line);
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  p {
-    margin: 0;
-    color: var(--muted);
-  }
-
-  label {
-    display: grid;
-    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 6px;
     align-items: center;
-    color: var(--muted);
   }
 
-  label.slider {
-    display: block;
-  }
-
-  label.slider > span {
-    display: flex;
-    justify-content: space-between;
-  }
-
-  label.check {
-    display: flex;
-    gap: 8px;
-    color: var(--text);
-  }
-
-  .value,
-  select {
-    color: var(--text);
+  .field input {
+    width: 100%;
+    min-width: 0;
+    text-align: right;
   }
 </style>

@@ -1,3 +1,5 @@
+import type { ModeInfo } from "./protocol";
+
 /** Mapping between frequencies and horizontal position. All frequencies are absolute, in Hz. */
 
 /** What the radio captures. */
@@ -63,4 +65,36 @@ export function binsAt(view: View, band: Band, nfft: number, x: number, width: n
   const first = Math.floor(pos(freqAt(view, x, width)));
   const last = Math.ceil(pos(freqAt(view, x + 1, width))) - 1;
   return [first, Math.max(first, last)];
+}
+
+/** Edges of the channel relative to the tuned frequency, lower first. */
+export function passband(mode: ModeInfo, bandwidth: number): [number, number] {
+  const far = bandwidth * mode.far_ratio;
+  if (mode.side === 0) return [-far, far];
+  return mode.side > 0 ? [mode.near, far] : [-far, -mode.near];
+}
+
+/** Bandwidth that puts the far edge `distance` Hz from the tuned frequency, within limits. */
+export function bandwidthFor(mode: ModeInfo, distance: number): number {
+  const wanted = Math.round(distance / mode.far_ratio / 100) * 100;
+  return Math.min(mode.max_bandwidth, Math.max(mode.min_bandwidth, wanted));
+}
+
+/** Nearest multiple of `step`, as a whole number of Hz. */
+export const snap = (freq: number, step: number): number =>
+  Math.round(Math.round(freq / step) * step);
+
+/** The next multiple of `step` above (`by` = 1) or below (-1) `freq`. */
+export function stepFrom(freq: number, step: number, by: 1 | -1): number {
+  const k = freq / step;
+  const near = Math.round(k);
+  // Already on the grid (to 1 Hz, for steps like 8.33 kHz): move a whole step.
+  const base = Math.abs(near * step - freq) <= 1 ? near : by > 0 ? Math.floor(k) : Math.ceil(k);
+  return Math.max(0, Math.round((base + by) * step));
+}
+
+/** Keep a channel inside the band, as far as it fits. */
+export function clampFreq(freq: number, band: Band, bandwidth: number): number {
+  const room = Math.max(0, (band.rate - bandwidth) / 2);
+  return Math.min(band.center + room, Math.max(band.center - room, freq));
 }

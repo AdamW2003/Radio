@@ -810,13 +810,13 @@ def ui(
         bool, typer.Option("--open/--no-open", help="Open the page in your browser.")
     ] = True,
 ) -> None:
-    """Open the browser interface: a live waterfall served from this computer.
+    """Open the browser interface: a live waterfall and receiver served from this computer.
 
     The receiver starts right away with --simulate, --freq or --preset; otherwise choose a
     source in the browser.
     """
     try:
-        from radiokit.server.config import SourceConfig
+        from radiokit.server.config import SourceConfig, receiver_for
         from radiokit.server.runner import bind, browser_available, serve
         from radiokit.server.security import is_loopback
     except ModuleNotFoundError as exc:
@@ -828,7 +828,9 @@ def ui(
     settings = radio_settings(p, freq=freq, rate=rate, gain=gain, ppm=ppm,
                               direct_sampling=direct_sampling, device=device)  # fmt: skip
     try:
-        config = SourceConfig.from_radio("simulated" if simulate else "rtlsdr", settings)
+        receiver = receiver_for(p, settings.center_freq)
+        kind = "simulated" if simulate else "rtlsdr"
+        config = SourceConfig.from_radio(kind, settings, receiver)  # type: ignore[arg-type]
     except ValidationError as exc:
         reasons = [e["msg"].removeprefix("Value error, ") for e in exc.errors()]
         fail(f"invalid radio settings: {'; '.join(reasons)}")
@@ -848,6 +850,7 @@ def ui(
         sock,
         host,
         config=config,
+        receiver=receiver or receiver_for(None, settings.center_freq),
         autostart=simulate or freq is not None or preset is not None,
         extra_hosts=allow_host or (),
         open_url=url if open_browser and browser_available() else None,
