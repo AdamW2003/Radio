@@ -169,7 +169,27 @@ Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee 
 - [ ] **Half an hour:** tracking goes on, the list doesn't keep old aircraft, and the page stays fast.
 - [ ] **Unplugged while tracking:** the tab says so, and *Start tracking* works again after plugging in.
 
-## 9. When everything is ticked
+## 9. Scanner
+
+The bias tee isn't needed. Set the legs for the band: about 71 cm for FM broadcast, 57 cm for the airband, 16 cm for PMR446.
+
+- [ ] **FM broadcast:** *Scanner → Start scanning* lists your local stations on their announced frequencies, each once.
+- [ ] **Speed:** in the airband the status line says that each frequency is checked at least every 2 seconds. *Dropped samples*
+  (Receiver tab) stays at 0.
+- [ ] **Airband (person):** within ten minutes something intermittent is listed. *Listen* opens it, and a voice is understandable when it
+  transmits again.
+- [ ] **PMR446 (person):** transmit with a PMR radio on a known channel: it is the only one listed, on the right frequency, and
+  *active now* follows the button.
+- [ ] **Interference (person):** note what is *always on* with the antenna unplugged. That is made by the dongle or the computer.
+- [ ] **Clipping:** with automatic gain, *Signal is clipping* doesn't stay on. If it does, lower `gain_db` in `_SHAPES`,
+  `src/radiokit/server/scanplan.py`.
+- [ ] **Going back:** *Stop scanning* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **Half an hour:** scanning goes on, and the page stays fast.
+- [ ] **Unplugged while scanning:** the tab says so, and *Resume scanning* works again after plugging in.
+
+If signals appear on several frequencies at once or in the wrong slice, look at `SETTLE_S` in `src/radiokit/server/scanplan.py`.
+
+## 10. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).

@@ -6,13 +6,15 @@
   import Notices from "./components/Notices.svelte";
   import PlaybackBar from "./components/PlaybackBar.svelte";
   import RecordingBar from "./components/RecordingBar.svelte";
+  import ScannerTab from "./components/ScannerTab.svelte";
+  import ScanStrip from "./components/ScanStrip.svelte";
   import Recordings from "./components/Recordings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
-  import { highlight } from "./lib/highlight.svelte";
-  import { radio } from "./lib/radio.svelte";
+  import { channelHighlight, highlight } from "./lib/highlight.svelte";
+  import { radio, type Tab } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
   let panel = $state<WaterfallPanel>();
@@ -50,7 +52,7 @@
       r: () => void radio.toggleRecording(),
       "?": () => help?.open(),
     };
-    const receiver = {
+    const receiver: Record<string, () => void> = {
       ArrowLeft: () => (e.shiftKey ? panel?.pan(-0.1) : topBar?.step(-1)),
       ArrowRight: () => (e.shiftKey ? panel?.pan(0.1) : topBar?.step(1)),
       ArrowUp: () => radio.setVolume(radio.prefs.volume + 0.05),
@@ -71,11 +73,10 @@
       "0": () => aircraft?.reset(),
       Escape: () => highlight.clear(),
     };
+    const scanner = { Escape: () => channelHighlight.clear() };
     // Only what can be seen reacts.
-    const keys: Record<string, () => void> = {
-      ...common,
-      ...(radio.prefs.tab === "receiver" ? receiver : map),
-    };
+    const byTab: Record<Tab, Record<string, () => void>> = { receiver, aircraft: map, scanner };
+    const keys: Record<string, () => void> = { ...common, ...byTab[radio.prefs.tab] };
     const action = keys[e.key];
     if (action) {
       e.preventDefault();
@@ -91,6 +92,7 @@
   <Notices />
   <RecordingBar />
   <PlaybackBar />
+  {#if radio.prefs.tab === "receiver"}<ScanStrip />{/if}
   <!-- Hidden, not removed: the waterfall goes on collecting rows. -->
   <div
     class="receiver"
@@ -112,6 +114,15 @@
   >
     {#if radio.prefs.tab === "aircraft"}<AircraftTab bind:this={aircraft} />{/if}
   </div>
+  <div
+    class="scanner"
+    role="tabpanel"
+    id="view-scanner"
+    aria-labelledby="tab-scanner"
+    hidden={radio.prefs.tab !== "scanner"}
+  >
+    {#if radio.prefs.tab === "scanner"}<ScannerTab />{/if}
+  </div>
 </div>
 <Help bind:this={help} />
 <Recordings bind:this={recordings} onpictures={() => gallery?.open()} />
@@ -126,6 +137,7 @@
 
   .receiver,
   .aircraft,
+  .scanner,
   .column {
     display: flex;
     flex: 1;
@@ -134,6 +146,7 @@
   }
 
   .aircraft,
+  .scanner,
   .column {
     flex-direction: column;
   }

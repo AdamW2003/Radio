@@ -225,6 +225,18 @@ class Receiver:
             clipped=clip_fraction(block.samples),
         )
 
+    def silence(self, block: IqBlock) -> AudioChunk:
+        """Silence as long as ``block``, for one that isn't meant for listening."""
+        self._demod = None
+        self._recent.clear()
+        self._last = replace(block, samples=block.samples[:0], sample_index=block.end_index)
+        return AudioChunk(
+            samples=self._silence(block.samples.size, block.sample_rate),
+            level_db=None,
+            squelched=False,
+            clipped=clip_fraction(block.samples),
+        )
+
     def _needs_rebuild(self, new: ReceiverSettings) -> bool:
         old = self._active
         return (new.mode, new.bandwidth, new.deemphasis_us) != (

@@ -3,7 +3,12 @@
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
 ``state``, ``sstv`` and ``passes`` (on every change), ``stats`` (twice a second), ``meter`` (ten
-times a second) and ``aircraft`` (at most once a second, when it has changed).
+times a second), ``aircraft`` (at most once a second, when it has changed) and ``scan`` (at most
+twice a second, likewise).
+
+While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
+then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
+waterfall rows.
 
 The ``aircraft`` message is the whole picture of the traffic, not a change to the last one. Unknown
 values are ``null``, never 0::
@@ -25,6 +30,33 @@ values are ``null``, never 0::
       stale                 nothing heard for 15 s; after 60 s it leaves the list
       distance_km, bearing_deg   from the stored location
       trail                 up to 60 earlier positions, [latitude, longitude], oldest first
+
+The ``scan`` message is likewise everything the scanner knows::
+
+    status        "scanning"; "paused": a space station pass has the radio; "stopped"
+    problem       why scanning ended by itself, if the radio itself goes on, or null
+    threshold_db  how far above the noise a signal has to be
+    time          of the latest look, in seconds since 1970, or null
+    band          what these results are of, or null if there are none: id, name, start, stop,
+                  first (channel), spacing, mode, bandwidth_hz (to listen with)
+    source        "rtlsdr" or "simulated": where they were received
+    continuous    the band is watched all the time, without hopping
+    looks         complete sweeps so far
+    look_s        length of one look at a frequency, in seconds
+    revisit_s     measured time from one look at a frequency to the next, or null
+    spectrum      low and high (Hz), and two lists of whole dBFS that divide this range evenly:
+                  level (latest) and max (strongest so far); null where nothing was received yet
+    channels      those heard at least once, by frequency; at most 200
+      freq              to tune to, Hz
+      heard, looks      heard in this many of so many looks
+      level_db, max_db  strongest point of its spectrum in the latest look, and ever (dBFS)
+      first_heard, last_heard   seconds since 1970
+      active            heard in the latest look, and the radio is scanning
+      always_on         heard in at least 95% of 20 looks or more
+    dropped       there were more than 200; those heard least were left out
+
+``hello`` has the bands and limits on offer in ``scan``, see
+:func:`radiokit.server.scanplan.scan_options`.
 
 **Binary frames** from the server start with a type byte. Everything is little-endian.
 
@@ -88,6 +120,15 @@ from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
 from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
+from radiokit.server.scanplan import (
+    BANDS,
+    DEFAULT_THRESHOLD_DB,
+    MAX_THRESHOLD_DB,
+    MIN_THRESHOLD_DB,
+    ScanBand,
+    ScanMode,
+    custom_band,
+)
 
 __all__ = [
     "AUDIO_HEADER",
@@ -99,12 +140,17 @@ __all__ = [
     "Ack",
     "CancelDecoding",
     "Center",
+    "ClearScan",
     "Command",
     "DecodeRecording",
     "EngineCommand",
     "Listen",
+    "ListenTo",
     "PassCommand",
     "Playback",
+    "Scan",
+    "ScanCommand",
+    "ScanRange",
     "SetAutoRecord",
     "SetBiasTee",
     "SetGain",
@@ -284,6 +330,59 @@ class Track(_Request):
     on: bool
 
 
+class ScanRange(_Message):
+    """A range of the user's choice to scan. ``spacing`` null is the usual one of the mode."""
+
+    start: float
+    stop: float
+    mode: ScanMode
+    spacing: float | None = None
+
+
+class Scan(_Request):
+    """Start scanning, which retunes the radio, or stop and go back.
+
+    ``band`` is one of the ids in ``hello``, or a range. Naming the band that is being scanned
+    changes the sensitivity.
+    """
+
+    cmd: Literal["scan"]
+    on: bool
+    band: str | ScanRange | None = None
+    threshold_db: float = Field(
+        default=DEFAULT_THRESHOLD_DB, ge=MIN_THRESHOLD_DB, le=MAX_THRESHOLD_DB
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.on:
+            _ = self.scan_band
+        return self
+
+    @property
+    def scan_band(self) -> ScanBand:
+        """What to scan."""
+        b = self.band
+        if isinstance(b, ScanRange):
+            return custom_band(b.start, b.stop, b.mode, b.spacing)
+        if b is None or b not in BANDS:
+            raise ValueError("there is no such band")
+        return BANDS[b]
+
+
+class ClearScan(_Request):
+    """Forget what the scanner has found."""
+
+    cmd: Literal["scan_clear"]
+
+
+class ListenTo(_Request):
+    """Receive this, whatever the radio is doing, starting it if it is stopped."""
+
+    cmd: Literal["listen"]
+    settings: ReceiverSettings
+
+
 class SetSstv(_Request):
     """Switch SSTV decoding on or off, or change its frequency or mode."""
 
@@ -331,6 +430,8 @@ EngineCommand = (
     | StopRecording
     | Playback
     | Track
+    | Scan
+    | ListenTo
 )
 
 
@@ -356,18 +457,24 @@ class UpdateOrbit(_Request):
 
 
 PassCommand = SetLocation | SetAutoRecord | UpdateOrbit
+ScanCommand = ClearScan
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
 Command = Annotated[
-    EngineCommand | SstvCommand | PassCommand | Listen | Ack, Field(discriminator="cmd")
+    EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack,
+    Field(discriminator="cmd"),
 ]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
 
 
-def parse_command(text: str) -> EngineCommand | SstvCommand | PassCommand | Listen | Ack:
+def parse_command(
+    text: str,
+) -> EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack:
     """Validate one incoming JSON message.
 
     Raises:
         pydantic.ValidationError: For anything that isn't exactly a known command.
     """
-    cmd: EngineCommand | SstvCommand | PassCommand | Listen | Ack = _commands.validate_json(text)
+    cmd: EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack = (
+        _commands.validate_json(text)
+    )
     return cmd

@@ -32,6 +32,11 @@
     ["Esc", "Let go of it"],
     ["Space, M, R, ?", "As in the Receiver tab"],
   ];
+  const SCANNER_KEYS: [string, string][] = [
+    ["Click", "Keep a frequency highlighted; again to let go"],
+    ["Esc", "Let go of it"],
+    ["Space, M, R, ?", "As in the Receiver tab"],
+  ];
 </script>
 
 {#snippet list(keys: [string, string][])}
@@ -59,6 +64,20 @@
       <p>
         Nothing there? Put the antenna near a window or outside, upright, with each leg about 6.9 cm
         long. Not every aircraft sends its position.
+      </p>
+    </div>
+    <div>
+      <h3>Scanner tab</h3>
+      {@render list(SCANNER_KEYS)}
+      <p>
+        <b>Start scanning</b> tunes through a band, again and again, and lists the frequencies on which
+        something was heard. <b>Stop scanning</b> goes back to what you were receiving.
+        <b>Listen</b> tunes to a frequency in the list. Then <b>Resume scanning</b> goes on with the same
+        list.
+      </p>
+      <p>
+        Each look is short, so short transmissions are missed. A frequency that isn't listed may still be
+        in use.
       </p>
     </div>
   </div>

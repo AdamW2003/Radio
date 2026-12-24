@@ -23,12 +23,17 @@ import {
   type RecordingList,
   type Request,
   type Row,
+  type ScanBand,
+  type ScanChannel,
+  type ScanRange,
+  type ScanState,
   type SourceConfig,
   type SpectrumSettings,
   type SstvSettings,
   type SstvState,
   type Stats,
 } from "./protocol";
+import { stepFor } from "./scanner";
 import type { LinkStatus } from "./socket.worker";
 
 /** Display and volume settings, kept in this browser. */
@@ -44,9 +49,15 @@ export interface DisplayPrefs {
   /** The SSTV panel is open. */
   sstvOpen: boolean;
   tab: Tab;
+  /** What to scan next: the id of a band, or "custom" for `scanRange`. */
+  scanBand: string;
+  scanRange: ScanRange;
+  /** How far above the noise a signal has to be, dB; null = the usual. */
+  scanThreshold: number | null;
 }
 
-export type Tab = "receiver" | "aircraft";
+export const TABS = ["receiver", "aircraft", "scanner"] as const;
+export type Tab = (typeof TABS)[number];
 export type RecordChoice = "both" | "iq" | "audio";
 
 const PREFS_KEY = "radiokit.display";
@@ -60,6 +71,9 @@ const DEFAULTS: DisplayPrefs = {
   record: "both",
   sstvOpen: false,
   tab: "receiver",
+  scanBand: "airband",
+  scanRange: { start: 430e6, stop: 440e6, mode: "nbfm", spacing: null },
+  scanThreshold: null,
 };
 
 function loadPrefs(): DisplayPrefs {
@@ -68,7 +82,19 @@ function loadPrefs(): DisplayPrefs {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<DisplayPrefs>;
     if (COLORMAPS.some((c) => c.name === saved.colormap)) prefs.colormap = saved.colormap!;
     if (["both", "iq", "audio"].includes(saved.record!)) prefs.record = saved.record!;
-    if (["receiver", "aircraft"].includes(saved.tab!)) prefs.tab = saved.tab!;
+    if (TABS.includes(saved.tab!)) prefs.tab = saved.tab!;
+    if (typeof saved.scanBand === "string") prefs.scanBand = saved.scanBand;
+    if (Number.isFinite(saved.scanThreshold)) prefs.scanThreshold = saved.scanThreshold!;
+    const range = saved.scanRange;
+    if (
+      range &&
+      Number.isFinite(range.start) &&
+      Number.isFinite(range.stop) &&
+      ["am", "nbfm", "wbfm"].includes(range.mode) &&
+      (range.spacing === null || Number.isFinite(range.spacing))
+    ) {
+      prefs.scanRange = range;
+    }
     if (typeof saved.autoRange === "boolean") prefs.autoRange = saved.autoRange;
     if (typeof saved.sstvOpen === "boolean") prefs.sstvOpen = saved.sstvOpen;
     for (const key of ["floor", "ceiling", "averaging", "volume"] as const) {
@@ -141,6 +167,9 @@ class Radio {
   sstv = $state.raw<SstvState | null>(null);
   passes = $state.raw<PassState | null>(null);
   aircraft = $state.raw<AircraftState | null>(null);
+  scan = $state.raw<ScanState | null>(null);
+  /** Channels that the scanner doesn't show, by frequency. Forgotten when the page is closed. */
+  ignored = $state.raw<readonly number[]>([]);
   /** Received pictures, or why they can't be shown. */
   gallery = $state.raw<Gallery | null>(null);
   galleryError = $state<string | null>(null);
@@ -201,6 +230,8 @@ class Radio {
           this.passes = m;
         } else if (m.type === "aircraft") {
           this.aircraft = m;
+        } else if (m.type === "scan") {
+          this.scan = m;
         } else if (m.type === "meter") {
           this.meter = m;
           if (m.clipped > CLIP_WARNING) this.showClipping();
@@ -315,6 +346,54 @@ class Radio {
   /** Use the radio for voice. That it is wanted elsewhere is what ends tracking. */
   async listenToAirband(): Promise<void> {
     if (this.airband && (await this.applyPreset(this.airband))) this.prefs.tab = "receiver";
+  }
+
+  /** Sweep a band, which retunes the radio. For the band being scanned: change the sensitivity. */
+  startScanning(band: string | ScanRange, threshold_db: number): Promise<boolean> {
+    return this.send({ cmd: "scan", on: true, band, threshold_db });
+  }
+
+  /** Go back to what the radio received before scanning. */
+  stopScanning(): Promise<boolean> {
+    return this.send({ cmd: "scan", on: false });
+  }
+
+  clearScan(): Promise<boolean> {
+    return this.send({ cmd: "scan_clear" });
+  }
+
+  /** Hide a channel in the scanner until the page is closed. */
+  ignore(freq: number): void {
+    this.ignored = [...this.ignored, freq];
+  }
+
+  showAgain(...freqs: number[]): void {
+    this.ignored = this.ignored.filter((f) => !freqs.includes(f));
+  }
+
+  /** Listen to a channel that the scanner has found. Has to be called from a click or key press. */
+  async listenTo(channel: ScanChannel, band: ScanBand): Promise<void> {
+    if (!this.engine) return;
+    const silent = this.audio === "off";
+    await this.play();
+    const noSound = this.notice;
+    const done = await this.send({
+      cmd: "listen",
+      settings: {
+        freq: channel.freq,
+        mode: band.mode,
+        bandwidth_hz: band.bandwidth_hz,
+        squelch_db: null,
+        deemphasis_us: this.engine.receiver.deemphasis_us,
+      },
+    });
+    if (done) {
+      this.notice = noSound;
+      this.chosenStep = stepFor(band);
+      this.prefs.tab = "receiver";
+    } else if (silent) {
+      await this.silence();
+    }
   }
 
   /** Look for SSTV pictures in a recording, in the background. */

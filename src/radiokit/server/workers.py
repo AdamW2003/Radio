@@ -28,6 +28,7 @@ class IqBlock:
         sample_rate: Samples per second.
         epoch: Changes whenever a source is (re)started; streams with different epochs are
             unrelated.
+        muted: Not meant for listening: the radio is scanning.
     """
 
     samples: ComplexArray
@@ -35,6 +36,7 @@ class IqBlock:
     center_freq: float
     sample_rate: float
     epoch: int
+    muted: bool = False
 
     @property
     def end_index(self) -> int:

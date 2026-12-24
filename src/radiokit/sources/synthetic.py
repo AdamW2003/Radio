@@ -31,6 +31,7 @@ __all__ = [
     "AmTone",
     "Emitter",
     "FmTone",
+    "Intermittent",
     "OokPwm",
     "SimulatedAircraft",
     "SstvStation",
@@ -175,6 +176,38 @@ class OokPwm(Emitter):
         on_len = np.where(self._bit_arr[bit_idx], self.long_us, self.short_us) * 1e-6
         on = valid & (within < on_len)
         return on.astype(np.complex128)
+
+
+@dataclass
+class Intermittent(Emitter):
+    """An emitter that transmits now and then, on a fixed schedule.
+
+    It is on for ``on_s`` seconds from ``start_s``, and again every ``period_s``.
+    """
+
+    emitter: Emitter
+    on_s: float
+    period_s: float
+    start_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        self.freq = self.emitter.freq
+        self.power_dbfs = self.emitter.power_dbfs
+        self.bandwidth = self.emitter.bandwidth
+
+    def is_on(self, t: Float64Array) -> np.ndarray:
+        """Whether it transmits at times ``t``."""
+        return np.asarray((t >= self.start_s) & ((t - self.start_s) % self.period_s < self.on_s))
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        return np.asarray(self.emitter.baseband(t) * self.is_on(t))
+
+    def render(self, t: Float64Array, center_freq: float, sample_rate: float) -> np.ndarray:
+        if not self.is_on(t[[0, -1]]).any() and (t[-1] - t[0]) < min(
+            self.on_s, self.period_s - self.on_s
+        ):
+            return np.zeros(t.size, dtype=np.complex128)  # off all the time: save the work
+        return super().render(t, center_freq, sample_rate)
 
 
 class SyntheticSource(SampleSource):
@@ -517,11 +550,30 @@ def _aircraft() -> list[SimulatedAircraft]:
     ]  # fmt: skip
 
 
+def _airband_traffic() -> list[Emitter]:
+    """Invented stations, clear of 121.5 MHz. Each has its own tone, so it can be told by ear."""
+
+    def station(
+        freq: float, tone: float, power: float, on: float, every: float, start: float
+    ) -> Emitter:
+        return Intermittent(AmTone(freq, tone, 0.6, power), on, every, start)
+
+    return [
+        station(119.1e6, 500, -32, on=2.5, every=7, start=1),
+        station(124.2e6, 600, -34, on=3, every=10, start=2),
+        station(124.2e6 + 25e3 / 3, 700, -38, on=4, every=13, start=3),
+        station(129.425e6, 900, -45, on=1.5, every=11, start=4),
+        station(134.975e6, 400, -40, on=5, every=17, start=5),
+    ]
+
+
 def default_scene() -> list[Emitter]:
     """A small virtual RF environment used by ``--simulate`` in the CLI.
 
     * FM broadcast stations (88-108 MHz) carrying chords of audio tones,
     * an AM airband carrier at 121.5 MHz,
+    * five invented airband stations that transmit now and then, two of them on neighboring
+      8.33 kHz channels,
     * an SSTV station at 145.8 MHz that repeats a test card in PD120,
     * an NBFM carrier at 146.52 MHz,
     * an OOK/PWM ISM sensor at 433.92 MHz,
@@ -535,6 +587,7 @@ def default_scene() -> list[Emitter]:
         FmTone(100.1e6, audio_hz=[440.0, 550.0, 660.0], power_dbfs=-18),
         FmTone(104.3e6, audio_hz=[349.2, 440.0, 523.3], power_dbfs=-28),
         AmTone(121.5e6, audio_hz=800.0, mod_index=0.6, power_dbfs=-30),
+        *_airband_traffic(),
         SstvStation(145.8e6, power_dbfs=-30),
         FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),

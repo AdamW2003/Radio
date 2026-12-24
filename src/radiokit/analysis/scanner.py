@@ -12,21 +12,32 @@ The capture's band edges are attenuated by the RTL2832U's filters, which is why
 interpolated over. The kept slices are concatenated into one wide spectrum, and signals are
 detected against each slice's own noise floor, which tolerates the gain varying across
 the band.
+
+The work for one slice is in :func:`scan_slice` and :func:`find_signals`, which the browser
+interface uses too, on blocks from a running stream.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from radiokit.analysis.detection import DetectedSignal, detect_signals, suppress_dc
 from radiokit.dsp.spectrum import psd
-from radiokit.dsp.types import Float64Array
+from radiokit.dsp.types import ComplexArray, Float64Array
 from radiokit.sources.base import TunableSource
 
-__all__ = ["ScanResult", "scan", "scan_centers"]
+__all__ = [
+    "ScanResult",
+    "ScanSlice",
+    "find_signals",
+    "scan",
+    "scan_centers",
+    "scan_slice",
+    "stitch",
+]
 
 
 @dataclass
@@ -53,6 +64,71 @@ def scan_centers(start: float, stop: float, step: float) -> list[float]:
         raise ValueError("step must be positive")
     n = int(np.ceil((stop - start) / step - 1e-9))
     return [start + step / 2 + k * step for k in range(n)]
+
+
+@dataclass(frozen=True)
+class ScanSlice:
+    """Part of a band: bin frequencies (Hz), their levels, and the noise floor there (dBFS)."""
+
+    freqs: Float64Array
+    power_db: Float64Array
+    noise_floor_db: Float64Array
+
+
+def scan_slice(
+    x: ComplexArray,
+    center: float,
+    sample_rate: float,
+    low: float,
+    high: float,
+    *,
+    nfft: int,
+    overlap: float = 0.0,
+    dc_bins: int = 2,
+    floor_percentile: float = 50.0,
+) -> ScanSlice:
+    """The spectrum of one slice, without the DC spike and the edges of the capture.
+
+    Args:
+        x: Samples received at ``center``.
+        center: Tuning frequency, Hz.
+        sample_rate: Samples per second.
+        low, high: What to keep, as offsets from ``center`` (Hz).
+        nfft: FFT size (resolution = ``sample_rate / nfft``).
+        overlap: Overlap of the averaged FFT frames.
+        dc_bins: Bins either side of the center to interpolate over.
+        floor_percentile: The level that this share of the bins stays below is taken as the
+            noise floor. Less than 50 suits bands that are more than half full.
+    """
+    spec = psd(x, sample_rate, nfft=nfft, overlap=overlap)
+    p = suppress_dc(spec.power_db, dc_bins)
+    off = spec.offsets
+    keep = (off >= low) & (off < high)
+    p = p[keep]
+    floor = np.median(p) if floor_percentile == 50 else np.percentile(p, floor_percentile)
+    return ScanSlice(center + off[keep], p, np.full(p.size, floor))
+
+
+def stitch(slices: Sequence[ScanSlice], start: float, stop: float) -> ScanSlice:
+    """Join adjacent slices and cut the result to ``[start, stop]``."""
+    freqs = np.concatenate([s.freqs for s in slices])
+    power = np.concatenate([s.power_db for s in slices])
+    floor = np.concatenate([s.noise_floor_db for s in slices])
+    inside = (freqs >= start) & (freqs <= stop)
+    return ScanSlice(freqs[inside], power[inside], floor[inside])
+
+
+def find_signals(
+    part: ScanSlice, *, threshold_db: float, merge_gap_hz: float
+) -> list[DetectedSignal]:
+    """Signals more than ``threshold_db`` above the noise floor of ``part``."""
+    return detect_signals(
+        part.freqs,
+        part.power_db,
+        threshold_db=threshold_db,
+        noise_floor_db=part.noise_floor_db,
+        merge_gap_hz=merge_gap_hz,
+    )
 
 
 def scan(
@@ -90,30 +166,25 @@ def scan(
     notes: list[str] = []
     if step > 0.9 * fs:
         notes.append("step > 90% of the sample rate: slice edges include filter roll-off")
-    f_parts: list[Float64Array] = []
-    p_parts: list[Float64Array] = []
-    floor_parts: list[Float64Array] = []
+    slices: list[ScanSlice] = []
     num_samples = nfft * averages
     for i, fc in enumerate(centers):
         if progress is not None:
             progress(i, len(centers), fc)
         source.tune(fc)
         x = source.capture(num_samples)
-        spec = psd(x, fs, nfft=nfft, overlap=0.0)
-        p = suppress_dc(spec.power_db, dc_bins)
-        off = spec.offsets
-        keep = (off >= -step / 2) & (off < step / 2)
-        f_parts.append(fc + off[keep])
-        p_parts.append(p[keep])
-        floor_parts.append(np.full(int(keep.sum()), np.median(p[keep])))
-    freqs = np.concatenate(f_parts)
-    power = np.concatenate(p_parts)
-    floor = np.concatenate(floor_parts)
-    inside = (freqs >= start) & (freqs <= stop)
-    freqs, power, floor = freqs[inside], power[inside], floor[inside]
-    signals = detect_signals(
-        freqs, power, threshold_db=threshold_db, noise_floor_db=floor, merge_gap_hz=merge_gap_hz
-    )
+        slices.append(scan_slice(x, fc, fs, -step / 2, step / 2, nfft=nfft, dc_bins=dc_bins))
+    band = stitch(slices, start, stop)
+    signals = find_signals(band, threshold_db=threshold_db, merge_gap_hz=merge_gap_hz)
     return ScanResult(
-        freqs, power, floor, signals, centers, fs / nfft, threshold_db, start, stop, notes
+        band.freqs,
+        band.power_db,
+        band.noise_floor_db,
+        signals,
+        centers,
+        fs / nfft,
+        threshold_db,
+        start,
+        stop,
+        notes,
     )

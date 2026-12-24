@@ -19,9 +19,12 @@ from radiokit.server.config import SourceConfig
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
+from radiokit.server.scan import ScanService
+from radiokit.server.scanplan import BANDS
 from radiokit.sources.file import read_recording_info
 from radiokit.sources.rtlsdr import RtlSdrSource
 from test_server_engine import Recorder, decode, wait_for
+from test_server_scan import ScanRecorder
 
 pytestmark = pytest.mark.hardware
 
@@ -174,6 +177,30 @@ def test_a_refused_setting_does_not_stop_reception(engine: Engine, out: Recorder
         engine._submit(lambda: engine._adjust(impossible)).result(15)
     time.sleep(1)
     healthy(out)
+
+
+def test_scanning_and_back(tmp_path: Path) -> None:
+    out = ScanRecorder()
+    service = ScanService(out)
+    engine = Engine(out, library=RecordingLibrary(tmp_path / "recordings"), scanner=service)
+    engine.launch()
+    try:
+        engine.start(CONFIG, RECEIVER).result(15)
+        engine.start_scanning(BANDS["airband"], 10).result(15)
+        wait_for(lambda: service.state()["looks"] >= 5, 15)
+        state = service.state()
+        assert state["revisit_s"] < 2
+        assert state["problem"] is None
+        assert None not in state["spectrum"]["level"]
+        assert out.stats[-1]["dropped_samples"] == 0
+        assert out.states[-1]["tuner"]["bias_tee"] is False
+        engine.stop_scanning().result(15)
+        source = out.states[-1]["source"]
+        assert (source["center_freq"], source["gain"]) == (CONFIG.center_freq, CONFIG.gain)
+        wait_for(lambda: len(out.rows) > 5)
+        healthy(out)
+    finally:
+        engine.close()
 
 
 def test_the_dongle_is_free_after_closing(out: Recorder, tmp_path: Path) -> None:

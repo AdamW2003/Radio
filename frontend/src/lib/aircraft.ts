@@ -1,5 +1,6 @@
 /** The table of aircraft: order and wording. */
 
+import { holdOrder } from "./order";
 import type { Aircraft } from "./protocol";
 
 export const UNKNOWN = "–";
@@ -25,11 +26,7 @@ export function orderRows(
   hold: boolean,
 ): string[] {
   const sorted = [...aircraft].sort(compareAircraft).map((a) => a.icao);
-  if (!hold) return sorted;
-  const present = new Set(sorted);
-  const kept = previous.filter((icao) => present.has(icao));
-  const known = new Set(kept);
-  return [...kept, ...sorted.filter((icao) => !known.has(icao))];
+  return hold ? holdOrder(previous, sorted) : sorted;
 }
 
 const whole = (n: number | null): string => (n === null ? UNKNOWN : String(Math.round(n)));

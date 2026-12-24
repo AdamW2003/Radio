@@ -147,6 +147,41 @@ altitude and speed. Changing tabs never changes what the radio does.
 - An IQ recording made at 1090 MHz with exactly 2 MS/s shows its aircraft when it is played.
 - On the command line: `radio decode adsb --preset adsb_1090`, with `--json` for all fields.
 
+### Scanner
+
+The **Scanner** tab sweeps a band, lists the frequencies in use, and counts how often each was heard. Opening it changes nothing.
+
+- **Start scanning** retunes the radio several times a second. Audio is silent, and the waterfall stands still. **Stop scanning** goes back
+  to the source, frequency, mode, gain and running state from before. Going back and forth between scanning and aircraft tracking doesn't lose
+  them. After **Listen**, *Resume* and *Stop* lead back to the frequency listened to.
+- Using the radio for anything else ends scanning. Changing gain or correction doesn't. Scanning isn't possible during a recording or
+  while one is played. During an automatically recorded pass it is *Paused*.
+- **Bands.** Each detection counts for the nearest channel:
+
+  | Band | MHz | Channels every | Mode |
+  |---|---|---|---|
+  | Airband | 118–137 | 8.33 kHz | AM |
+  | FM broadcast | 87.5–108 | 100 kHz | WBFM |
+  | 2 m amateur | 144–148 | 12.5 kHz | NBFM |
+  | Marine VHF | 156–162.05 | 25 kHz, from 156.025 | NBFM |
+  | PMR446 | 446.0–446.2 | 12.5 kHz, from 446.00625 | NBFM |
+  | Custom | up to 60 MHz wide, within 24–1766 | chosen, from the start of the range | AM, NBFM, WBFM |
+
+  In the airband the frequency to tune to is shown. The names of 8.33 kHz channels differ: "118.010" is on 118.0083 MHz. In the Americas, 2 m
+  repeaters are 15 or 20 kHz apart, so the frequency shown can be up to about 6 kHz off; use a custom range with that spacing.
+- **Heard** is a number of looks. A look takes 0.05 s, and the status line says how often each frequency gets one, as measured. A band narrower
+  than about 2 MHz, such as PMR446, is watched all the time. *Always on* means heard in at least 95% of 20 looks or more.
+- **Sensitivity** is how far a signal must rise above the noise around it: 10 dB unless changed. That gave no false signals on simulated noise.
+  Real interference is another matter: strong signals nearby, computers and the dongle itself make signals of their own.
+- **Gain.** Yours is used if you set one. Automatic gain is replaced by 29.7 dB (19.7 for FM broadcast) while scanning: it needs time
+  to settle and would make levels incomparable. If *Signal is clipping* appears, lower it: overload invents signals.
+- **The graph** shows the latest level, the strongest so far, and a mark for each frequency found: filled if heard in the latest look.
+  Pointing at a mark highlights the row, and the other way around. A click keeps it, **Esc** lets go.
+- **The table** is sorted by how often or by frequency, and stays in order while you point at it. The 200 frequencies heard most are kept.
+- **Clear results** starts counting again. Scanning another band starts a new list. **Ignore** hides a frequency until the page is closed.
+- Results are only kept in memory, never in logs or files, and are gone when `radio ui` ends.
+- Nothing says who is transmitting. What may be received differs by country: see the legal note in the [README](../README.md).
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
@@ -174,6 +209,8 @@ flowchart LR
     TV --> HUB
     ENG -->|"bounded queue"| AIR["Aircraft thread<br/>PPM → messages → tracks"]
     AIR --> HUB
+    ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
+    SCN --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
     SPEC --> HUB["Hub"]
     AUD --> HUB
@@ -193,6 +230,12 @@ flowchart LR
   length, so a gap costs the lines it falls in and nothing after them.
 - **Aircraft messages must be right.** Only messages whose 24-bit checksum fits are used; none are repaired. A
   position that would need an impossible speed is dropped. At most 300 aircraft are kept, and browsers get one picture per second.
+- **Scanning never uses samples from before a retune.** Blocks labelled with the old frequency are ignored, and so are the first 25 ms after the
+  new one appears: with a dongle (R820T) the samples were right 3 ms after tuning at the latest, in 120 retunes. A look that lost
+  samples is repeated, and one that was skipped in the queue isn't counted.
+- **Slices of a band overlap, channels don't.** Each channel belongs to one slice, so what is received twice counts once. The spike in the
+  middle of a slice falls between two channels. The parts shared with `radio scan` are in `radiokit/analysis/scanner.py`, bands and slices in
+  `server/scanplan.py`, and the counting in `server/scan.py`.
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the

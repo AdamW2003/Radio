@@ -208,6 +208,85 @@ export interface AircraftState {
   aircraft: Aircraft[];
 }
 
+export type ScanMode = "am" | "nbfm" | "wbfm";
+
+/** A band to scan. Frequencies in Hz. */
+export interface ScanBand {
+  /** "custom" for a range of the user's choice. */
+  id: string;
+  name: string;
+  start: number;
+  stop: number;
+  /** The first channel; the others follow every `spacing`. */
+  first: number;
+  spacing: number;
+  /** How to listen to it. */
+  mode: ScanMode;
+  bandwidth_hz: number;
+}
+
+export interface ScanRange {
+  start: number;
+  stop: number;
+  mode: ScanMode;
+  /** null = the usual one of the mode. */
+  spacing: number | null;
+}
+
+/** What the scanner offers. */
+export interface ScanOptions {
+  bands: ScanBand[];
+  custom: { min: number; max: number; max_width: number; spacings: Record<ScanMode, number[]> };
+  threshold_db: [number, number];
+  default_threshold_db: number;
+}
+
+/** A channel that was heard at least once. Times are seconds since 1970, levels dBFS. */
+export interface ScanChannel {
+  freq: number;
+  looks: number;
+  /** In this many of the looks. */
+  heard: number;
+  level_db: number;
+  max_db: number;
+  first_heard: number;
+  last_heard: number;
+  /** Heard in the latest look. */
+  active: boolean;
+  /** Heard in nearly every look. */
+  always_on: boolean;
+}
+
+export interface ScanState {
+  type: "scan";
+  status: "scanning" | "paused" | "stopped";
+  /** Why scanning ended by itself while the radio goes on. */
+  problem: string | null;
+  threshold_db: number;
+  /** Of the latest look. */
+  time: number | null;
+  /** What the results are of; null if there are none. */
+  band: ScanBand | null;
+  source: SourceKind | null;
+  /** Watched all the time, because it is narrow enough. */
+  continuous: boolean;
+  /** Complete sweeps. */
+  looks: number;
+  look_s: number | null;
+  /** Measured time from one look at a frequency to the next. */
+  revisit_s: number | null;
+  /** Levels at evenly spaced frequencies from `low` to `high`; null = not received yet. */
+  spectrum: {
+    low: number;
+    high: number;
+    level: (number | null)[];
+    max: (number | null)[];
+  } | null;
+  channels: ScanChannel[];
+  /** There were too many channels; those heard least are missing. */
+  dropped: boolean;
+}
+
 /** A picture in the gallery, from GET /api/sstv. */
 export interface Picture {
   id: string;
@@ -237,11 +316,14 @@ export interface Hello {
   sample_rates: { rate: number; reliable: boolean }[];
   fft_sizes: number[];
   rows_per_s: [number, number];
+  scan: ScanOptions;
 }
 
 export interface EngineState {
   type: "state";
   running: boolean;
+  /** While scanning, `source` and `receiver` are what the radio goes back to. */
+  scanning: boolean;
   source: SourceConfig;
   receiver: ReceiverSettings & { bandwidth_hz: number };
   tuner: Tuner | null;
@@ -322,6 +404,7 @@ export type ServerMessage =
   | SstvState
   | PassState
   | AircraftState
+  | ScanState
   | Stats
   | Meter
   | Reply;
@@ -339,6 +422,10 @@ export type Request =
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
   | { cmd: "track"; on: boolean }
+  | { cmd: "scan"; on: true; band: string | ScanRange; threshold_db: number }
+  | { cmd: "scan"; on: false }
+  | { cmd: "scan_clear" }
+  | { cmd: "listen"; settings: ReceiverSettings }
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
   | { cmd: "sstv_cancel" }

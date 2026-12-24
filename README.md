@@ -60,7 +60,8 @@ once. It has the commands, the expected results, and what has been confirmed so 
 
 **No dongle?** Every live command accepts `--simulate`, which uses a virtual radio with FM
 stations at 88.5, 94.9, 99.5, 100.1 and 104.3 MHz, AM airband at 121.5 MHz, NBFM at
-146.52 MHz, an SSTV station that repeats a test card at 145.8 MHz, an OOK sensor at 433.92 MHz
+146.52 MHz, five more airband stations that transmit now and then (119.1, 124.2, 124.2083, 129.425 and
+134.975 MHz), an SSTV station that repeats a test card at 145.8 MHz, an OOK sensor at 433.92 MHz
 and a CW carrier at 7.1 MHz. The bundled recordings
 in [`data/samples/`](data/samples) work with every file-based command:
 
@@ -121,7 +122,7 @@ Only one program can use the dongle at a time, so close other SDR programs first
 
 ### The screen
 
-- **Top bar:** the tabs *Receiver* and [*Aircraft*](#aircraft), frequency, tuning step, mode, Play, volume, Record,
+- **Top bar:** the tabs *Receiver* and [*Aircraft*](#aircraft) and [*Scanner*](#scanner), frequency, tuning step, mode, Play, volume, Record,
   Recordings and SSTV.
 - **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
 - **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
@@ -230,6 +231,26 @@ and usually silent. Nothing in a voice transmission tells which aircraft on the 
 
 The map is rough, works offline and isn't meant for navigation.
 
+### Scanner
+
+The **Scanner** tab sweeps a band and lists the frequencies on which it heard something, and how often.
+
+1. Open **Scanner** and choose a **Band**: airband, FM broadcast, the 2 m amateur band, marine VHF, PMR446 or a range of your
+   own, up to 60 MHz wide.
+2. Press **Start scanning**. This retunes the radio, again and again, so there is no sound meanwhile. **Stop scanning** goes back
+   to what you were receiving.
+3. Press **Listen** next to a frequency to hear it. **Resume scanning** then goes on with the same list; stopping after that goes
+   back to the frequency you listened to.
+
+**What it can't tell:** it looks at each frequency for a twentieth of a second, about once a second, and misses short
+transmissions. *12 of 80 looks* means exactly that, not 15% of the time, and a frequency that isn't listed may still be in use.
+*Always on* is often a broadcast, a beacon or interference made by the dongle itself. The scanner doesn't know who is transmitting.
+
+**Too many entries?** If *Signal is clipping* appears, lower the gain first: overload invents signals. Then move **Sensitivity**
+to the right. **Ignore** hides an entry until you close the page.
+
+What you may listen to depends on where you live: see the [legal note](#radiokit) at the top.
+
 ### Shortcuts
 
 | Key | Action | Key | Action |
@@ -243,7 +264,8 @@ The map is rough, works offline and isn't meant for navigation.
 | ? | Show this list | | |
 
 In the **Aircraft** tab, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows all aircraft, **Esc** lets go of the
-highlighted one, and the arrow keys move the map when it has the focus. The other keys do nothing there.
+highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner** tab, Space, M, R, ? and Esc work the
+same way. The other keys do nothing in these tabs.
 
 ### Where your files are
 
@@ -265,6 +287,7 @@ highlighted one, and the arrow keys move the map when it has the focus. The othe
 | *Signal is clipping* | Lower the gain |
 | Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
 | *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.9 cm. Wait a minute |
+| *Nothing heard yet* (Scanner) | Try *FM broadcast* first: it is always busy. Then check the antenna, and move *Sensitivity* to the left |
 | No sound | Press **Play**; check **Mute**, the volume, and that squelch isn't *closed* |
 | *Dropped samples* or *Behind* | Choose a lower sample rate, use another USB port, close heavy programs |
 | *Audio dropouts* | Close heavy programs. On a laptop, plug in the charger |
@@ -292,7 +315,7 @@ More detail and how it works inside: [docs/ui.md](docs/ui.md).
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
 | `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), or `adsb` |
 | `radio decoders` | List decoders and their options |
-| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft map and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
+| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft map, scanner and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -403,7 +426,7 @@ src/radiokit/
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml
   cli/        `radio` (typer)
-  server/     `radio ui`: engine, recorder, SSTV, passes, aircraft, WebSocket protocol, web server
+  server/     `radio ui`: engine, recorder, SSTV, passes, aircraft, scanner, WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
   pipeline.py run_pipeline, DemodSink, DecoderSink
@@ -464,6 +487,9 @@ CelesTrak; the passes have not been compared with observations.
 ADS-B decoding has been checked against published messages and, for a few minutes, with a dongle: aircraft appeared in the
 command line and in the browser. Their positions have not been compared with another source.
 
+The scanner in the browser has run for a few minutes with a dongle: a sweep of the airband took 1.2 seconds, and the
+strong FM station at 104.8 MHz appeared where it belongs. The rest of what it listed has not been compared with another source.
+
 [docs/dongle-checklist.md](docs/dongle-checklist.md) lists every open point with commands and
 expected results. `make test-hardware` runs the automatic part with the dongle attached.
 
@@ -476,7 +502,7 @@ Deliberately out of scope for the foundation:
   LRPT** (QPSK; NOAA APT ended in 2025), device-specific ISM protocols (or bridge to `rtl_433`)
 - Adaptive resampling to lock audio to the sound card clock on long `listen` sessions (the
   browser interface already does this)
-- A frequency-hopping **scanner that stops on activity**
+- Scanning that **stops on activity**, or records it by itself
 - `rtl_tcp` network source; multi-dongle coherent capture
 - SigMF archives (`.sigmf` tar) and multi-capture recordings with retuning
 - More SSTV modes (Scottie, Martin), and Doppler correction for recorded passes
