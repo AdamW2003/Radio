@@ -147,7 +147,8 @@
         <input
           class="num"
           type="text"
-          value={engine ? formatFreqInput(engine.source.center_freq) : ""}
+          value={engine && !engine.scanning ? formatFreqInput(engine.source.center_freq) : ""}
+          placeholder={engine?.scanning ? "scanning" : ""}
           disabled={!ready || locked !== null}
           onchange={changeCenter}
         />

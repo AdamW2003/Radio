@@ -32,6 +32,11 @@
     ["Esc", "Let go of it"],
     ["Space, M, R, ?", "As in the Receiver tab"],
   ];
+  const SCANNER_KEYS: [string, string][] = [
+    ["Click", "Keep a channel highlighted; again to let go"],
+    ["Esc", "Let go of it"],
+    ["Space, M, R, ?", "As in the Receiver tab"],
+  ];
 </script>
 
 {#snippet list(keys: [string, string][])}
@@ -61,6 +66,23 @@
         long. Not every aircraft sends its position.
       </p>
     </div>
+    <div>
+      <h3>Scanner tab</h3>
+      {@render list(SCANNER_KEYS)}
+      <p>
+        <b>Start scanning</b> takes the radio through a band and lists the frequencies in use.
+        <b>Listen</b> stops that and plays one of them. <b>Stop scanning</b> goes back to what you were
+        receiving.
+      </p>
+      <p>
+        “12 of 80 looks” means that the radio looked 80 times, briefly, and heard something 12 times. It
+        misses short transmissions, so “not heard” doesn't mean unused.
+      </p>
+      <p>
+        “Always on” is often a broadcast, a beacon or interference made by the dongle itself. False
+        signals? Lower the gain in the Receiver tab, or move the sensitivity up.
+      </p>
+    </div>
   </div>
   <form method="dialog"><button>Close</button></form>
 </dialog>
@@ -68,11 +90,11 @@
 <style>
   .columns {
     display: flex;
-    gap: 36px;
+    gap: 28px;
   }
 
   .columns > div {
-    max-width: 44ch;
+    max-width: 40ch;
   }
 
   h3 {

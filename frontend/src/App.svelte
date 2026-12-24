@@ -7,12 +7,13 @@
   import PlaybackBar from "./components/PlaybackBar.svelte";
   import RecordingBar from "./components/RecordingBar.svelte";
   import Recordings from "./components/Recordings.svelte";
+  import ScannerTab from "./components/ScannerTab.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
-  import { highlight } from "./lib/highlight.svelte";
-  import { radio } from "./lib/radio.svelte";
+  import { channelHighlight, highlight } from "./lib/highlight.svelte";
+  import { radio, type Tab } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
   let panel = $state<WaterfallPanel>();
@@ -71,11 +72,10 @@
       "0": () => aircraft?.reset(),
       Escape: () => highlight.clear(),
     };
+    const list = { Escape: () => channelHighlight.clear() };
     // Only what can be seen reacts.
-    const keys: Record<string, () => void> = {
-      ...common,
-      ...(radio.prefs.tab === "receiver" ? receiver : map),
-    };
+    const shown: Record<Tab, Record<string, () => void>> = { receiver, aircraft: map, scanner: list };
+    const keys: Record<string, () => void> = { ...common, ...shown[radio.prefs.tab] };
     const action = keys[e.key];
     if (action) {
       e.preventDefault();
@@ -112,6 +112,15 @@
   >
     {#if radio.prefs.tab === "aircraft"}<AircraftTab bind:this={aircraft} />{/if}
   </div>
+  <div
+    class="scanner"
+    role="tabpanel"
+    id="view-scanner"
+    aria-labelledby="tab-scanner"
+    hidden={radio.prefs.tab !== "scanner"}
+  >
+    {#if radio.prefs.tab === "scanner"}<ScannerTab />{/if}
+  </div>
 </div>
 <Help bind:this={help} />
 <Recordings bind:this={recordings} onpictures={() => gallery?.open()} />
@@ -126,6 +135,7 @@
 
   .receiver,
   .aircraft,
+  .scanner,
   .column {
     display: flex;
     flex: 1;
@@ -134,6 +144,7 @@
   }
 
   .aircraft,
+  .scanner,
   .column {
     flex-direction: column;
   }

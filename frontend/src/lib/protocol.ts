@@ -208,6 +208,76 @@ export interface AircraftState {
   aircraft: Aircraft[];
 }
 
+export type ScanMode = "am" | "nbfm" | "wbfm";
+export type BandId = "airband" | "fm" | "2m" | "marine" | "pmr446" | "custom";
+
+/** What to scan. The range and mode go with the band "custom" only. */
+export interface ScanSettings {
+  band: BandId;
+  /** Signals this far above the noise count. */
+  threshold_db: number;
+  start_hz?: number;
+  stop_hz?: number;
+  mode?: ScanMode;
+}
+
+/** What the scanner offers. */
+export interface ScannerOptions {
+  bands: { id: BandId; label: string; start_hz: number; stop_hz: number; mode: ScanMode }[];
+  custom: { lowest_hz: number; highest_hz: number; min_width_hz: number; max_width_hz: number };
+  /** Lowest and highest. */
+  threshold_db: [number, number];
+}
+
+export interface ScanBand {
+  id: BandId;
+  label: string;
+  start_hz: number;
+  stop_hz: number;
+  mode: ScanMode;
+  bandwidth_hz: number;
+  /** Tuning step that suits it. */
+  step_hz: number;
+  /** It fits into one look, so it is watched without a pause. */
+  continuous: boolean;
+}
+
+/** A channel on which something was heard. */
+export interface ScanChannel {
+  /** What to tune to, Hz. */
+  freq: number;
+  /** How often it was looked at, and heard. What happened between the looks is unknown. */
+  looks: number;
+  heard: number;
+  level_db: number;
+  peak_db: number;
+  /** Seconds from when it was first and last heard to the time of the results. */
+  first_s: number;
+  last_s: number;
+  /** Heard in the latest look. */
+  active: boolean;
+  /** Heard in nearly every look. */
+  always: boolean;
+}
+
+export interface ScanState {
+  type: "scan";
+  status: "scanning" | "paused" | "stopped";
+  /** Why scanning ended by itself. */
+  problem: string | null;
+  source: SourceKind | null;
+  threshold_db: number;
+  /** When the results were right, in seconds since 1970. */
+  time: number | null;
+  /** Measured seconds from one look at a frequency to the next. */
+  interval_s: number | null;
+  looks: number;
+  band: ScanBand | null;
+  channels: ScanChannel[];
+  /** Levels in dBFS at equal steps over the band; null where it hasn't been seen yet. */
+  spectrum: { now: (number | null)[]; peak: (number | null)[] } | null;
+}
+
 /** A picture in the gallery, from GET /api/sstv. */
 export interface Picture {
   id: string;
@@ -236,12 +306,15 @@ export interface Hello {
   sstv_modes: { name: SstvMode; label: string }[];
   sample_rates: { rate: number; reliable: boolean }[];
   fft_sizes: number[];
+  scanner: ScannerOptions;
   rows_per_s: [number, number];
 }
 
 export interface EngineState {
   type: "state";
   running: boolean;
+  /** It scans a band. The settings below are those that it goes back to. */
+  scanning: boolean;
   source: SourceConfig;
   receiver: ReceiverSettings & { bandwidth_hz: number };
   tuner: Tuner | null;
@@ -322,6 +395,7 @@ export type ServerMessage =
   | SstvState
   | PassState
   | AircraftState
+  | ScanState
   | Stats
   | Meter
   | Reply;
@@ -339,6 +413,9 @@ export type Request =
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
   | { cmd: "track"; on: boolean }
+  | { cmd: "scan"; settings: ScanSettings | null }
+  | { cmd: "scan_listen"; freq: number }
+  | { cmd: "scan_clear" }
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
   | { cmd: "sstv_cancel" }

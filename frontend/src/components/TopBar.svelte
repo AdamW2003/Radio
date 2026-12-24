@@ -18,6 +18,7 @@
   const TABS: { id: Tab; label: string }[] = [
     { id: "receiver", label: "Receiver" },
     { id: "aircraft", label: "Aircraft" },
+    { id: "scanner", label: "Scanner" },
   ];
 
   let input = $state<HTMLInputElement>();
@@ -72,6 +73,7 @@
     const p = radio.player;
     if (radio.audio !== "on" || !p) return "";
     if (!radio.engine?.running) return "Radio stopped";
+    if (radio.engine.scanning) return "Scanning";
     return p.playing ? `Buffer ${Math.round(p.level * 1000)} ms` : "Buffering";
   });
 </script>
@@ -362,5 +364,26 @@
   .recording .symbol {
     border-radius: 1px;
     background: #fff;
+  }
+
+  /* Room for everything in a window 1280 px wide, also while audio plays. */
+  @media (max-width: 1400px) {
+    header {
+      gap: 6px;
+    }
+
+    .tabs button {
+      padding: 0 7px;
+    }
+
+    form,
+    .group,
+    .audio {
+      gap: 4px;
+    }
+
+    .volume {
+      width: 80px;
+    }
   }
 </style>

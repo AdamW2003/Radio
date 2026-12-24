@@ -213,7 +213,7 @@
   }
 
   function placeChannel() {
-    const c = radio.engine?.running ? channelOnScreen() : null;
+    const c = radio.engine?.running && !radio.engine.scanning ? channelOnScreen() : null;
     channel.hidden = carrier.hidden = c === null;
     if (!c) return;
     channel.style.transform = `translateX(${c.lo}px)`;
@@ -389,6 +389,16 @@
       The waterfall needs WebGL2, which this browser doesn't provide. Turn on hardware acceleration
       or try another browser. ({unsupported})
     </p>
+  {:else if radio.link === "open" && radio.engine?.scanning}
+    <div class="message" data-testid="scanning-note">
+      <p>
+        The radio is scanning{radio.scan?.band ? `: ${radio.scan.band.label}` : ""}, so there is nothing to
+        see or hear here. Tuning to something ends that.
+      </p>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={() => radio.stopScanning()}>
+        Stop scanning
+      </button>
+    </div>
   {:else if radio.link === "open" && radio.engine && !radio.engine.running && !radio.engine.error}
     <p class="message">
       {radio.locked === "playback"
@@ -509,6 +519,10 @@
     border: 1px solid var(--line);
     border-radius: 4px;
     text-align: center;
+  }
+
+  .message p {
+    margin: 0 0 8px;
   }
 
   footer {

@@ -24,6 +24,7 @@
   const status = $derived.by(() => {
     if (!sstv?.on) return "Off";
     if (!radio.engine?.running) return "Waiting for the radio to start";
+    if (radio.engine.scanning) return "Waiting: the radio is scanning a band";
     if (radio.engine.playback?.paused) return "Playback is paused";
     if (!inBand) return `${formatMHz(sstv.freq, 1000)} MHz is outside the received band`;
     if (!image) return "Waiting for a picture";

@@ -1,5 +1,6 @@
 /** The table of aircraft: order and wording. */
 
+import { keepOrder } from "./order";
 import type { Aircraft } from "./protocol";
 
 export const UNKNOWN = "–";
@@ -15,21 +16,14 @@ export function compareAircraft(a: Aircraft, b: Aircraft): number {
   return x === y ? (a.icao < b.icao ? -1 : 1) : x < y ? -1 : 1;
 }
 
-/**
- * Addresses in the order to show. While `hold` is set, because someone is pointing at a row,
- * rows stay where they are; new ones are added below.
- */
+/** Addresses in the order to show; see {@link keepOrder}. */
 export function orderRows(
   previous: readonly string[],
   aircraft: readonly Aircraft[],
   hold: boolean,
 ): string[] {
   const sorted = [...aircraft].sort(compareAircraft).map((a) => a.icao);
-  if (!hold) return sorted;
-  const present = new Set(sorted);
-  const kept = previous.filter((icao) => present.has(icao));
-  const known = new Set(kept);
-  return [...kept, ...sorted.filter((icao) => !known.has(icao))];
+  return keepOrder(previous, sorted, hold);
 }
 
 const whole = (n: number | null): string => (n === null ? UNKNOWN : String(Math.round(n)));
