@@ -9,13 +9,21 @@ floor, and the occupied bandwidth (the region's width).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
+from numpy.typing import NDArray
 
 from radiokit.dsp.spectrum import Spectrum
 from radiokit.dsp.types import Float64Array
 
-__all__ = ["DetectedSignal", "detect_signals", "suppress_dc"]
+__all__ = [
+    "DetectedSignal",
+    "Transmission",
+    "detect_signals",
+    "find_transmissions",
+    "suppress_dc",
+]
 
 
 @dataclass(frozen=True)
@@ -129,3 +137,86 @@ def detect_signals(
             )
         )
     return out
+
+
+@dataclass(frozen=True)
+class Transmission:
+    """A signal in a band with channels.
+
+    Attributes:
+        freq_hz: Where its power is centered. That is the carrier of AM and, averaged over some
+            syllables, also of FM, whose strongest bin can be anywhere in the channel.
+        peak_db: Level of its strongest bin.
+    """
+
+    freq_hz: float
+    peak_db: float
+
+
+def find_transmissions(
+    freqs: Float64Array,
+    power_db: Float64Array,
+    noise_floor_db: float,
+    *,
+    threshold_db: float,
+    merge_gap_hz: float,
+    spacing_hz: float,
+) -> list[Transmission]:
+    """Detect signals and tell neighbors in a band with channels apart.
+
+    :func:`detect_signals` reports neighboring channels in use at the same time as one wide
+    signal, and the outer parts of a strong one as signals of their own. Here, a wide region is cut
+    where the power, smoothed over most of a channel, has a dip, and what is closer to something
+    stronger than another channel could be is left out.
+
+    Returns:
+        Transmissions, strongest first.
+    """
+    found = detect_signals(
+        freqs,
+        power_db,
+        threshold_db=threshold_db,
+        noise_floor_db=noise_floor_db,
+        merge_gap_hz=merge_gap_hz,
+    )
+    if not found:
+        return []
+    bin_hz = float(np.median(np.diff(freqs)))
+    excess = np.maximum(10 ** (power_db / 10) - 10 ** (noise_floor_db / 10), 0.0)
+    parts: list[Transmission] = []
+    for s in found:
+        first, last = (int(i) for i in np.searchsorted(freqs, (s.lower_hz, s.upper_hz)))
+        cuts = [first, last]
+        if s.bandwidth_hz > 1.5 * spacing_hz:
+            cuts[1:1] = (first + _valleys(excess[first:last], spacing_hz / bin_hz)).tolist()
+        for a, b in pairwise(cuts):
+            weight = excess[a:b]
+            center = float(np.sum(freqs[a:b] * weight) / np.sum(weight))
+            parts.append(Transmission(center, float(np.max(power_db[a:b]))))
+    parts.sort(key=lambda t: -t.peak_db)
+    out: list[Transmission] = []
+    for t in parts:
+        if all(abs(t.freq_hz - other.freq_hz) >= 0.75 * spacing_hz for other in out):
+            out.append(t)
+    return out
+
+
+def _valleys(power: Float64Array, spacing: float) -> NDArray[np.intp]:
+    """Where to cut a region into transmissions about ``spacing`` bins or more apart."""
+    smooth = np.convolve(power, np.ones(max(1, round(0.6 * spacing))), "same")
+    padded = np.concatenate([[-np.inf], smooth, [-np.inf]])
+    tops = np.flatnonzero((padded[1:-1] >= padded[:-2]) & (padded[1:-1] > padded[2:]))
+    chosen: list[int] = []
+    for k in tops[np.argsort(-smooth[tops])]:
+        # Separate only if there is a dip of 3 dB on the way to every stronger one.
+        if all(
+            abs(k - c) >= 0.75 * spacing
+            and np.min(smooth[min(k, c) : max(k, c) + 1]) <= 0.5 * smooth[k]
+            for c in chosen
+        ):
+            chosen.append(int(k))
+    chosen.sort()
+    return np.array(
+        [a + int(np.argmin(smooth[a : b + 1])) for a, b in pairwise(chosen)],
+        dtype=np.intp,
+    )

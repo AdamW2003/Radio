@@ -9,7 +9,15 @@ import numpy as np
 import pytest
 
 from conftest import SAMPLES_DIR
-from radiokit.analysis import analyze_source, detect_signals, scan, scan_centers, suppress_dc
+from radiokit.analysis import (
+    analyze_source,
+    detect_signals,
+    find_transmissions,
+    scan,
+    scan_centers,
+    slice_spectrum,
+    suppress_dc,
+)
 from radiokit.dsp import psd
 from radiokit.sources import FileSource, FmTone, SyntheticSource, Tone, default_scene
 from radiokit.viz import plot_scan, plot_spectrum, plot_spectrum_and_waterfall, save_or_show
@@ -58,6 +66,40 @@ def test_scan_finds_every_station_once() -> None:
 def test_scan_no_false_dc_spikes() -> None:
     src = SyntheticSource(2.4e6, 50e6, [], noise_dbfs=-42, emulate_rtlsdr=True)
     assert scan(src, 50e6, 60e6, averages=16).signals == []
+
+
+def test_slice_spectrum_keeps_the_middle_without_the_spike() -> None:
+    tone = Tone(100.9e6, -30)
+    src = SyntheticSource(2.4e6, 100e6, [tone], -42, emulate_rtlsdr=True, dc_offset=0.2)
+    part = slice_spectrum(psd(src.generate(64 * 2048), 2.4e6, 2048), 100e6, 1.6e6)
+    assert part.freqs[0] == pytest.approx(99.2e6, abs=1200)
+    assert part.freqs[-1] == pytest.approx(100.8e6, abs=1200)
+    assert part.power_db.max() < part.noise_floor_db + 4
+
+
+def test_transmissions_are_separated_where_there_is_a_dip() -> None:
+    freqs = 1e6 + np.arange(400) * 500.0
+
+    def bump(center: float, width: float, db: float) -> np.ndarray:
+        return 10 ** (db / 10) * (np.abs(freqs - center) <= width / 2)
+
+    def found(*bumps: np.ndarray) -> list[float]:
+        level = 10 * np.log10(1e-9 + sum(bumps))
+        got = find_transmissions(
+            freqs, level, -90, threshold_db=10, merge_gap_hz=6e3, spacing_hz=12.5e3
+        )
+        assert [t.peak_db for t in got] == sorted((t.peak_db for t in got), reverse=True)
+        return sorted(t.freq_hz for t in got)
+
+    assert found() == []
+    assert found(bump(1.05e6, 8e3, -30), bump(1.0625e6, 8e3, -40)) == pytest.approx(
+        [1.05e6, 1.0625e6]
+    )
+    # The outer parts of a signal aren't signals, nor are the ups and downs of a wide one.
+    assert found(bump(1.05e6, 6e3, -30), bump(1.058e6, 500, -60)) == pytest.approx([1.05e6], abs=20)
+    assert found(bump(1.1e6, 100e3, -30), bump(1.12e6, 20e3, -32)) == pytest.approx(
+        [1.1e6], abs=5e3
+    )
 
 
 def test_scan_rejects_bad_step() -> None:

@@ -22,11 +22,41 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from radiokit.analysis.detection import DetectedSignal, detect_signals, suppress_dc
-from radiokit.dsp.spectrum import psd
+from radiokit.dsp.spectrum import Spectrum, psd
 from radiokit.dsp.types import Float64Array
 from radiokit.sources.base import TunableSource
 
-__all__ = ["ScanResult", "scan", "scan_centers"]
+__all__ = ["ScanResult", "SliceSpectrum", "scan", "scan_centers", "slice_spectrum"]
+
+
+@dataclass(frozen=True)
+class SliceSpectrum:
+    """The usable part of one capture: spike removed, edges cut off, noise floor measured."""
+
+    freqs: Float64Array
+    power_db: Float64Array
+    noise_floor_db: float
+
+
+def slice_spectrum(
+    spec: Spectrum, center: float, width: float, *, dc_bins: int = 2, floor_quantile: float = 0.5
+) -> SliceSpectrum:
+    """Clean up the spectrum of one tuning step.
+
+    Args:
+        spec: Averaged spectrum of the capture. Only its offsets from the center are used.
+        center: Frequency it was captured at, Hz.
+        width: How much to keep around the center, Hz.
+        dc_bins: Bins either side of the center to interpolate over (DC spike).
+        floor_quantile: Share of the bins that are taken to be noise at most. The default, the
+            median, suits bands that are mostly empty; crowded ones need less.
+    """
+    power = suppress_dc(spec.power_db, dc_bins)
+    off = spec.offsets
+    keep = (off >= -width / 2) & (off < width / 2)
+    kept = power[keep]
+    floor = np.median(kept) if floor_quantile == 0.5 else np.quantile(kept, floor_quantile)
+    return SliceSpectrum(center + off[keep], kept, float(floor))
 
 
 @dataclass
@@ -100,12 +130,10 @@ def scan(
         source.tune(fc)
         x = source.capture(num_samples)
         spec = psd(x, fs, nfft=nfft, overlap=0.0)
-        p = suppress_dc(spec.power_db, dc_bins)
-        off = spec.offsets
-        keep = (off >= -step / 2) & (off < step / 2)
-        f_parts.append(fc + off[keep])
-        p_parts.append(p[keep])
-        floor_parts.append(np.full(int(keep.sum()), np.median(p[keep])))
+        part = slice_spectrum(spec, fc, step, dc_bins=dc_bins)
+        f_parts.append(part.freqs)
+        p_parts.append(part.power_db)
+        floor_parts.append(np.full(part.freqs.size, part.noise_floor_db))
     freqs = np.concatenate(f_parts)
     power = np.concatenate(p_parts)
     floor = np.concatenate(floor_parts)
