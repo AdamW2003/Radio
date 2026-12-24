@@ -169,7 +169,23 @@ Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee 
 - [ ] **Half an hour:** tracking goes on, the list doesn't keep old aircraft, and the page stays fast.
 - [ ] **Unplugged while tracking:** the tab says so, and *Start tracking* works again after plugging in.
 
-## 9. When everything is ticked
+## 9. Scanner
+
+Use the antenna length of the band: 57 cm per leg for the airband. The bias tee isn't needed.
+
+- [ ] **Speed:** *Scanner → Airband → Start scanning*, for five minutes: *Each frequency is checked every* stays below 2 s.
+  *Dropped samples* (Receiver tab) stays at 0.
+- [ ] **Settling:** with a strong FM station near the end of one step, no copy of it appears 2 MHz away. If one does,
+  look at the settle time in `server/scanner.py`.
+- [ ] **FM broadcast (person):** your local stations are listed at their announced frequencies, each once.
+- [ ] **Airband (person):** a busy tower or approach frequency is found. *Listen* opens it, and voices are understandable.
+- [ ] **False signals:** with the antenna removed, note what is still listed: the dongle makes those itself. Compare 30 dB of gain
+  with less.
+- [ ] **Going back:** *Stop scanning* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **Unplugged while scanning:** the tab says so, and *Resume scanning* works again after plugging in.
+- [ ] **Half an hour:** scanning goes on, and the page stays fast.
+
+## 10. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).

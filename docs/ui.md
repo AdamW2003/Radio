@@ -147,6 +147,37 @@ altitude and speed. Changing tabs never changes what the radio does.
 - An IQ recording made at 1090 MHz with exactly 2 MS/s shows its aircraft when it is played.
 - On the command line: `radio decode adsb --preset adsb_1090`, with `--json` for all fields.
 
+### Scanner
+
+The **Scanner** tab sweeps a band and lists the channels on which it heard something. Laws on listening differ by
+country: see the [legal note](../README.md#radiokit).
+
+| Band | Range | Channels | Mode, bandwidth |
+|---|---|---|---|
+| Airband | 118–137 MHz | 8.33 and 25 kHz | AM, 8 kHz |
+| FM broadcast | 87.5–108 MHz | Every 100 kHz, stations 200 kHz apart | WBFM, 200 kHz |
+| 2 m amateur | 144–148 MHz | 12.5 kHz apart, on a 2.5 kHz raster | NBFM, 12.5 kHz |
+| Marine VHF | 156–162.05 MHz | 25 kHz | NBFM, 16 kHz |
+| PMR446 | 446.0–446.2 MHz | 12.5 kHz | NBFM, 12.5 kHz |
+| Custom | up to 60 MHz | from the mode | AM, NBFM or WBFM |
+
+- **Start scanning** retunes the radio. **Stop scanning** goes back to the source, frequency, mode and gain from before.
+  Using the radio for something else, such as a preset, also ends it. Scanning is refused while something is recorded or a
+  recording is played. During an automatically recorded pass it is *Paused*.
+- **Heard: 15% (12 of 80 looks)** means what it says. Each look lasts about 50 ms, so this isn't the share of time in which the
+  channel is used. Short transmissions are missed, and *not heard* doesn't mean unused.
+- **Airband names aren't frequencies.** The 8.33 kHz channel called 124.360 is at 124.3583 MHz. The list shows the
+  frequency to tune to first, and the name beside it.
+- **Always on** means heard in at least 95% of 20 or more looks: often a broadcast, a beacon or interference made by the
+  dongle itself. radiokit can't tell which.
+- **Sensitivity** is how far above the noise a signal must be. With 10 dB, noise alone gives no false signals.
+  *Signal is clipping* does: lower the gain in the Receiver tab, which doesn't stop scanning. Scanning
+  starts with 30 dB (FM broadcast: 20 dB), and remembers your change for each band.
+- **Listen** ends scanning, tunes to the channel and plays it. The results stay, marked *Not live*, until you clear them or
+  scan another band. They are kept in memory only.
+- A band narrower than what the dongle receives at once, such as PMR446, is watched without a pause.
+- There is no SSB in a custom range: it has no carrier from which to measure the frequency.
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
@@ -174,6 +205,8 @@ flowchart LR
     TV --> HUB
     ENG -->|"bounded queue"| AIR["Aircraft thread<br/>PPM → messages → tracks"]
     AIR --> HUB
+    ENG -->|"bounded queue"| SCAN["Scanner thread<br/>looks → channels"]
+    SCAN --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
     SPEC --> HUB["Hub"]
     AUD --> HUB
@@ -193,6 +226,17 @@ flowchart LR
   length, so a gap costs the lines it falls in and nothing after them.
 - **Aircraft messages must be right.** Only messages whose 24-bit checksum fits are used; none are repaired. A
   position that would need an impossible speed is dropped. At most 300 aircraft are kept, and browsers get one picture per second.
+- **A look is taken only when the tuner has settled.** Scanning retunes in steps narrower than the received band, and skips
+  25 ms after the first block labelled with the new frequency: on one dongle (R820T, 2.4 MS/s, 60 retunes), samples from
+  before turned up for as long as 13.7 ms after it. Then 54 ms are measured. Every channel belongs to exactly one step, so
+  overlaps don't count twice, and the DC spike is put between channels. A sweep of the airband takes 0.8 s simulated and 1.2 s
+  with that dongle.
+- **Scanning isn't tuning.** The rest of the interface keeps seeing the settings from before, audio is silent, and the
+  waterfall gets nothing. Browsers get at most two updates per second, with at most 300 channels.
+- **Channel spacings** come from CAA [CAP 1573](https://caa.co.uk/publication/download/16199) (airband),
+  [ITU-R BS.412](https://www.itu.int/rec/R-REC-BS.412/en) (FM), the band plans of
+  [IARU Region 1](https://www.irts.ie/dnloads/IARU-R1-Bandplan-VHF-2020.pdf) and the [ARRL](http://www.arrl.org/band-plan)
+  (2 m), 47 CFR 80.371 (marine) and [ECC/DEC/(15)05](https://docdb.cept.org/document/448) (PMR446).
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the
