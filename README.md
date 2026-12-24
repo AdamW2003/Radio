@@ -3,10 +3,11 @@
 A clean, tested Python foundation for working with an **RTL-SDR Blog V3** on Linux:
 **acquire** IQ from the dongle, **record** it to SigMF without dropping samples, **play it back**
 as if it were live, **look at it** (spectrum, waterfall, band scan), **demodulate** it
-(WBFM, NBFM, AM, USB/LSB) and **decode** it with plug-in decoders.
+(WBFM, NBFM, AM, USB/LSB) and **decode** it with plug-in decoders, including SSTV pictures as
+sent by the International Space Station. All of it works from the command line, from Python, and
+most of it in a [browser interface](#browser-interface).
 
-It is a base to build on (ADS-B, weather satellites, ISM sensors, pagers, scanners…), not a
-finished application. Hardware is just one interchangeable source, so every part works on a
+It is also a base to build on (ADS-B, weather satellites, ISM sensors, pagers, scanners…). Hardware is just one interchangeable source, so every part works on a
 machine without a dongle: there is a synthetic "virtual radio" and there are sample recordings.
 
 > **Receive only.** radiokit never transmits (the V3 can't). **Legal note:** laws on receiving
@@ -48,15 +49,20 @@ make test            # or: uv run pytest
 
 Tip: `source .venv/bin/activate` lets you type `radio …` instead of `uv run radio …`.
 
+**First time with a real dongle?** Go through [docs/dongle-checklist.md](docs/dongle-checklist.md)
+once. radiokit was developed without one, so some things are still to be confirmed.
+
 **No dongle?** Every live command accepts `--simulate`, which uses a virtual radio with FM
 stations at 88.5, 94.9, 99.5, 100.1 and 104.3 MHz, AM airband at 121.5 MHz, NBFM at
-146.52 MHz, an OOK sensor at 433.92 MHz and a CW carrier at 7.1 MHz. The bundled recordings
+146.52 MHz, an SSTV station that repeats a test card at 145.8 MHz, an OOK sensor at 433.92 MHz
+and a CW carrier at 7.1 MHz. The bundled recordings
 in [`data/samples/`](data/samples) work with every file-based command:
 
 ```bash
 uv run radio listen --preset fm_broadcast --simulate
 uv run radio play data/samples/fm_broadcast_synthetic.sigmf-meta -o fm.wav
 uv run radio decode ook --file data/samples/ism433_ook_synthetic.sigmf-meta
+uv run radio decode sstv --file data/samples/sstv_robot36_wikipedia.wav -O output=pictures
 uv run radio scan --start 88M --stop 108M --step 2M --simulate --plot scan.png
 ```
 
@@ -68,9 +74,29 @@ make ui                      # source checkout only: builds the page once (needs
 uv run radio ui --simulate   # leave out --simulate to use the dongle
 ```
 
-This serves a receiver on your own computer: a live full-bandwidth waterfall and spectrum,
-click-to-tune, WBFM/NBFM/AM/SSB audio, squelch, the dongle's gain controls, and recording and
-playback of IQ and audio. It is under construction: SSTV is not in it yet. See [docs/ui.md](docs/ui.md).
+![The browser interface: spectrum and waterfall with the tuned channel, an SSTV picture being
+received, passes of the space station, and the radio's controls](docs/images/ui.png)
+
+It runs on your own computer and is reachable only from there. Click a signal to hear it. In it are:
+
+- a live waterfall and spectrum of the whole band, and WBFM, NBFM, AM and SSB audio with squelch
+- the dongle's gain, frequency correction and bias tee (off by default, with a warning)
+- recording and playback of IQ and audio, also while listening
+- SSTV pictures from the space station, drawn while they arrive, with a gallery. The station sends them
+  only during occasional events announced by [ARISS](https://www.ariss.org)
+- when the station passes over a location you type in, and optional recording of those passes
+
+| Do this | Like this |
+|---|---|
+| Use the dongle | Source: *RTL-SDR dongle*, then **Start radio**; or start with `radio ui -f 100.1M` |
+| Listen | Click a signal, then **Play** (or press Space) |
+| Look closer | Scroll to zoom, drag to pan, `0` for the full band |
+| Record | **Record** (or `R`); play or download it under **Recordings** |
+| Receive SSTV | Preset *iss_sstv*, or **SSTV** (`P`). For a file: **Recordings → Find pictures** |
+| Record a pass | **SSTV**, type in your location, *Record passes automatically* |
+| See all shortcuts | `?` |
+
+Everything is explained in [docs/ui.md](docs/ui.md).
 
 ## Commands
 
@@ -85,9 +111,9 @@ playback of IQ and audio. It is under construction: SSTV is not in it yet. See [
 | `radio listen -f 100.1M --demod wbfm` | Live demodulation |
 | `radio spectrum -f 433.92M [--live] [--file REC] [-o img.png]` | PSD + waterfall, detected signals, clipping |
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
-| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin |
+| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, or `sstv` (also reads WAV; `-O output=DIR` saves pictures) |
 | `radio decoders` | List decoders and their options |
-| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Live waterfall, receiver and recorder in the browser (needs the `ui` extra) |
+| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -111,7 +137,7 @@ flowchart LR
     end
     subgraph Proc["processing"]
         DEM["demod/<br/>WBFM · NBFM · AM · USB · LSB"]
-        DEC["decoders/<br/>plugin registry (ook, …)"]
+        DEC["decoders/<br/>plugin registry (ook, sstv, …)"]
         ANA["analysis/<br/>spectrum · detection · scanner"]
     end
     subgraph Sinks["sinks/ (Sink)"]
@@ -191,20 +217,23 @@ src/radiokit/
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
-  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM example
+  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV
+  sstv/       SSTV modes (PD120, PD180, Robot 36), receiver, encoder for tests
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml
   cli/        `radio` (typer)
-  server/     `radio ui`: engine, WebSocket protocol, web server (optional `ui` extra)
+  server/     `radio ui`: engine, recorder, SSTV, passes, WebSocket protocol, web server
+              (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
   pipeline.py run_pipeline, DemodSink, DecoderSink
 tests/        unit, round-trip, chunk-boundary, mocked-dongle, CLI, examples, @hardware
 frontend/     browser interface (TypeScript, Svelte, WebGL2)
 examples/     record_fm, demod_to_wav, waterfall_from_file, scan_fm_band, run_decoder,
               custom_decoder_plugin, async_stream
-data/samples/ two tiny synthetic cu8 SigMF recordings (FM station, 433 MHz OOK sensor)
-docs/         linux-setup, rtl-sdr-v3-notes, dsp-primer, extending, ui
+data/samples/ two tiny synthetic cu8 SigMF recordings (FM station, 433 MHz OOK sensor) and an
+              SSTV picture as WAV
+docs/         linux-setup, rtl-sdr-v3-notes, dsp-primer, extending, ui, dongle-checklist
 scripts/      setup-linux, blacklist-dvb-driver, install-udev-rules,
               build-librtlsdr-blog, make_fixtures
 ```
@@ -222,7 +251,8 @@ make fixtures     # regenerate data/samples/
 ```
 
 CI (GitHub Actions) runs lint, `mypy --strict` and the tests on Python 3.11 and 3.13, without
-librtlsdr or PortAudio installed.
+librtlsdr or PortAudio installed; the tests without the `ui` packages; and the browser interface's own
+tests, including one of the built package.
 
 ## Documentation
 
@@ -232,8 +262,9 @@ librtlsdr or PortAudio installed.
   bias-tee safety, gain strategy, DC spike/offset tuning, antennas
 - [docs/dsp-primer.md](docs/dsp-primer.md): IQ, sample rate vs bandwidth, mixing, filtering,
   decimation, demodulation, linked to the code
+- [docs/dongle-checklist.md](docs/dongle-checklist.md): what to check, once, with a real dongle
 - [docs/extending.md](docs/extending.md): writing a decoder plugin and a preset
-- [docs/ui.md](docs/ui.md): the browser interface: use, network access, how it works
+- [docs/ui.md](docs/ui.md): the browser interface: use, network access, how it works, performance
 
 ## Verified vs. needs hardware
 
@@ -241,8 +272,14 @@ Everything is tested on synthetic signals and the bundled recordings, including 
 `RtlSdrSource` threading, drop accounting, offset tuning and bias-tee shutdown (against a fake
 device). What can **only be confirmed with a real V3** is the end-to-end behaviour of
 librtlsdr itself: actual drop-free throughput at 2.4 MS/s on your machine, gain/AGC behaviour,
-bias-tee switching, direct sampling, and real-station audio quality. Run
-`make test-hardware` with the dongle attached.
+bias-tee switching, direct sampling, and real-station audio quality.
+
+SSTV decoding has also been checked against recordings and an encoder made by others, but not yet
+against a signal received from the space station. The orbit download has been tried against
+CelesTrak; the passes have not been compared with observations.
+
+[docs/dongle-checklist.md](docs/dongle-checklist.md) lists every open point with commands and
+expected results. `make test-hardware` runs the automatic part with the dongle attached.
 
 ## Future work
 
@@ -256,4 +293,4 @@ Deliberately out of scope for the foundation:
 - A frequency-hopping **scanner that stops on activity**
 - `rtl_tcp` network source; multi-dongle coherent capture
 - SigMF archives (`.sigmf` tar) and multi-capture recordings with retuning
-- Recording and SSTV reception in the browser interface
+- More SSTV modes (Scottie, Martin), and Doppler correction for recorded passes

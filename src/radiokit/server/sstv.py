@@ -89,7 +89,7 @@ class SstvService:
         # The live decoder; only touched by the worker's thread.
         self._worker = BlockWorker("sstv", self._decode, _QUEUE)
         self._decoder: SstvDecoder | None = None
-        self._active: tuple[float, str] | None = None  # sample rate, mode
+        self._active: tuple[float, str, float] | None = None  # sample rate, mode, freq
         self._number = 0  # of the live picture, counted across decoders
         self._offset = 0.0
         self._expected = 0
@@ -172,7 +172,7 @@ class SstvService:
             settings, shift = self._settings, self._shift_hz
         if not settings.on:
             return
-        key = (block.sample_rate, settings.mode)
+        key = (block.sample_rate, settings.mode, settings.freq)
         gap = block.sample_index - self._expected
         if self._decoder is None or key != self._active or gap > _MAX_GAP_S * block.sample_rate:
             self._end()
@@ -194,7 +194,7 @@ class SstvService:
             self._offset = offset
         self._feed(decoder, block.samples)
 
-    def _start(self, block: IqBlock, settings: SstvSettings, key: tuple[float, str]) -> None:
+    def _start(self, block: IqBlock, settings: SstvSettings, key: tuple[float, str, float]) -> None:
         self._offset = 0.0
         decoder = SstvDecoder(block.sample_rate, mode=settings.mode)
         decoder.on_start = self._started
@@ -241,9 +241,10 @@ class SstvService:
         self._publish()
 
     def _finished(self, image: SstvImage) -> None:
+        assert self._active is not None
+        rate, _, freq = self._active
         with self._lock:
-            origin, freq = self._origin, self._settings.freq
-        rate = self._active[0] if self._active else 1.0
+            origin = self._origin
         if origin.started is None:
             age = self._fed / rate - image.started_s
             when = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=age)

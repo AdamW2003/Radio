@@ -178,8 +178,7 @@ flowchart LR
   mode or bandwidth needs new filters; they are warmed up on the last 40 ms of signal and
   cross-faded in.
 - **Lost samples become silence** of the same length, so the sound stays in step with time.
-- **A refused setting isn't fatal.** pyrtlsdr closes the dongle if a setting fails; the engine
-  then reopens it with the settings that worked.
+- **A refused setting isn't fatal.** The engine reopens the dongle with the settings that worked.
 - **No digital offset tuning.** `lo_offset_hz` shifts a whole stream circularly, which would
   draw one edge of the band at the wrong frequency. The engine converts it into a hardware
   tuning offset instead (see `radiokit/server/config.py`).

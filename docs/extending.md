@@ -8,7 +8,9 @@ Two common extensions: a **decoder** (turns IQ into decoded messages) and a **pr
 A decoder is a class that receives complex64 IQ blocks at a fixed sample rate and returns
 `Detection` objects. Base class and registry:
 [`radiokit/decoders/base.py`](../src/radiokit/decoders/base.py). Full example:
-[`radiokit/decoders/ook.py`](../src/radiokit/decoders/ook.py) (433 MHz OOK, PWM/PPM).
+[`radiokit/decoders/ook.py`](../src/radiokit/decoders/ook.py) (433 MHz OOK, PWM/PPM). For a decoder
+that demodulates FM first and produces files, see
+[`radiokit/decoders/sstv.py`](../src/radiokit/decoders/sstv.py).
 
 ### The contract
 
@@ -81,7 +83,11 @@ it on first use of the registry. A plugin that fails to import produces a warnin
 skipped; it doesn't break the CLI.
 
 **Inside radiokit**, put the module in `src/radiokit/decoders/` and import it in
-`available_decoders()`, as is done for `ook`.
+`available_decoders()`, as is done for `ook` and `sstv`.
+
+**Decoders that work on demodulated audio** can also accept WAV files: implement the class method
+`for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` does. `radio decode mything
+--file x.wav` then uses them.
 
 ### Testing it without hardware
 
@@ -96,6 +102,8 @@ src = SyntheticSource(1.024e6, 433.92e6, [MyEmitter(433.95e6)], noise_dbfs=-42,
 iq = src.capture(200_000)
 dets = MyDecoder(1.024e6).process(iq) + ...
 ```
+
+For whole transmissions there are ready-made emitters, such as `SstvStation`.
 
 To create a small committed fixture, follow `scripts/make_fixtures.py`. Use a low sample
 rate (250 kS/s) and cu8 so it stays well under a few hundred KB, and run `make fixtures`.

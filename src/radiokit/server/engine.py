@@ -487,8 +487,8 @@ class Engine:
     def _adjust(self, change: Callable[[SampleSource], None]) -> None:
         """Change something on the open source.
 
-        pyrtlsdr closes the dongle whenever a setting is refused, so after a failure it is
-        reopened with the settings that worked.
+        After a refusal it isn't certain what the dongle is set to, so it is reopened with the
+        settings that worked.
         """
         if self._source is None:
             return

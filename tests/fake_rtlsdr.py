@@ -37,6 +37,8 @@ class FakeRtlSdr:
         self.calls: list[tuple[str, Any]] = []
         self.bias_tee = False
         self.closed = False
+        self.reading = False
+        self.hung = False
         self.cancelled = threading.Event()
         self.callbacks_made = 0
         self.bytes_emitted = 0
@@ -74,6 +76,10 @@ class FakeRtlSdr:
         self.calls.append(("bias_tee", bool(on)))
 
     def close(self) -> None:
+        """librtlsdr waits here until reading has ended. If nobody cancels it, that is forever."""
+        if self.reading and not self.cancelled.is_set():
+            self.hung = True
+            self.cancelled.wait()
         self.closed = True
 
     # data
@@ -87,6 +93,13 @@ class FakeRtlSdr:
         return self._make(nbytes)
 
     def read_bytes_async(self, callback: Any, num_bytes: int) -> None:
+        self.reading = True
+        try:
+            self._read(callback, num_bytes)
+        finally:
+            self.reading = False
+
+    def _read(self, callback: Any, num_bytes: int) -> None:
         while not self.cancelled.is_set():
             if self.max_callbacks is not None and self.callbacks_made >= self.max_callbacks:
                 return

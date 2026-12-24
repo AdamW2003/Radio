@@ -1,0 +1,153 @@
+# Checklist: first run with a real dongle
+
+Everything in radiokit was built and tested without hardware: with the simulated radio, recordings,
+and a pretend dongle in the tests. This file lists what only a real RTL-SDR Blog V3 (and, at the end,
+the real space station) can confirm, and where to look if something is wrong.
+
+It is written so that a coding agent can work through it together with the person at the computer.
+
+## How to work through this
+
+1. Go in order. Later parts depend on earlier ones.
+2. After each item, tick it (`[x]`) and add the measured result in a short line below it. If it fails,
+   write down the exact output before changing anything.
+3. Fix problems in the code, not in the checklist. Add a test that fails without the fix, using the
+   pretend dongle in `tests/fake_rtlsdr.py` wherever the behavior can be imitated there.
+4. After every fix run `make check`, and `make check-ui` if `frontend/` changed.
+5. Items marked **(person)** need eyes, ears or hands. An agent should ask, one item at a time.
+
+Rules for an agent:
+
+- **Never switch the bias tee on by yourself.** It puts 4.5 V on the antenna port and can damage
+  the dongle or what is connected. Ask, name the antenna and amplifier in question, and wait for a
+  clear yes.
+- Part 1 needs `sudo` and changes the system. Show the commands and let the person run or approve them.
+- Don't set `Host`/`Origin` checks, the bias-tee confirmation or CelesTrak's limits aside to get
+  something working.
+- Never write the person's location into code, tests, commits or this file.
+- Commit locally. Push only when asked to.
+
+## 1. Setup
+
+On the computer this was developed on, librtlsdr was **not installed** (checked 24 December 2026).
+
+- [ ] **Driver, permissions, library** (uses sudo, builds from source):
+  ```bash
+  scripts/setup-linux.sh
+  # then unplug and replug the dongle, and log out and in if it says so
+  ```
+- [ ] **All green:** `uv run radio doctor` shows ✓ on every line.
+  Otherwise: the table of errors in [linux-setup.md](linux-setup.md#common-errors).
+- [ ] **Found:** `uv run radio devices` lists an R820T/R828D tuner with 29 gain steps.
+- [ ] **USB is good enough:** `rtl_test -s 2400000` for 30 s reports no "lost at least". If it does,
+  no software change will help: try another port or cable, without a hub.
+- [ ] **The page is built:** `make ui` (needs Node.js 22.12 or newer).
+
+## 2. Automatic tests
+
+Connect the antenna first. None of these switches the bias tee on.
+
+- [ ] `uv run pytest --hardware -m hardware` passes without skipped tests. About 90 seconds. "no strong
+  FM station" means that the antenna or the gain in `tests/test_server_hardware.py` needs attention.
+
+| If this fails | Look at |
+|---|---|
+| `test_hw_*` | `src/radiokit/sources/rtlsdr.py`, `src/radiokit/device.py` |
+| `test_twenty_seconds_without_a_lost_sample` | USB (part 1), then `block_size_for`, `USB_QUEUE_SECONDS` in `server/config.py`. `dropped_samples` counts losses in our queue; losses inside librtlsdr are invisible to it, and show up as clicks |
+| `test_recording_is_complete` | `server/recorder.py`, disk speed |
+| `test_gain_and_correction_change_while_receiving` | Settings are changed from the engine thread while librtlsdr's asynchronous read runs in another. `Engine._adjust`, `RtlSdrSource.set_gain`/`set_ppm` |
+| `test_a_station_stays_in_place_when_the_hardware_moves` | Which blocks count as received before `tune()`: `RtlSdrSource`. The delay in librtlsdr's own USB buffers can only be measured here |
+| `test_restarting_and_changing_the_rate` | `RtlSdrSource.close`, cancelling the asynchronous read |
+| `test_a_refused_setting_does_not_stop_reception` | `Engine._adjust`: pyrtlsdr closes the dongle on errors; reopening it while the read is still ending may fail or hang |
+| `test_the_dongle_is_free_after_closing` | `Engine.close`, `RtlSdrSource.close` |
+
+- [ ] The browser tests still pass with a dongle attached: `cd frontend && RADIOKIT_HAS_DONGLE=1 npm run e2e`.
+
+## 3. Endurance
+
+Leave the computer alone while this runs. Use the frequency of a strong local station.
+
+- [ ] **Five minutes:** `node frontend/e2e/endurance.mjs 5 --dongle --freq 100.1` prints `passed`.
+- [ ] **Thirty minutes:** the same with `30` (8.6 GB of disk, freed afterwards): no dropped samples, no
+  audio dropouts, at least 27 rows/s, and memory that levels off. Compare with the simulated
+  radio's numbers in [ui.md](ui.md#performance).
+
+If only the dongle has dropouts, look at the *drift*: the dongle's clock and the sound card's differ, and
+`frontend/src/lib/jitter.ts` corrects at most 0.2% (`MAX_DRIFT`). If memory grows, find out
+whether it is the server or the page; the script prints both.
+
+## 4. Using it (person)
+
+Start with `uv run radio ui`, choose *RTL-SDR dongle* under Source, and press **Start radio**.
+
+- [ ] **Starts directly** with `uv run radio ui -f 100.1M` (your station): the station is audible
+  after pressing Play.
+- [ ] **Sound:** a strong FM station is clear, without clicks, hiss or distortion, for some minutes.
+  In the Americas and South Korea, set De-emphasis to 75 µs. Look at `demod/fm.py`, `server/receiver.py`.
+- [ ] **Tuning feels immediate:** clicking another station in the band is heard within a quarter of
+  a second. Dragging the channel doesn't crackle.
+- [ ] **Frequencies are right:** a station's peak is at its announced frequency. If all are off by the same
+  proportion, set *Correction*; a V3 should need no more than ±2 ppm.
+- [ ] **The spike** in the center of the band is not on the station you tuned to.
+- [ ] **Gain:** the slider has the tuner's real steps, and *Automatic gain* works. With high gain near a
+  strong station, *Signal is clipping* appears; it goes away with less. If the warning comes too early or
+  never, look at `CLIP_WARNING` in `frontend/src/lib/radio.svelte.ts`.
+- [ ] **Other modes:** airband (AM), a 2 m or PMR signal (NBFM), and shortwave with the `hf_direct` preset
+  (USB/LSB, needs a long wire). Check the squelch: it opens on signals and closes without chatter.
+- [ ] **Recording:** record IQ and audio for a minute, retune within the band meanwhile, then play both from
+  *Recordings*. The IQ also opens with `uv run radio spectrum --file recordings/NAME.sigmf-meta`.
+
+## 5. When things go wrong (person)
+
+Each should give a clear message, and the radio should start again without restarting `radio ui`.
+
+- [ ] **Not plugged in:** Start radio → "No dongle found".
+- [ ] **Unplugged while receiving** → "The dongle was disconnected" within about 5 seconds. Plug it in, press
+  Start radio: it works again.
+- [ ] **Unplugged while recording:** the same message, one that the recording was saved, and the file plays.
+- [ ] **In use:** run `rtl_test` in a terminal, then Start radio → "Another program is using the dongle".
+- [ ] **No permission** (only if easy to provoke, e.g. before installing the udev rules) → "No permission to
+  use the dongle".
+- [ ] **Quitting** with Ctrl+C while receiving ends within a few seconds, and `rtl_test` can use the
+  dongle right after.
+
+The texts of librtlsdr's errors were taken from its source, not seen in practice. If the wrong message
+appears, look at `_explain_open_failure` in `server/engine.py` and `open_rtlsdr` in `device.py`.
+
+## 6. Bias tee (person; optional)
+
+**Skip this unless you own an amplifier or active antenna that needs 4.5 V.** An antenna that connects the center pin
+to ground is a short circuit. Test with nothing connected and a multimeter if you have one.
+
+- [ ] It is off after starting; switching it on shows the warning first; *Cancel* leaves it off.
+- [ ] After confirming, 4.5 V are on the connector (center pin against the thread).
+- [ ] It is off again after Stop radio, and after quitting with Ctrl+C.
+- [ ] It stays on when the sample rate is changed, so the amplifier isn't interrupted for longer than the restart.
+
+## 7. Space station
+
+A pass can be tested any day. **Pictures can't:** they are sent only during events announced by
+[ARISS](https://www.ariss.org). On other days a pass brings silence, or rarely a voice contact.
+
+- [ ] **Prediction (person):** open **SSTV**, type in your location, and compare the next passes with another
+  source, such as NASA's [Spot the Station](https://www.nasa.gov/spot-the-station/). They should agree within a minute.
+  Use a source that covers daytime passes, or compare only the visible ones.
+- [ ] **Orbit data:** *Orbit data is … old* shows less than two days, with no error below it.
+- [ ] **Doppler:** during a pass, with the `iss_sstv` preset, the panel shows a shift that falls from about
+  +3.3 kHz to −3.3 kHz on high passes.
+- [ ] **Automatic recording:** switch it on before a pass and close the page. Afterwards there is a recording of
+  about ten minutes, and the radio is back on what it received before (or stopped, if it was).
+- [ ] **During an event:** pictures are drawn while they are received and appear in the gallery. Also press *Find
+  pictures* on the recording and compare. Noisy but straight pictures are normal with a simple antenna.
+  Slanted ones point to `sstv/receiver.py`; a wrong or missing start to `VIS` detection there: try the
+  mode by hand. Keep the IQ recording of anything that fails: it makes a good test.
+
+Without an event, SSTV can still be tried with real radio hardware: play
+`data/samples/sstv_robot36_wikipedia.wav` into a licensed amateur's or PMR radio's microphone where that is
+allowed, tune the panel to its frequency, and look for the picture. Transmitting may need a license.
+
+## 8. When everything is ticked
+
+- [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
+- [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).
+- [ ] Delete this file, or keep it for the next dongle with the boxes cleared.

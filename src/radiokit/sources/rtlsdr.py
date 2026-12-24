@@ -108,6 +108,7 @@ class RtlSdrSource(SampleSource):
         self.read_timeout_s = read_timeout_s
         self._factory = sdr_factory or (lambda: open_rtlsdr(self.device_index, self.serial))
         self._sdr: Any = None
+        self._close_sdr: Callable[[], None] = lambda: None
         self._bias_tee_on = False
         self._streaming = False
         self.valid_gains_db: list[float] = []
@@ -175,6 +176,11 @@ class RtlSdrSource(SampleSource):
             return
         check_frequency(self.hardware_freq, self.direct_sampling)
         sdr = self._factory()
+        # pyrtlsdr closes the device by itself whenever a setting is refused. While receiving,
+        # that never returns: librtlsdr first waits for the reader to end, and nothing tells the
+        # reader to. So only close() below closes the device, after the stream has ended.
+        self._close_sdr = sdr.close
+        sdr.close = lambda: None
         self._sdr = sdr
         try:
             self._configure(sdr)
@@ -235,7 +241,7 @@ class RtlSdrSource(SampleSource):
                 except Exception as exc:  # pragma: no cover - hardware specific
                     log.warning("could not switch bias tee off: %s", exc)
             with contextlib.suppress(Exception):
-                sdr.close()
+                self._close_sdr()
         super().close()
 
     # -- control -----------------------------------------------------------------------------

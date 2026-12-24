@@ -181,6 +181,16 @@ def test_switching_off_keeps_the_partial_picture(service: SstvService, out: Sstv
     assert service.live_png() is None
 
 
+def test_changing_the_frequency_ends_the_picture(service: SstvService, out: SstvRecorder) -> None:
+    thread = threading.Thread(target=feed, args=(service, baseband(15)), daemon=True)
+    thread.start()
+    wait_for(lambda: any(s["image"] and s["image"]["lines"] > 40 for s in list(out.sstv)), 20)
+    service.configure(SstvSettings(on=True, freq=145.7e6))
+    thread.join(20)
+    (entry,) = service.gallery.list()
+    assert entry["freq"] == 145.8e6  # where it was received
+
+
 def test_nothing_is_decoded_while_off(service: SstvService, out: SstvRecorder) -> None:
     service.configure(SstvSettings(on=False))
     feed(service, baseband(8))

@@ -503,7 +503,7 @@ def test_bias_tee_survives_a_rate_change_but_not_a_stop(
 def test_a_refused_setting_reopens_the_dongle(
     make_engine: Callable[..., Engine], out: Recorder
 ) -> None:
-    """pyrtlsdr closes the device when a setting fails; listening must go on regardless."""
+    """pyrtlsdr closes the device when a setting fails, which would hang while receiving."""
     fakes: list[FakeRtlSdr] = []
 
     class Picky(FakeRtlSdr):
@@ -521,6 +521,8 @@ def test_a_refused_setting_reopens_the_dongle(
         engine.set_ppm(5).result(5)
     assert info.value.code == "rejected"
     assert len(fakes) == 2
+    assert fakes[0].closed
+    assert not fakes[0].hung
     state = out.states[-1]
     assert (state["running"], state["error"], state["source"]["ppm"]) == (True, None, 0)
 
