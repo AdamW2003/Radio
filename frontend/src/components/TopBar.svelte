@@ -18,6 +18,7 @@
     { id: "receiver", label: "Receiver" },
     { id: "aircraft", label: "Aircraft" },
     { id: "ships", label: "Ships" },
+    { id: "satellites", label: "Satellites" },
     { id: "scanner", label: "Scanner" },
   ];
 
@@ -371,6 +372,11 @@
     header {
       gap: 8px;
       padding: 8px;
+    }
+
+    /* The page's title says it, too. */
+    strong {
+      display: none;
     }
 
     .tabs button {

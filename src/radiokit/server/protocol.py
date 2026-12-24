@@ -2,9 +2,9 @@
 
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
-``state``, ``sstv`` and ``passes`` (on every change), ``stats`` (twice a second), ``meter`` (ten
-times a second), ``aircraft`` and ``ships`` (at most once a second, when they have changed) and
-``scan`` (at most twice a second, likewise).
+``state``, ``sstv`` and ``passes`` (on every change), ``satellites`` (on every change, and every ten
+minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and ``ships`` (at
+most once a second, when they have changed) and ``scan`` (at most twice a second, likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -78,6 +78,34 @@ The ``scan`` message is likewise everything the scanner knows::
       active            heard in the latest look, and the radio is scanning
       always_on         heard in at least 95% of 20 looks or more
     dropped       there were more than 200; those heard least were left out
+
+The ``satellites`` message is **calculated from orbit data**, not received. It is independent of the
+radio, and empty of passes and paths without a location. The location itself is only in ``passes``,
+which is about the space station alone::
+
+    satellites    all that radiokit knows, a list of
+      id, name, catalog_number, notes
+      downlinks             a list of id, name, type ("sstv", "packet", "lrpt"), freq, bandwidth_hz
+      shown, downlink       chosen by the user: whether it is shown, and the id of its downlink
+      epoch                 time for which the orbit data is right, or null if there is none
+      problem               why its last download failed, or null
+      track                 null if it isn't shown or nothing is known, else
+        start, step_s       time of the first point in seconds since 1970, and between points
+        period_s            length of one orbit
+        points              for one orbit and at least 10 minutes from now, each a list of
+                            latitude, longitude, altitude_km, coverage_km (how far around the point
+                            below it the satellite is above the horizon), and its place as seen by
+                            the user: km to the east, to the north and up
+    passes        of the satellites that are shown, by the time they rise; at most 40
+      id                    stays the same when the pass is calculated again
+      satellite             its id
+      rise, culmination, set, max_elevation
+      rise_azimuth, culmination_azimuth, set_azimuth
+      path                  25 pairs of azimuth and elevation, evenly spaced from rise to set
+    orbit         next_update: earliest time for a download, or null; updating: one is under way
+
+Between two points, browsers calculate position, direction, distance and Doppler shift themselves
+(``frontend/src/lib/satellites.ts``).
 
 ``hello`` has the bands and limits on offer in ``scan``, see
 :func:`radiokit.server.scanplan.scan_options`.
@@ -182,6 +210,7 @@ __all__ = [
     "SetLocation",
     "SetPpm",
     "SetReceiver",
+    "SetSatellite",
     "SetSpectrum",
     "SetSstv",
     "SstvCommand",
@@ -476,13 +505,22 @@ class SetAutoRecord(_Request):
     min_elevation: float = Field(ge=0, le=90)
 
 
+class SetSatellite(_Request):
+    """Choose whether a satellite is shown, and which of its downlinks is used."""
+
+    cmd: Literal["satellite"]
+    satellite: str = Field(max_length=40)
+    shown: bool
+    downlink: str = Field(max_length=40)
+
+
 class UpdateOrbit(_Request):
     """Download new orbit data."""
 
     cmd: Literal["update_orbit"]
 
 
-PassCommand = SetLocation | SetAutoRecord | UpdateOrbit
+PassCommand = SetLocation | SetAutoRecord | SetSatellite | UpdateOrbit
 ScanCommand = ClearScan
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
 Command = Annotated[

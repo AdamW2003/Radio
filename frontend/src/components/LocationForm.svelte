@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** Type in, change or forget where the antenna is. Used for passes, aircraft and ships. */
+  /** Type in, change or forget where the antenna is. Used for satellites, aircraft and ships. */
   import { untrack } from "svelte";
   import { parseDegrees } from "../lib/format";
   import { radio } from "../lib/radio.svelte";
@@ -54,7 +54,7 @@
   {#if invalid}<p class="bad" role="alert">{invalid}</p>{/if}
   <p>
     Your location is stored only on the computer running radiokit and never sent anywhere. Saving it
-    downloads the space station's orbit from CelesTrak.
+    downloads the orbits of satellites from CelesTrak.
   </p>
   <div class="buttons">
     <button type="submit" disabled={!ready}>Save location</button>

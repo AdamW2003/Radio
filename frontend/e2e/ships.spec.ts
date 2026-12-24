@@ -121,7 +121,7 @@ test("the keyboard works in this tab only, which is remembered", async ({ page }
 
   await tab(page, "Ships").focus();
   await page.keyboard.press("ArrowRight");
-  await expect(tab(page, "Scanner")).toBeFocused();
+  await expect(tab(page, "Satellites")).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("tabpanel", { name: "Ships" })).toBeVisible();
   await page.waitForTimeout(300); // for the preferences to be stored

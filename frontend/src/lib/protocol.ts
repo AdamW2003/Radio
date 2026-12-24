@@ -166,6 +166,72 @@ export interface PassState {
   position: { elevation: number; azimuth: number; range_km: number; doppler_hz: number } | null;
 }
 
+export interface Downlink {
+  id: string;
+  name: string;
+  type: "sstv" | "packet" | "lrpt";
+  freq: number;
+  bandwidth_hz: number;
+}
+
+/** Calculated positions of a satellite, evenly spaced in time. */
+export interface SatelliteTrack {
+  /** Of the first point, in seconds since 1970. */
+  start: number;
+  step_s: number;
+  /** Length of one orbit. */
+  period_s: number;
+  /** Place below it, height, radius of the area it covers, and km from the user. */
+  points: [
+    latitude: number,
+    longitude: number,
+    altitude_km: number,
+    coverage_km: number,
+    east: number,
+    north: number,
+    up: number,
+  ][];
+}
+
+export interface Satellite {
+  id: string;
+  name: string;
+  catalog_number: number;
+  notes: string;
+  downlinks: Downlink[];
+  /** Chosen by the user, as is `downlink`, an id. */
+  shown: boolean;
+  downlink: string;
+  /** Time for which the orbit data is right. */
+  epoch: string | null;
+  /** Why the last download of it failed. */
+  problem: string | null;
+  track: SatelliteTrack | null;
+}
+
+/** One pass of any satellite; angles in degrees, azimuth clockwise from north. */
+export interface SatellitePass {
+  id: string;
+  satellite: string;
+  rise: string;
+  culmination: string;
+  set: string;
+  max_elevation: number;
+  rise_azimuth: number;
+  culmination_azimuth: number;
+  set_azimuth: number;
+  /** Evenly spaced in time from rise to set. */
+  path: [azimuth: number, elevation: number][];
+}
+
+/** Everything in it is calculated from orbit data. Nothing says that a satellite was received. */
+export interface SatelliteState {
+  type: "satellites";
+  satellites: Satellite[];
+  passes: SatellitePass[];
+  orbit: { next_update: string | null; updating: boolean };
+}
+
 /** One aircraft. null means unknown. */
 export interface Aircraft {
   /** Address: six hex digits, after "~" if it wasn't assigned by a country. */
@@ -459,6 +525,7 @@ export type ServerMessage =
   | EngineState
   | SstvState
   | PassState
+  | SatelliteState
   | AircraftState
   | ShipState
   | ScanState
@@ -488,6 +555,7 @@ export type Request =
   | { cmd: "sstv_cancel" }
   | { cmd: "location"; location: Location | null }
   | { cmd: "auto_record"; on: boolean; min_elevation: number }
+  | { cmd: "satellite"; satellite: string; shown: boolean; downlink: string }
   | { cmd: "update_orbit" }
   | { cmd: "spectrum"; settings: SpectrumSettings };
 

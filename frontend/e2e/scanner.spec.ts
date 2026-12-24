@@ -173,7 +173,7 @@ test("tabs work from the keyboard and are remembered; keys act on the tab shown"
   await expect(tab(page, "Scanner")).toBeFocused();
   await expect(page.getByRole("tabpanel", { name: "Scanner" })).toBeVisible();
   await expect(page.getByRole("tabpanel", { name: "Receiver" })).toBeHidden();
-  await page.locator("header strong").click();
+  await page.locator("header").first().click({ position: { x: 3, y: 3 } });
   for (const key of ["s", "ArrowRight", "+", "0", "p", "f"]) await page.keyboard.press(key);
   await page.waitForTimeout(300); // for the preferences to be stored
   await page.reload();
@@ -202,7 +202,7 @@ test("the top bar fits into 1280 px, whatever it shows", async ({ page }) => {
   await frequency(page).press("Enter");
   await expect(page.getByText("Try 100.1 or 7100k")).toBeVisible();
   await fits();
-  for (const name of ["Aircraft", "Ships", "Scanner"]) {
+  for (const name of ["Aircraft", "Ships", "Satellites", "Scanner"]) {
     await tab(page, name).click();
     await fits();
   }

@@ -23,6 +23,8 @@ import {
   type RecordingList,
   type Request,
   type Row,
+  type Satellite,
+  type SatelliteState,
   type ScanBand,
   type ScanChannel,
   type ScanRange,
@@ -57,7 +59,7 @@ export interface DisplayPrefs {
   scanThreshold: number | null;
 }
 
-export const TABS = ["receiver", "aircraft", "ships", "scanner"] as const;
+export const TABS = ["receiver", "aircraft", "ships", "satellites", "scanner"] as const;
 export type Tab = (typeof TABS)[number];
 export type RecordChoice = "both" | "iq" | "audio";
 
@@ -167,6 +169,7 @@ class Radio {
   recordingsError = $state<string | null>(null);
   sstv = $state.raw<SstvState | null>(null);
   passes = $state.raw<PassState | null>(null);
+  satellites = $state.raw<SatelliteState | null>(null);
   aircraft = $state.raw<AircraftState | null>(null);
   ships = $state.raw<ShipState | null>(null);
   scan = $state.raw<ScanState | null>(null);
@@ -230,6 +233,8 @@ class Radio {
           if (changed) void this.loadGallery();
         } else if (m.type === "passes") {
           this.passes = m;
+        } else if (m.type === "satellites") {
+          this.satellites = m;
         } else if (m.type === "aircraft") {
           this.aircraft = m;
         } else if (m.type === "ships") {
@@ -331,6 +336,11 @@ class Radio {
 
   setAutoRecord(on: boolean, min_elevation: number): Promise<boolean> {
     return this.send({ cmd: "auto_record", on, min_elevation });
+  }
+
+  /** Show or hide a satellite, or choose what to receive from it. */
+  setSatellite({ id, shown, downlink }: Pick<Satellite, "id" | "shown" | "downlink">): Promise<boolean> {
+    return this.send({ cmd: "satellite", satellite: id, shown, downlink });
   }
 
   updateOrbit(): Promise<boolean> {

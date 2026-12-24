@@ -209,6 +209,9 @@ class Hub:
     def on_passes(self, state: dict[str, Any]) -> None:
         self._announce("passes", state)
 
+    def on_satellites(self, state: dict[str, Any]) -> None:
+        self._announce("satellites", state)
+
     def on_aircraft(self, state: dict[str, Any]) -> None:
         self._announce("aircraft", state)
 

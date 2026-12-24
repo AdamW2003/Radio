@@ -83,7 +83,7 @@ and the radio's controls on the right](docs/images/ui.png)
 
 **Contents:** [Start it](#start-it) · [Your first station](#your-first-station) ·
 [The screen](#the-screen) · [Tuning](#tuning) · [Antenna length](#antenna-length) ·
-[Gain](#gain) · [Recording](#recording) · [Space station](#space-station-pictures-and-passes) ·
+[Gain](#gain) · [Recording](#recording) · [Space station](#space-station-pictures-and-passes) · [Satellites](#satellites) ·
 [Shortcuts](#shortcuts) · [Where your files are](#where-your-files-are) ·
 [If something is wrong](#if-something-is-wrong)
 
@@ -122,7 +122,7 @@ Only one program can use the dongle at a time, so close other SDR programs first
 
 ### The screen
 
-- **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Ships*](#ships) and [*Scanner*](#scanner), frequency, tuning step, mode, Play, volume, Record,
+- **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Ships*](#ships), [*Satellites*](#satellites) and [*Scanner*](#scanner), frequency, tuning step, mode, Play, volume, Record,
   Recordings and SSTV.
 - **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
 - **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
@@ -253,6 +253,26 @@ way, ships that aren't moving, buoys and lights, base stations and rescue aircra
 The coastline is simplified, so ships in ports and rivers can appear on land. Far from the sea, a port or a busy river there is nothing to receive. Whether you may
 receive this, and what you may do with it, depends on where you live: see the [legal note](#radiokit) at the top.
 
+### Satellites
+
+The **Satellites** tab shows where the space station and the weather satellites Meteor-M N2-3 and N2-4 are, and when they pass over you.
+
+> **Calculated, not received.** Positions and times come from orbit data, not from the radio, so this works without a dongle. A pass means
+> that a satellite could be heard, not that it sends anything.
+
+1. Open **Satellites** and type in your location (such as `51.5` and `-0.13`). It is stored only on this computer and never sent anywhere.
+   radiokit then downloads the orbits from [CelesTrak](https://celestrak.org), about twice a day.
+2. The bar at the top counts down to the next pass. The list has the following ones; those above 30° are marked *high* and are the ones
+   worth waiting for.
+3. Point at a pass to see its way across the sky, and the satellite on the map. The edge of the round plot is the horizon, the middle is
+   overhead. North is up and east is right, as on the map.
+
+On the map, dots show the path of the next orbit. The line around a satellite is the area in which it is above the horizon: dashed, or
+solid while you are inside. Directions from *You* are true, so the map tells where to point an antenna.
+
+Under **Satellites** you choose which ones to show and on which frequency. Receiving them from this tab isn't possible yet; for
+pictures from the space station, see [above](#space-station-pictures-and-passes).
+
 ### Scanner
 
 The **Scanner** tab sweeps a band and lists the frequencies on which it heard something, and how often.
@@ -285,7 +305,7 @@ What you may listen to depends on where you live: see the [legal note](#radiokit
 | S | Start / stop the radio | P | Show / hide SSTV |
 | ? | Show this list | | |
 
-In the **Aircraft** and **Ships** tabs, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows everything, **Esc** lets go of the
+In the **Aircraft**, **Ships** and **Satellites** tabs, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows everything, **Esc** lets go of the
 highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner** tab, Space, M, R, ? and Esc work the
 same way. The other keys do nothing in these tabs.
 
@@ -448,9 +468,9 @@ src/radiokit/
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
-  config/     pydantic models, presets.toml
+  config/     pydantic models, presets.toml, satellites.toml
   cli/        `radio` (typer)
-  server/     `radio ui`: engine, recorder, SSTV, passes, aircraft, ships, scanner, WebSocket protocol, web server
+  server/     `radio ui`: engine, recorder, SSTV, satellites, aircraft, ships, scanner, WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
   pipeline.py run_pipeline, DemodSink, DecoderSink
@@ -506,7 +526,8 @@ bias-tee switching, direct sampling, and real-station audio quality.
 
 SSTV decoding has also been checked against recordings and an encoder made by others, but not yet
 against a signal received from the space station. The orbit download has been tried against
-CelesTrak; the passes have not been compared with observations.
+CelesTrak; the passes have not been compared with observations. For three days over Greenwich, those of all three satellites agree
+with another program (PyEphem) to within a second.
 
 ADS-B decoding has been checked against published messages and, for a few minutes, with a dongle: aircraft appeared in the
 command line and in the browser. Their positions have not been compared with another source.

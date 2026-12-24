@@ -1,4 +1,4 @@
-"""Make the map for the Aircraft and Ships tabs of `radio ui`: coastlines and country borders.
+"""Make the map for the tabs of `radio ui` that have one: coastlines and country borders.
 
     uv run python scripts/make_map.py
 
@@ -34,8 +34,10 @@ SCALE = 100
 #: Largest error allowed, and smallest island shown, in degrees of latitude.
 TOLERANCE = {"coast": 0.022, "borders": 0.02}
 MIN_ISLAND = 0.05
-#: Antarctica takes much space and has little traffic.
-SOUTH_END = -60
+#: Antarctica takes much space and only satellites pass there, so south of this it is rougher.
+SOUTH = -60
+SOUTH_TOLERANCE = 0.12
+SOUTH_MIN_ISLAND = 0.8
 
 Point = tuple[float, float]
 
@@ -111,6 +113,12 @@ def extent(line: list[Point]) -> float:
     return max((max(lons) - min(lons)) * shrink, max(lats) - min(lats))
 
 
+def is_shown(line: list[Point]) -> bool:
+    """Whether a coastline is large enough. Pieces of a longer one always are."""
+    smallest = MIN_ISLAND if line[0][1] > SOUTH else SOUTH_MIN_ISLAND
+    return line[0] != line[-1] or extent(line) >= smallest
+
+
 def encode(line: list[Point]) -> list[int]:
     """Whole steps of ``1 / SCALE`` degrees, as differences."""
     out: list[int] = []
@@ -124,7 +132,7 @@ def encode(line: list[Point]) -> list[int]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Make the map for the Aircraft and Ships tabs.")
+    parser = argparse.ArgumentParser(description="Make the map for the browser interface.")
     parser.add_argument("--from", dest="folder", type=Path, help="folder with the GeoJSON files")
     folder = parser.parse_args().folder
     result: dict[str, object] = {
@@ -133,15 +141,11 @@ def main() -> None:
     }
     for kind, name in FILES.items():
         lines = load(name, folder)
-        if kind == "coast":
-            lines = [
-                x
-                for x in lines
-                if x[0][1] > SOUTH_END and (x[0] != x[-1] or extent(x) >= MIN_ISLAND)
-            ]
-        else:
-            lines = join(lines)
-        encoded = [encode(simplify(x, TOLERANCE[kind])) for x in lines]
+        lines = [x for x in lines if is_shown(x)] if kind == "coast" else join(lines)
+        encoded = [
+            encode(simplify(x, TOLERANCE[kind] if x[0][1] > SOUTH else SOUTH_TOLERANCE))
+            for x in lines
+        ]
         result[kind] = [x for x in encoded if len(x) >= 4]
         print(f"{kind}: {len(encoded)} lines, {sum(len(x) for x in encoded) // 2} points")
     text = json.dumps(result, separators=(",", ":"))

@@ -177,6 +177,29 @@ the ship's own receiver, and anybody can send anything.
   `--file`, a recording may have any center and sample rate that include both channels.
 - What may be received, and passed on, differs by country: see the legal note in the [README](../README.md).
 
+### Satellites
+
+The **Satellites** tab shows the space station and Meteor-M N2-3 and N2-4 on a map, and lists their passes. Everything in it is **calculated
+from orbit data**. It works with the radio stopped, never changes what the radio does, and doesn't mean that anything is received.
+
+- **Your location** is needed first. Without it nothing is calculated and nothing is downloaded. It is the same one as for the other tabs.
+- **The map** is centered on you, and directions from there are true. Farther out it stretches, up to the edge, which is the point on the other
+  side of the Earth. There is therefore no scale bar; the rings show distances from you.
+- **The area a satellite covers**, in which it is above the horizon, reaches about 2250 km around the space station and 3050 km around
+  Meteor-M. It is a circle on the ground, but on the map only if it is centered on you. The line is dashed, and solid while you are inside.
+- **Dots** show the path of the next orbit.
+- **The list** has up to 40 passes of the next three days, by time. Those that reach 30° are marked *high*. Pointing at one shows its way
+  across the sky and highlights the satellite on the map. Pointing at a satellite shows its next pass.
+- **The sky view** has the horizon at the edge and overhead in the middle, north up and east to the right. ○ is where it rises, × where it sets.
+  During a pass it shows the satellite, and next to it elevation, azimuth, distance and Doppler shift on the chosen frequency.
+- **Satellites** chooses which ones are shown, and their frequency. Orbit data is only downloaded for those, and always for the space
+  station, whose passes the SSTV panel shows.
+- **Orbit data** follows [CelesTrak's rules](https://celestrak.org/usage-policy.php), for each satellite as described
+  [above](#space-station-passes). If CelesTrak refuses a request, nothing more is requested for *any* satellite until you press **Update
+  orbit**, because they ask for that. If the data of one satellite is no use, or it wasn't reached, the others aren't affected. Data older than a week
+  brings a warning.
+- The satellites and their frequencies are in `src/radiokit/config/satellites.toml`, with sources and the date they were checked.
+
 ### Scanner
 
 The **Scanner** tab sweeps a band, lists the frequencies in use, and counts how often each was heard. Opening it changes nothing.
@@ -290,6 +313,10 @@ flowchart LR
   draw one edge of the band at the wrong frequency. The engine converts it into a hardware
   tuning offset instead (see `radiokit/server/config.py`).
 - **Passes are calculated locally** with [Skyfield](https://rhodesmill.org/skyfield/), once an hour.
+- **Satellites move without messages.** Every ten minutes browsers get the path of each satellite for the next orbit, one point per minute, and
+  calculate the positions between (`frontend/src/lib/satellites.ts`). These are within 1 km and 0.1° of the server's own. The place as seen by the
+  user is sent in km east, north and up, because angles change too abruptly when a satellite passes overhead.
+- **Settings survive changes of the program.** A part of `station.json` that isn't understood is left out; the location is kept.
 - The message format is documented in `radiokit/server/protocol.py`.
 
 ## Working on the frontend
@@ -301,4 +328,4 @@ make check-ui                           # type check, unit tests, browser smoke 
 ```
 
 `frontend/src/assets/map.json` is made by `scripts/make_map.py` from [Natural Earth](https://www.naturalearthdata.com)
-data, which is in the public domain. The page loads it when the Aircraft or the Ships tab is first opened.
+data, which is in the public domain. The page loads it when a tab with a map is first opened.

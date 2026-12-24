@@ -8,13 +8,14 @@
   import RecordingBar from "./components/RecordingBar.svelte";
   import ScannerTab from "./components/ScannerTab.svelte";
   import ScanStrip from "./components/ScanStrip.svelte";
+  import SatellitesTab from "./components/SatellitesTab.svelte";
   import ShipsTab from "./components/ShipsTab.svelte";
   import Recordings from "./components/Recordings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
-  import { channelHighlight, highlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
+  import { channelHighlight, highlight, satelliteHighlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
   import { radio, type Tab } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
@@ -24,6 +25,7 @@
   let gallery = $state<Gallery>();
   let aircraft = $state<AircraftTab>();
   let ships = $state<ShipsTab>();
+  let satellites = $state<SatellitesTab>();
 
   onMount(() => {
     radio.connect();
@@ -68,7 +70,7 @@
       p: () => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen),
       s: toggleRadio,
     };
-    const map = (tab: AircraftTab | ShipsTab | undefined, highlight: Highlight) => ({
+    const map = (tab: AircraftTab | ShipsTab | SatellitesTab | undefined, highlight: Highlight) => ({
       "+": () => tab?.zoom(1.6),
       "=": () => tab?.zoom(1.6),
       "-": () => tab?.zoom(1 / 1.6),
@@ -81,6 +83,7 @@
       receiver,
       aircraft: map(aircraft, highlight),
       ships: map(ships, shipHighlight),
+      satellites: map(satellites, satelliteHighlight),
       scanner,
     };
     const keys: Record<string, () => void> = { ...common, ...byTab[radio.prefs.tab] };
@@ -131,6 +134,15 @@
     {#if radio.prefs.tab === "ships"}<ShipsTab bind:this={ships} />{/if}
   </div>
   <div
+    class="satellites"
+    role="tabpanel"
+    id="view-satellites"
+    aria-labelledby="tab-satellites"
+    hidden={radio.prefs.tab !== "satellites"}
+  >
+    {#if radio.prefs.tab === "satellites"}<SatellitesTab bind:this={satellites} />{/if}
+  </div>
+  <div
     class="scanner"
     role="tabpanel"
     id="view-scanner"
@@ -154,6 +166,7 @@
   .receiver,
   .aircraft,
   .ships,
+  .satellites,
   .scanner,
   .column {
     display: flex;
@@ -164,6 +177,7 @@
 
   .aircraft,
   .ships,
+  .satellites,
   .scanner,
   .column {
     flex-direction: column;

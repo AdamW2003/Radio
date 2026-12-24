@@ -59,9 +59,16 @@
     faintTrail: number;
     /** What an item looks like, around 0,0. The angle is clockwise from up. */
     symbol: Snippet<[item: T, angle: number | null]>;
+    /** How far from its origin the map goes. */
+    maxKm?: number;
+    /** The map adjusts itself to show all items. Otherwise it starts, and stays, around home. */
+    follow?: boolean;
+    /** Lines under the items, in km from the origin. */
+    under?: Snippet<[origin: Position]>;
   }
   let {
     items, home, highlight, highlighted, live, noun, mark, attribute, minKm, emptyKm, faintTrail, symbol,
+    maxKm = MAX_KM, follow = true, under,
   }: Props = $props(); // prettier-ignore
 
   const CLICK_PX = 4; // less movement than this is a click
@@ -95,7 +102,8 @@
   let fitted = ""; // for which origin and size
 
   $effect.pre(() => {
-    const next = chooseOrigin(untrack(() => origin), homePosition, located.map((l) => l.position)); // prettier-ignore
+    const traffic = follow ? located.map((l) => l.position) : [];
+    const next = chooseOrigin(untrack(() => origin), homePosition, traffic);
     if (next !== untrack(() => origin)) {
       origin = next;
       moved = false;
@@ -105,25 +113,26 @@
   const atHome = $derived(origin !== null && origin === homePosition);
   const homePoint = $derived.by(() => {
     // What is simulated or recorded may be on the other side of the world.
-    if (!origin || !homePosition || distanceKm(origin, homePosition) > MAX_KM) return null;
+    if (!origin || !homePosition || distanceKm(origin, homePosition) > maxKm) return null;
     return project(origin, homePosition);
   });
 
   // Show everything, until the user takes over. Never while something is being looked at.
   $effect.pre(() => {
     if (!origin || moved || highlighted || !width || !height) return;
-    const points = located.map((l) => project(origin!, l.position)).filter((p) => Math.hypot(...p) < 600);
+    const shown = follow ? located : [];
+    const points = shown.map((l) => project(origin!, l.position)).filter((p) => Math.hypot(...p) < 600);
     if (atHome) points.push([0, 0]);
-    const key = `${origin} ${width} ${height} ${located.length > 0}`;
+    const key = `${origin} ${width} ${height} ${shown.length > 0}`;
     const current = untrack(() => view);
     const outside = points.some((p) => edgeArrow(size, toScreen(current, size, p)) !== null);
     if (key === fitted && !outside) return;
     fitted = key;
-    view = fitMap(points, size, located.length ? minKm : emptyKm);
+    view = fitMap(points, size, shown.length ? minKm : emptyKm, maxKm);
   });
 
-  const coast = $derived(map && origin ? mapPath(map.coast, map.scale, origin) : "");
-  const borders = $derived(map && origin ? mapPath(map.borders, map.scale, origin) : "");
+  const coast = $derived(map && origin ? mapPath(map.coast, map.scale, origin, maxKm) : "");
+  const borders = $derived(map && origin ? mapPath(map.borders, map.scale, origin, maxKm) : "");
 
   const drawn = $derived.by(() => {
     if (!origin) return [];
@@ -142,12 +151,17 @@
   const ringKm = $derived(homePoint && width && height ? rings(view, size, homePoint) : []);
   const barKm = $derived(roundKm(140 / view.scale));
 
+  /** From km to the screen. */
+  const transform = $derived(
+    `translate(${width / 2} ${height / 2}) scale(${view.scale} ${-view.scale}) translate(${-view.x} ${-view.y})`,
+  );
+
   const line = (points: Point[]) => points.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ");
 
   export function zoom(factor: number, at: Point = [width / 2, height / 2]) {
     if (!origin) return;
     moved = true;
-    view = zoomMap(view, size, factor, at);
+    view = zoomMap(view, size, factor, at, maxKm);
   }
 
   /** Back to showing everything. */
@@ -159,7 +173,7 @@
   function pan(dx: number, dy: number) {
     if (!origin) return;
     moved = true;
-    view = clampMap({ ...view, x: view.x - dx / view.scale, y: view.y + dy / view.scale }, size);
+    view = clampMap({ ...view, x: view.x - dx / view.scale, y: view.y + dy / view.scale }, size, maxKm);
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -231,13 +245,11 @@
 >
   {#if origin && width && height}
     <svg {width} {height} data-testid="map">
-      <g
-        class="land"
-        transform="translate({width / 2} {height / 2}) scale({view.scale} {-view.scale}) translate({-view.x} {-view.y})"
-      >
+      <g class="land" {transform}>
         <path class="coast" d={coast} data-testid="coast" />
         <path class="border" d={borders} />
       </g>
+      {#if under}<g class="under" {transform}>{@render under(origin)}</g>{/if}
 
       {#if homeAt}
         {#each ringKm as km (km)}
@@ -305,10 +317,13 @@
         </g>
       {/if}
 
-      <g class="bar" transform="translate(12 {height - 14})">
-        <path d="M0-5V0H{barKm * view.scale}V-5" />
-        <text x="4" y="-6">{barKm} km</text>
-      </g>
+      <!-- A map of half the world has one scale along the rings and another across them. -->
+      {#if maxKm === MAX_KM}
+        <g class="bar" transform="translate(12 {height - 14})">
+          <path d="M0-5V0H{barKm * view.scale}V-5" />
+          <text x="4" y="-6">{barKm} km</text>
+        </g>
+      {/if}
       <text class="north" x="14" y="20">N ↑</text>
     </svg>
   {:else}
@@ -321,7 +336,7 @@
   <div class="buttons">
     <button aria-label="Zoom in" title="Zoom in" disabled={!origin} onclick={() => zoom(1.6)}>+</button>
     <button aria-label="Zoom out" title="Zoom out" disabled={!origin} onclick={() => zoom(1 / 1.6)}>−</button>
-    <button disabled={!origin} title="Show all {noun}" onclick={reset}>Reset</button>
+    <button disabled={!origin} title={follow ? `Show all ${noun}` : "Back to the start"} onclick={reset}>Reset</button>
   </div>
 </div>
 

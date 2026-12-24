@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
-  chooseOrigin, clampMap, destination, distanceKm, edgeArrow, fitMap, mapPath, MAX_KM, project,
+  chooseOrigin, clampMap, destination, distanceKm, edgeArrow, fitMap, HALF_WAY_KM, mapPath, MAX_KM, project,
   rings, roundKm, toScreen, trackOnMap, zoomMap, type MapData, type Position,
 } from "./geo"; // prettier-ignore
 
@@ -40,6 +40,18 @@ test("going somewhere and measuring agree", () => {
     const [x, y] = project(LONDON, there);
     expect(x).toBeCloseTo(200 * Math.sin((degrees * Math.PI) / 180), 3);
     expect(y).toBeCloseTo(200 * Math.cos((degrees * Math.PI) / 180), 3);
+  }
+});
+
+test("one can start from a pole", () => {
+  for (const pole of [90, -90]) {
+    for (const degrees of [0, 45, 133, 270]) {
+      const there = destination([pole, 0], degrees, 3000);
+      expect(distanceKm([pole, 0], there)).toBeCloseTo(3000, 6);
+      const [x, y] = project([pole, 0], there);
+      expect(x).toBeCloseTo(3000 * Math.sin((degrees * Math.PI) / 180), 3);
+      expect(y).toBeCloseTo(3000 * Math.cos((degrees * Math.PI) / 180), 3);
+    }
   }
 });
 
@@ -124,4 +136,31 @@ test("the bundled map is small enough and has coasts near London", () => {
   const points = mapPath(map.coast, map.scale, LONDON).split(/[ML]/).slice(1);
   const nearest = Math.min(...points.map((p) => Math.hypot(...(p.split(" ").map(Number) as [number, number]))));
   expect(nearest).toBeLessThan(80);
+});
+
+test("a map has its own limit", () => {
+  const far = { x: 5000, y: -30000, scale: 1e-6 };
+  expect(clampMap(far, size)).toEqual({ x: MAX_KM, y: -MAX_KM, scale: 300 / MAX_KM });
+  expect(clampMap(far, size, HALF_WAY_KM)).toEqual({ x: 5000, y: -HALF_WAY_KM, scale: 300 / HALF_WAY_KM });
+  expect(zoomMap({ x: 0, y: 0, scale: 0.05 }, size, 0.1, [400, 300], HALF_WAY_KM).scale).toBeCloseTo(300 / HALF_WAY_KM, 9);
+  expect(fitMap([[0, 0]], size, 7000, HALF_WAY_KM).scale).toBeCloseTo(300 / 7000, 9);
+  // No rings beyond the other side of the Earth.
+  for (const km of rings({ x: 0, y: 0, scale: 300 / HALF_WAY_KM }, size, [0, 0])) expect(km).toBeLessThan(HALF_WAY_KM);
+});
+
+test("coastlines of the whole Earth have no lines across the map", () => {
+  const map = JSON.parse(readFileSync("src/assets/map.json", "utf-8")) as MapData;
+  for (const origin of [LONDON, [90, 0], [-17, 180]] as Position[]) {
+    const d = mapPath(map.coast, map.scale, origin, HALF_WAY_KM);
+    let longest = 0;
+    for (const line of d.split("M").slice(1)) {
+      const points = line.split("L").map((p) => p.split(" ").map(Number));
+      for (let i = 1; i < points.length; i++) {
+        longest = Math.max(longest, Math.hypot(points[i]![0]! - points[i - 1]![0]!, points[i]![1]! - points[i - 1]![1]!));
+      }
+    }
+    expect(longest).toBeLessThan(3000);
+  }
+  // Antarctica is there, but only its outline.
+  expect(map.coast.some((line) => line[1]! < -60 * map.scale)).toBe(true);
 });

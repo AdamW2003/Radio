@@ -144,7 +144,7 @@ test("applies a preset, stops and starts from the keyboard", async ({ page }) =>
   await expect(frequency(page)).toHaveValue("121.500");
   await expect(page.getByLabel("Center")).toHaveValue("121.700"); // clear of the DC spike
   await expect(page.getByLabel("Mode")).toHaveValue("am");
-  await page.locator("header strong").click(); // leave the select box
+  await page.locator("header").first().click({ position: { x: 3, y: 3 } }); // leave the select box
   await page.keyboard.press("s");
   await expect(page.getByText("The radio is stopped.")).toBeVisible();
   await page.keyboard.press("s");
@@ -231,7 +231,7 @@ test("squelch, meter and tuning steps", async ({ page }) => {
   const level = page.getByTestId("level");
   await expect.poll(async () => parseFloat((await level.textContent())!)).toBeCloseTo(-30, 0);
   await expect(page.getByRole("checkbox", { name: /Squelch/ })).toBeChecked();
-  await page.locator("header strong").click();
+  await page.locator("header").first().click({ position: { x: 3, y: 3 } });
   await page.keyboard.press("ArrowRight");
   await expect(frequency(page)).toHaveValue("146.525"); // next multiple of 12.5 kHz
   await page.keyboard.press("ArrowRight");
@@ -295,7 +295,7 @@ test("locks the hardware while recording IQ, then plays it back", async ({ page 
   await expect(page.getByRole("alert")).toContainText("outside the band being recorded");
   await expect(frequency(page)).toHaveValue("99.500");
   await page.getByRole("button", { name: "Dismiss" }).click();
-  await page.locator("header strong").first().click();
+  await page.locator("header").first().click({ position: { x: 3, y: 3 } });
   await page.keyboard.press("s"); // must not cut the recording short
   await expect(page.getByRole("alert")).toContainText("Stop the recording");
   await expect(page.getByTestId("recorded")).toHaveText("00:04", { timeout: 8000 });

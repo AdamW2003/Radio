@@ -208,7 +208,21 @@ The bias tee isn't needed. Set the legs for the band: about 71 cm for FM broadca
 
 If signals appear on several frequencies at once or in the wrong slice, look at `SETTLE_S` in `src/radiokit/server/scanplan.py`.
 
-## 11. When everything is ticked
+## 11. Satellites
+
+The map and the list are calculated, so they need no dongle. Use your own location here, but never write it down.
+
+- [ ] **Passes (person):** compare the next passes with another source, such as [Heavens-Above](https://www.heavens-above.com). Rise, set and highest
+  elevation agree within a minute and a degree. (24 Dec 2026: over Greenwich, 71 passes agree with PyEphem to within 0.3 seconds. Both used the
+  same orbit data, so this says nothing about how good that is.)
+- [ ] **Seen in the sky (person):** on a clear evening pass of the space station, it is where the sky view says.
+- [ ] **Orbit data:** less than two days old for all satellites, with no error shown.
+- [ ] **A day:** satellites still move, and passed ones have left the list.
+
+For receiving Meteor-M (137.9 or 137.1 MHz), which this tab can't do yet: each leg about 52 cm, the dipole flat, opened to 120°, with a
+clear view of the sky. The bias tee isn't needed.
+
+## 12. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).
