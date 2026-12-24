@@ -87,6 +87,7 @@ class Setup:
         self.index = 0
         self.service.begin("rtlsdr", True)
         self.service.set_status("live", True)
+        self.settle()  # starting clears the list
 
     def feed(self, iq: ComplexArray, center: float = 1090e6, rate: float = 2e6) -> None:
         self.service.offer(IqBlock(iq, self.index, center, rate, 1))
@@ -96,6 +97,12 @@ class Setup:
     def send(self, *messages: bytes) -> None:
         at = [(0.0005 * (i + 1), m) for i, m in enumerate(messages)]
         self.feed(signal(at, 0.0005 * (len(messages) + 2)))
+
+    def update(self, fields: dict[str, Any]) -> None:
+        """As if a message with this in it had been decoded."""
+        found = type("D", (), {"fields": fields})()
+        with self.service._lock:
+            self.service._update(found, self.clock.now)
 
     def settle(self) -> None:
         done = threading.Event()
@@ -292,8 +299,7 @@ def test_trails_are_short(setup: Setup) -> None:
         setup.clock.now += 1
         fields = {"type": "position", "altitude_ft": None, "signal_db": -20.0}
         place = {"latitude": 50 + i / 1000, "longitude": 1.0}
-        d = type("D", (), {"fields": {"icao": "1", **fields, **place}})()
-        setup.service._update(d, setup.clock.now)  # type: ignore[arg-type]
+        setup.update({"icao": "1", **fields, **place})
     trail = setup.list["1"]["trail"]
     assert len(trail) == 60
     assert trail == sorted(trail)
@@ -304,7 +310,7 @@ def test_the_list_is_bounded(setup: Setup) -> None:
     for i in range(400):
         setup.clock.now += 0.01
         fields = {"icao": f"{i:06X}", "type": "identification", "callsign": "X", "signal_db": 0.0}
-        setup.service._update(type("D", (), {"fields": fields})(), setup.clock.now)  # type: ignore[arg-type]
+        setup.update(fields)
     assert len(setup.list) == 300
     assert "000000" not in setup.list
 
