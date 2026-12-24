@@ -366,20 +366,29 @@
     background: #fff;
   }
 
-  /* Room for everything in a window 1280 px wide, also while audio plays. */
+  /* Room for everything in a window 1280 px wide, also while audio plays and with wide fonts. */
   @media (max-width: 1400px) {
     header {
-      gap: 6px;
+      gap: 5px;
     }
 
-    .tabs button {
-      padding: 0 7px;
+    strong {
+      font-size: 13px;
+    }
+
+    #freq {
+      width: 118px;
+    }
+
+    button,
+    select {
+      padding-inline: 6px;
     }
 
     form,
     .group,
     .audio {
-      gap: 4px;
+      gap: 3px;
     }
 
     .volume {
