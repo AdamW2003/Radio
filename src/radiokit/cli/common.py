@@ -158,19 +158,9 @@ def live_source(settings: RadioSettings, simulate: bool, realtime: bool = True) 
     """An :class:`RtlSdrSource`, or a :class:`SyntheticSource` of :func:`default_scene` when
     ``simulate`` is set (no hardware needed)."""
     if simulate:
-        from radiokit.sources.synthetic import SyntheticSource, default_scene
+        from radiokit.sources.synthetic import simulated_radio
 
-        return SyntheticSource(
-            settings.sample_rate,
-            settings.center_freq,
-            default_scene(),
-            # ~1 LSB of the 8-bit ADC, like a dongle at sensible gain (dithers quantization)
-            noise_dbfs=-42,
-            realtime=realtime,
-            emulate_rtlsdr=True,
-            lo_offset_hz=settings.lo_offset_hz,
-            seed=int(dt.datetime.now().timestamp()),
-        )
+        return simulated_radio(settings, realtime=realtime)
     from radiokit.sources.rtlsdr import RtlSdrSource
 
     return RtlSdrSource.from_settings(settings)

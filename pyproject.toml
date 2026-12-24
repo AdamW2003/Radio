@@ -13,8 +13,18 @@ dependencies = [
     "typer>=0.12",
     "rich>=13",
     "matplotlib>=3.8",
+    "pillow>=10",
     "pydantic>=2.6",
     "sounddevice>=0.4.6",
+]
+
+[project.optional-dependencies]
+# `radio ui`: the browser interface. Everything else works without it.
+ui = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "websockets>=13",
+    "skyfield>=1.49",  # ISS pass prediction
 ]
 
 [project.scripts]
@@ -25,8 +35,13 @@ radio = "radiokit.cli.main:app"
 # mydecoder = "mypkg.decoders:MyDecoder"
 
 [dependency-groups]
-dev = [
+test = [
     "pytest>=8",
+    "pysstv>=0.5.7",  # an independent SSTV encoder to check the decoder against (MIT)
+]
+dev = [
+    { include-group = "test" },
+    "radiokit[ui]",
     "ruff>=0.6",
     "mypy>=1.11",
 ]
@@ -34,6 +49,10 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build]
+# The built browser interface (`make ui`) is not in git but belongs in released packages.
+artifacts = ["src/radiokit/server/static/**"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/radiokit"]
@@ -65,5 +84,5 @@ files = ["src"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["rtlsdr.*", "sounddevice", "sigmf.*", "scipy.*", "matplotlib.*"]
+module = ["rtlsdr.*", "sounddevice", "sigmf.*", "scipy.*", "matplotlib.*", "skyfield.*"]
 ignore_missing_imports = true

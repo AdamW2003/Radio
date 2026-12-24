@@ -133,6 +133,8 @@ uv run radio devices
 uv run pytest --hardware -m hardware     # real-hardware tests
 ```
 
+The first time, continue with [dongle-checklist.md](dongle-checklist.md).
+
 ---
 
 ## Common errors

@@ -166,3 +166,16 @@ def test_committed_fm_sample_demodulates_to_1khz() -> None:
         audio = np.concatenate([d.process(b) for b in src.stream(16384)])
     assert audio.size == pytest.approx(0.4 * 48e3, abs=10)
     assert dominant_freq(audio[2000:], d.output_rate) == pytest.approx(1000, abs=5)
+
+
+@pytest.mark.parametrize("mode", ["usb", "lsb"])
+def test_ssb_bandwidth_sets_the_audio_passband(mode: str) -> None:
+    fs = 1.024e6
+    f = 4000.0 if mode == "usb" else -4000.0
+    x = (0.1 * np.exp(2j * np.pi * f * np.arange(300_000) / fs)).astype(np.complex64)
+    narrow, wide = (
+        make_demodulator(mode, fs, bandwidth_hz=bw, squelch_db=None).process(x)[7000:]
+        for bw in (6e3, 10e3)
+    )
+    assert np.std(wide) > 0.1
+    assert np.std(narrow) < 0.02 * np.std(wide)

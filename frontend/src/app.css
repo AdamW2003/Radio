@@ -1,0 +1,171 @@
+:root {
+  --bg: #0b0f10;
+  --panel: #12181a;
+  --raised: #1b2326;
+  --line: #2a3438;
+  --text: #dfe6e6;
+  --muted: #93a1a4;
+  --accent: #ffb454;
+  --trace: #a5d8dd;
+  --bad: #ff8073;
+  --bad-bg: #351a18;
+  --record: #c9302c;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, monospace;
+  color-scheme: dark;
+  accent-color: var(--accent);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+input[type="text"],
+input[type="number"] {
+  height: 28px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 8px;
+}
+
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: #4a5a5f;
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1c1204;
+  font-weight: 600;
+}
+
+input[type="range"] {
+  width: 100%;
+  margin: 0;
+  height: 20px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+button.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 16px 20px;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+dialog h2,
+aside dialog h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+/* Bars above the waterfall */
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 40px;
+  padding: 5px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+/* Sidebar sections */
+aside section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+}
+
+aside section + section {
+  border-top: 1px solid var(--line);
+}
+
+aside h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+aside p {
+  margin: 0;
+  color: var(--muted);
+}
+
+aside label {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  color: var(--muted);
+}
+
+aside label.slider {
+  display: block;
+}
+
+aside label.slider > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+aside label.check {
+  display: flex;
+  gap: 8px;
+  color: var(--text);
+}
+
+aside .value,
+aside select {
+  color: var(--text);
+}

@@ -35,9 +35,11 @@ decoder_options = { bandwidth_hz = 200e3 }
 notes = "Offset tuning moves the DC spike 300 kHz away; the decoder's channel filter removes it."
 
 [adsb_1090]
-description = "ADS-B / Mode S at 1090 MHz, 2 MS/s (record now; decoder is future work)"
+description = "Aircraft positions: ADS-B at 1090 MHz, 2 MS/s (decoder: adsb)"
 radio = { center_freq = "1090M", sample_rate = "2M", gain = 49.6 }
-notes = "Mode S PPM chips are 0.5 µs, so 2 MS/s gives exactly one sample per chip."
+decoder = "adsb"
+notes = """The decoder needs exactly 2 MS/s with 1090 MHz in the center: half a bit is 0.5 µs, so
+there is one sample for each. Antenna near a window or outside, each leg about 6.9 cm."""
 
 [hf_direct]
 description = "HF via direct sampling (Q branch), 40 m amateur band, LSB"
@@ -45,6 +47,15 @@ radio = { center_freq = "7.1M", sample_rate = "2.048M", direct_sampling = 2, gai
 demod = { mode = "lsb" }
 notes = """Direct sampling bypasses the R820T2: tuner gain has no effect, sensitivity is modest,
 and strong broadcast stations can alias. A long wire + 24 MHz low-pass filter helps."""
+
+[iss_sstv]
+description = "SSTV pictures from the ISS, 145.8 MHz FM (only during occasional events)"
+radio = { center_freq = "145.8M", sample_rate = "1.024M", gain = 40, lo_offset_hz = "250k" }
+demod = { mode = "nbfm", bandwidth_hz = "20k" }
+decoder = "sstv"
+notes = """The ISS sends SSTV only during announced events, usually in PD120: see
+https://www.ariss.org. A pass without an event brings no pictures. 5 kHz deviation; up to
+3.4 kHz of Doppler shift fits in the 20 kHz channel. Squelch must stay open."""
 
 [ham_2m_nbfm]
 description = "2 m amateur FM simplex calling frequency (146.52 MHz, IARU R2), NBFM"

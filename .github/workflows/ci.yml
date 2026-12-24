@@ -30,3 +30,49 @@ jobs:
         run: uv run pytest
         env:
           MPLBACKEND: Agg
+
+  without-ui:
+    # The command line must keep working when the optional `ui` packages are not installed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-default-groups --group test
+      - run: uv run --no-sync pytest
+        env:
+          MPLBACKEND: Agg
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: uv sync --locked
+      - name: Install, check, test and build the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run build
+      - name: Browser smoke test
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: The built wheel serves the interface without Node.js
+        run: |
+          uv build --wheel
+          uv venv /tmp/wheel
+          uv pip install --python /tmp/wheel "$(ls dist/*.whl)[ui]"
+          cd /tmp && (timeout 15 wheel/bin/radio ui --simulate --no-open &)
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8073/ | grep -q 'id="app"'

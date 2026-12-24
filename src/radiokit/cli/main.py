@@ -4,10 +4,12 @@ Commands that take live input (``record``, ``listen``, ``spectrum``, ``scan``, `
 accept ``--simulate`` to use a virtual radio instead of a dongle.
 """
 
+import json
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
+from pydantic import ValidationError
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
@@ -24,6 +26,9 @@ from radiokit.cli.common import (
     setup_logging,
 )
 from radiokit.units import format_duration, format_freq
+
+if TYPE_CHECKING:
+    from radiokit.decoders import Decoder, Detection
 
 app = typer.Typer(
     name="radio",
@@ -711,10 +716,52 @@ def decoders() -> None:
     console.print(table)
 
 
+def _show_detection(d: "Detection", json_out: bool) -> None:
+    if json_out:
+        print(json.dumps(d.to_dict()), flush=True)
+    else:
+        console.print(f"[bold]{d.time_s:9.4f}s[/] {d.summary}", soft_wrap=True, highlight=False)
+
+
+def _decode_wav(
+    cls: "type[Decoder]",
+    file: Path,
+    options: dict[str, object],
+    json_out: bool,
+    duration: float | None,
+) -> None:
+    """Run a decoder on demodulated audio."""
+    from radiokit.sources.wav import WavReader
+
+    try:
+        with WavReader(file) as wav:
+            decoder = cls.for_audio(wav.sample_rate, **options)
+            if not json_out:
+                console.print(f"Decoding [bold]{cls.name}[/] from {file}  (Ctrl+C to stop)")
+            limit = None if duration is None else round(duration * wav.sample_rate)
+            count = 0
+            try:
+                for block in wav.blocks(limit):
+                    for d in decoder.process_audio(block):
+                        _show_detection(d, json_out)
+                        count += 1
+            except KeyboardInterrupt:
+                pass
+            for d in decoder.flush():
+                _show_detection(d, json_out)
+                count += 1
+    except (OSError, TypeError, ValueError) as exc:
+        fail(f"cannot decode {file}: {exc}")
+    if not json_out:
+        console.print(f"{count} detection(s) in {format_duration(wav.duration_s)} of audio")
+
+
 @app.command()
 def decode(
     decoder: Annotated[str, typer.Argument(help="Decoder name (see `radio decoders`).")],
-    file: Annotated[Path | None, typer.Option("--file", help="Decode a recording.")] = None,
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Decode an IQ recording, or a WAV file (sstv).")
+    ] = None,
     freq: FreqOpt = None,
     preset: PresetOpt = None,
     rate: RateOpt = None,
@@ -732,8 +779,6 @@ def decode(
     simulate: SimOpt = False,
 ) -> None:
     """Run a decoder on a recording (--file) or live input (--freq / --preset)."""
-    import json
-
     from radiokit.decoders import Detection, get_decoder
     from radiokit.pipeline import DecoderSink, run_pipeline
     from radiokit.sources.base import SampleSource
@@ -745,6 +790,9 @@ def decode(
         fail(str(exc).strip('"'))
     options: dict[str, object] = {}
     source: SampleSource
+    if file is not None and file.suffix.lower() == ".wav":
+        _decode_wav(cls, file, _parse_options(option), json_out, duration_opt(duration))
+        return
     if file is not None:
         p = load_preset(preset)
         try:
@@ -767,10 +815,7 @@ def decode(
         open_source_or_fail(source)
 
     def show(d: Detection) -> None:
-        if json_out:
-            print(json.dumps(d.to_dict()), flush=True)
-        else:
-            console.print(f"[bold]{d.time_s:9.4f}s[/] {d.summary}")
+        _show_detection(d, json_out)
 
     if not json_out:
         where = str(file) if file else format_freq(source.center_freq)
@@ -785,6 +830,80 @@ def decode(
             f"{len(sink.detections)} detection(s) in "
             f"{format_duration(res.samples / source.sample_rate)} of signal"
         )
+
+
+@app.command()
+def ui(
+    host: Annotated[str, typer.Option("--host", help="Address to listen on.")] = "127.0.0.1",
+    port: Annotated[
+        int, typer.Option("--port", min=0, max=65535, help="0 = any free port.")
+    ] = 8073,
+    allow_host: Annotated[
+        list[str] | None,
+        typer.Option("--allow-host", help="Extra host name browsers may use (repeatable)."),
+    ] = None,
+    freq: FreqOpt = None,
+    preset: PresetOpt = None,
+    rate: RateOpt = None,
+    gain: GainOpt = None,
+    ppm: PpmOpt = None,
+    direct_sampling: DirectOpt = None,
+    device: DeviceOpt = None,
+    simulate: SimOpt = False,
+    recordings: Annotated[
+        Path, typer.Option("--recordings", help="Folder to record to and play from.")
+    ] = Path("recordings"),
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the page in your browser.")
+    ] = True,
+) -> None:
+    """Open the browser interface: a live waterfall and receiver served from this computer.
+
+    The receiver starts right away with --simulate, --freq or --preset; otherwise choose a
+    source in the browser.
+    """
+    try:
+        from radiokit.server.config import SourceConfig, receiver_for
+        from radiokit.server.runner import bind, browser_available, serve
+        from radiokit.server.security import is_loopback
+    except ModuleNotFoundError as exc:
+        fail(
+            f"the browser interface needs extra packages ({exc.name} is missing). Install them "
+            "with `uv sync --extra ui` or `pip install 'radiokit[ui]'`"
+        )
+    p = load_preset(preset or (None if freq else "fm_broadcast"))
+    settings = radio_settings(p, freq=freq, rate=rate, gain=gain, ppm=ppm,
+                              direct_sampling=direct_sampling, device=device)  # fmt: skip
+    try:
+        receiver = receiver_for(p, settings.center_freq)
+        kind = "simulated" if simulate else "rtlsdr"
+        config = SourceConfig.from_radio(kind, settings, receiver)  # type: ignore[arg-type]
+    except ValidationError as exc:
+        reasons = [e["msg"].removeprefix("Value error, ") for e in exc.errors()]
+        fail(f"invalid radio settings: {'; '.join(reasons)}")
+    try:
+        sock = bind(host, port)
+    except OSError as exc:
+        fail(f"cannot listen on {host}:{port}: {exc.strerror or exc}. Try another --port")
+    shown = "localhost" if host in ("0.0.0.0", "::") else f"[{host}]" if ":" in host else host
+    url = f"http://{shown}:{sock.getsockname()[1]}/"
+    if not is_loopback(host):
+        console.print(
+            "[bold yellow]warning:[/] anyone who can reach this address can control the radio; "
+            "there is no password."
+        )
+    console.print(f"radiokit is running at [bold]{url}[/]  (Ctrl+C to stop)")
+    serve(
+        sock,
+        host,
+        config=config,
+        receiver=receiver or receiver_for(None, settings.center_freq),
+        autostart=simulate or freq is not None or preset is not None,
+        extra_hosts=allow_host or (),
+        recordings=recordings,
+        preset_decoder=p.decoder if p else None,
+        open_url=url if open_browser and browser_available() else None,
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover

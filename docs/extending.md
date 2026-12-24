@@ -8,7 +8,9 @@ Two common extensions: a **decoder** (turns IQ into decoded messages) and a **pr
 A decoder is a class that receives complex64 IQ blocks at a fixed sample rate and returns
 `Detection` objects. Base class and registry:
 [`radiokit/decoders/base.py`](../src/radiokit/decoders/base.py). Full example:
-[`radiokit/decoders/ook.py`](../src/radiokit/decoders/ook.py) (433 MHz OOK, PWM/PPM).
+[`radiokit/decoders/ook.py`](../src/radiokit/decoders/ook.py) (433 MHz OOK, PWM/PPM). For a decoder
+that demodulates FM first and produces files, see
+[`radiokit/decoders/sstv.py`](../src/radiokit/decoders/sstv.py).
 
 ### The contract
 
@@ -62,6 +64,9 @@ Rules that make a decoder behave the same on live and recorded data:
    class docstring shows in `radio decoders`. CLI `-O key=value` values are parsed as
    bool/None/int/frequency (`200k`)/str before reaching the constructor.
 
+7. **If losing samples would confuse it**, implement `skip(samples)`. It is called with the number of samples that are
+   missing before the next block, as `AdsbDecoder` needs for not joining the halves of two messages.
+
 ### Registering it
 
 **In your own script** the `@register_decoder` decorator is enough: importing the module
@@ -81,7 +86,11 @@ it on first use of the registry. A plugin that fails to import produces a warnin
 skipped; it doesn't break the CLI.
 
 **Inside radiokit**, put the module in `src/radiokit/decoders/` and import it in
-`available_decoders()`, as is done for `ook`.
+`available_decoders()`, as is done for `ook`, `sstv` and `adsb`.
+
+**Decoders that work on demodulated audio** can also accept WAV files: implement the class method
+`for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` does. `radio decode mything
+--file x.wav` then uses them.
 
 ### Testing it without hardware
 
@@ -96,6 +105,8 @@ src = SyntheticSource(1.024e6, 433.92e6, [MyEmitter(433.95e6)], noise_dbfs=-42,
 iq = src.capture(200_000)
 dets = MyDecoder(1.024e6).process(iq) + ...
 ```
+
+For whole transmissions there are ready-made emitters, such as `SstvStation` and `AdsbTraffic`.
 
 To create a small committed fixture, follow `scripts/make_fixtures.py`. Use a low sample
 rate (250 kS/s) and cu8 so it stays well under a few hundred KB, and run `make fixtures`.

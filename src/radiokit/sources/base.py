@@ -41,19 +41,27 @@ class DropEvent:
 
 @dataclass
 class StreamStats:
-    """Counters updated by a source while streaming."""
+    """Counters updated by a source while streaming.
+
+    ``drop_events`` keeps every gap by default, so a recording can annotate them all. A source
+    that streams for hours can set ``max_drop_events`` to keep only the latest ones; the
+    counters stay exact.
+    """
 
     samples_delivered: int = 0
     blocks_delivered: int = 0
     dropped_samples: int = 0
     dropped_blocks: int = 0
     drop_events: list[DropEvent] = field(default_factory=list)
+    max_drop_events: int | None = None
 
     def record_drop(self, sample_index: int, samples: int, blocks: int = 1) -> None:
         """Register lost samples at ``sample_index`` of the delivered stream."""
         self.dropped_samples += samples
         self.dropped_blocks += blocks
         self.drop_events.append(DropEvent(sample_index, samples))
+        if self.max_drop_events is not None:
+            del self.drop_events[: max(0, len(self.drop_events) - self.max_drop_events)]
 
 
 @dataclass
@@ -104,6 +112,15 @@ class SampleSource(ABC):
     @abstractmethod
     def center_freq(self) -> float:
         """RF frequency (Hz) corresponding to 0 Hz in the complex baseband."""
+
+    @property
+    def block_center_freq(self) -> float:
+        """Center frequency at which the most recently yielded block was *acquired*.
+
+        Differs from :attr:`center_freq` just after a retune on sources that buffer samples:
+        blocks already in the buffer still belong to the old frequency.
+        """
+        return self.center_freq
 
     def info(self) -> SourceInfo:
         """Metadata describing this source."""

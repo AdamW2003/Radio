@@ -39,6 +39,7 @@ from radiokit.dsp.spectrum import (
     psd,
     spectrogram,
 )
+from radiokit.dsp.squelch import Squelch
 from radiokit.dsp.types import ComplexArray, FloatArray
 from radiokit.dsp.window import get_window
 
@@ -54,6 +55,7 @@ __all__ = [
     "Resampler",
     "Spectrogram",
     "Spectrum",
+    "Squelch",
     "WaterfallBuilder",
     "WelchAccumulator",
     "band_power_db",

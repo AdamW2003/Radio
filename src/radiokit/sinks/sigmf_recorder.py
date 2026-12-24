@@ -6,7 +6,8 @@ open directly in tools like inspectrum, SigDigger, GNU Radio or Python ``sigmf``
 
 Data is streamed to disk block by block. The SHA-512 checksum is computed incrementally and
 metadata is written on :meth:`SigMFRecorder.close`, so a recording stopped with Ctrl+C is
-still valid.
+still valid. Call :meth:`SigMFRecorder.checkpoint` early in a long recording to make even one
+cut off by a crash or power failure readable.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import sigmf
 from sigmf import SigMFFile
 
 from radiokit import __version__
-from radiokit.dsp.convert import to_datatype
+from radiokit.dsp.convert import bytes_per_sample, to_datatype
 from radiokit.dsp.types import ComplexArray
 from radiokit.sinks.base import Sink
 from radiokit.sources.base import SourceInfo
@@ -89,6 +90,12 @@ class SigMFRecorder(Sink[ComplexArray]):
         self._hash = hashlib.sha512()
         self._start_time: str | None = start_time
         self._closed = False
+        self._intact = True  # False once a write failed: the checksum no longer applies
+
+    @property
+    def bytes_written(self) -> int:
+        """Size of the data file so far."""
+        return self.samples_written * bytes_per_sample(self.datatype)
 
     @classmethod
     def from_source_info(
@@ -132,7 +139,11 @@ class SigMFRecorder(Sink[ComplexArray]):
         if self._fh is None:
             self.open()
         raw = to_datatype(block, self.datatype)
-        self._fh.write(raw)
+        try:
+            self._fh.write(raw)
+        except OSError:
+            self._intact = False
+            raise
         self._hash.update(raw)
         self.samples_written += block.size
 
@@ -173,7 +184,7 @@ class SigMFRecorder(Sink[ComplexArray]):
             dropped_samples=int(dropped_samples),
         )
 
-    def build_metadata(self) -> SigMFFile:
+    def build_metadata(self, checksum: bool = True) -> SigMFFile:
         """Construct the :class:`sigmf.SigMFFile` describing what has been written so far."""
         global_info: dict[str, Any] = {
             "core:datatype": self.datatype,
@@ -194,8 +205,10 @@ class SigMFRecorder(Sink[ComplexArray]):
             if v is not None:
                 global_info[k if ":" in k else f"radiokit:{k}"] = v
         meta = SigMFFile(global_info=global_info)
-        meta.set_data_file(self.data_path, skip_checksum=True)
-        meta.set_global_field("core:sha512", self._hash.hexdigest())
+        if self.samples_written:  # sigmf cannot open an empty file
+            meta.set_data_file(self.data_path, skip_checksum=True)
+        if checksum:
+            meta.set_global_field("core:sha512", self._hash.hexdigest())
         capture: dict[str, Any] = {"core:frequency": self.center_freq}
         if self._start_time:
             capture["core:datetime"] = self._start_time
@@ -204,12 +217,28 @@ class SigMFRecorder(Sink[ComplexArray]):
             meta.add_annotation(start, length, dict(ann))
         return meta
 
+    def checkpoint(self) -> None:
+        """Write preliminary metadata (without a checksum); :meth:`close` replaces it."""
+        if self._fh is None:
+            self.open()
+        self._fh.flush()
+        self.build_metadata(checksum=False).tofile(self.meta_path, overwrite=True)
+
     def close(self) -> None:
-        """Flush data and write the ``.sigmf-meta`` file."""
+        """Flush data and write the ``.sigmf-meta`` file.
+
+        The metadata is written even if the data could not be flushed (e.g. disk full); the
+        error is raised afterwards.
+        """
         if self._fh is None or self._closed:
             return
-        self._fh.close()
-        self.build_metadata().tofile(self.meta_path, overwrite=True)
-        self._fh = None
+        fh, self._fh = self._fh, None
         self._closed = True
         super().close()
+        try:
+            fh.close()
+        except OSError:
+            self._intact = False
+            raise
+        finally:
+            self.build_metadata(checksum=self._intact).tofile(self.meta_path, overwrite=True)

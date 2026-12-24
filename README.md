@@ -3,11 +3,14 @@
 A clean, tested Python foundation for working with an **RTL-SDR Blog V3** on Linux:
 **acquire** IQ from the dongle, **record** it to SigMF without dropping samples, **play it back**
 as if it were live, **look at it** (spectrum, waterfall, band scan), **demodulate** it
-(WBFM, NBFM, AM, USB/LSB) and **decode** it with plug-in decoders.
+(WBFM, NBFM, AM, USB/LSB) and **decode** it with plug-in decoders, including ADS-B from
+aircraft and SSTV pictures as sent by the International Space Station. All of it works from the command line, from Python, and
+most of it in a [browser interface](#browser-interface).
 
-It is a base to build on (ADS-B, weather satellites, ISM sensors, pagers, scanners…), not a
-finished application. Hardware is just one interchangeable source, so every part works on a
-machine without a dongle: there is a synthetic "virtual radio" and there are sample recordings.
+It is also a base to build on (weather satellites, ISM sensors, pagers, scanners…). Hardware is just one interchangeable source, so every part works on a machine without a
+dongle: there is a synthetic "virtual radio" and there are sample recordings.
+
+**Just want to use the radio?** Go to [Browser interface](#browser-interface).
 
 > **Receive only.** radiokit never transmits (the V3 can't). **Legal note:** laws on receiving
 > and decoding transmissions vary by country. Decoding encrypted, cellular, private pager or
@@ -42,23 +45,237 @@ uv run radio play recordings/fm.sigmf-meta --demod wbfm
 # 5. See its spectrum and waterfall (a window; or -o fm.png to save a picture)
 uv run radio spectrum --file recordings/fm.sigmf-meta
 
-# 6. Run the test suite
+# 6. Or do all of this in the browser: see "Browser interface" below
+make ui                      # once, and after each update
+uv run radio ui -f 100.1M
+
+# 7. Run the test suite
 make test            # or: uv run pytest
 ```
 
 Tip: `source .venv/bin/activate` lets you type `radio …` instead of `uv run radio …`.
 
+**First time with a real dongle?** Go through [docs/dongle-checklist.md](docs/dongle-checklist.md)
+once. It has the commands, the expected results, and what has been confirmed so far.
+
 **No dongle?** Every live command accepts `--simulate`, which uses a virtual radio with FM
 stations at 88.5, 94.9, 99.5, 100.1 and 104.3 MHz, AM airband at 121.5 MHz, NBFM at
-146.52 MHz, an OOK sensor at 433.92 MHz and a CW carrier at 7.1 MHz. The bundled recordings
+146.52 MHz, an SSTV station that repeats a test card at 145.8 MHz, an OOK sensor at 433.92 MHz
+and a CW carrier at 7.1 MHz. The bundled recordings
 in [`data/samples/`](data/samples) work with every file-based command:
 
 ```bash
 uv run radio listen --preset fm_broadcast --simulate
 uv run radio play data/samples/fm_broadcast_synthetic.sigmf-meta -o fm.wav
 uv run radio decode ook --file data/samples/ism433_ook_synthetic.sigmf-meta
+uv run radio decode sstv --file data/samples/sstv_robot36_wikipedia.wav -O output=pictures
 uv run radio scan --start 88M --stop 108M --step 2M --simulate --plot scan.png
 ```
+
+## Browser interface
+
+A complete receiver in your browser: see a whole band at once, click a signal to hear it, record it,
+and decode pictures from the space station.
+
+![The browser interface receiving a real FM station on 104.8 MHz: spectrum on top, waterfall below,
+and the radio's controls on the right](docs/images/ui.png)
+
+**Contents:** [Start it](#start-it) · [Your first station](#your-first-station) ·
+[The screen](#the-screen) · [Tuning](#tuning) · [Antenna length](#antenna-length) ·
+[Gain](#gain) · [Recording](#recording) · [Space station](#space-station-pictures-and-passes) ·
+[Shortcuts](#shortcuts) · [Where your files are](#where-your-files-are) ·
+[If something is wrong](#if-something-is-wrong)
+
+### Start it
+
+Once, and again after updating radiokit (needs Node.js 22.12 or newer):
+
+```bash
+make ui
+```
+
+Then, each time, from the repository folder:
+
+| Command | What happens |
+|---|---|
+| `uv run radio ui -f 100.1M` | Uses the dongle and tunes to 100.1 MHz right away |
+| `uv run radio ui` | Opens the page; choose the source there |
+| `uv run radio ui --preset airband` | Uses the dongle with a ready-made setup |
+| `uv run radio ui --simulate` | A virtual radio: works without a dongle |
+
+Your browser opens <http://127.0.0.1:8073>. If it doesn't, open that address yourself. It has
+been tested in Chromium (the base of Chrome and Edge); Firefox should work but hasn't been tested. **Closing the page doesn't stop the radio**; press **Ctrl+C** in the
+terminal to quit.
+
+Only one program can use the dongle at a time, so close other SDR programs first.
+
+### Your first station
+
+1. Connect the antenna and the dongle. For FM broadcast, set each leg of the dipole to about 71 cm.
+2. Run `uv run radio ui`. On the right, set **Source** to *RTL-SDR dongle* and **Preset** to
+   *fm_broadcast*. Press **Start radio** if it isn't running.
+3. Type the frequency of a local station at the top, such as `104.8`, and press Enter.
+4. Press **Play**. You should hear it at once.
+5. If *Signal is clipping* appears, untick **Automatic gain** and set **Gain** to about 30 dB.
+6. In the Americas and South Korea, use the preset *fm_broadcast_us* instead.
+
+### The screen
+
+- **Top bar:** the tabs *Receiver* and [*Aircraft*](#aircraft), frequency, tuning step, mode, Play, volume, Record,
+  Recordings and SSTV.
+- **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
+- **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
+- **Highlighted channel:** what you are listening to.
+- **Thin line in the middle of the band:** made by the dongle itself. It isn't a signal.
+- **Right side:** *Radio* (source, sample rate, gain), *Receiver* (signal level, squelch, bandwidth) and
+  *Display* (colors, speed). Scroll it to see everything.
+- **Bottom bar:** *Dropped samples* should stay at 0, *Rows/s* at about 30.
+
+### Tuning
+
+- **Click a signal** to tune to it, or **drag the highlighted channel**. Drag its edges to change the bandwidth.
+- **Scroll** to zoom in, **drag** the background to move sideways, press **0** to see everything again.
+- **← / →** move one step. The step is chosen next to the frequency.
+- You can type `100.1` (MHz), `7100k` or `433.92M`.
+- You see 2.4 MHz at a time. Tuning further away moves the whole view by itself.
+
+Choose the **mode** that fits the signal; the wrong one sounds like noise or garble:
+
+| Mode | For | Preset |
+|---|---|---|
+| WBFM | Broadcast radio, 88–108 MHz | *fm_broadcast* |
+| AM | Aircraft, 118–137 MHz | *airband* |
+| NBFM | Amateur radio, walkie-talkies, the space station | *ham_2m_nbfm*, *iss_sstv* |
+| USB / LSB | Shortwave voice, below 30 MHz (V3 only, with a long wire) | *hf_direct* |
+
+**Squelch** silences the noise between transmissions, which helps on airband and amateur radio. Tick it and
+move the slider just above the level shown when nobody is talking. Leave it off for broadcast radio.
+
+### Antenna length
+
+Set **each leg** of the dipole to 7130 ÷ frequency in MHz, in centimeters. A few centimeters
+don't matter.
+
+| Receiving | Frequency | Each leg |
+|---|---|---|
+| FM broadcast | 100 MHz | 71 cm |
+| Airband (voice) | 125 MHz | 57 cm |
+| Amateur radio (2 m), space station | 146 MHz | 49 cm |
+| Sensors, remote controls | 434 MHz | 16 cm |
+| Aircraft positions (ADS-B) | 1090 MHz | 6.9 cm |
+
+Near a window or outside is best, away from computers. Hold it upright first, then try it flat.
+
+### Gain
+
+- Too little gain and weak signals disappear; too much and false signals appear everywhere.
+- **Automatic gain** is a good start, but it can overload near a strong station. When *Signal is
+  clipping* appears, untick it and lower the gain until the message goes away. 20–30 dB suits strong
+  FM stations, 40 dB or more weak signals.
+- **Correction** is only needed if every station is off by the same small amount.
+- **Leave the bias tee off.** It puts 4.5 V on the antenna port, for amplifiers that need it, and can damage the
+  dongle with other antennas. The antenna that comes with the V3 doesn't need it.
+
+### Recording
+
+Choose what to record next to **Record**, then press it, or **R**. Press again to stop.
+
+| Choice | What you get | Size per hour |
+|---|---|---|
+| Audio | What you hear, as WAV | 0.35 GB |
+| IQ | The whole band. You can tune around in it later | 17 GB at 2.4 MS/s |
+| IQ + audio | Both | |
+
+- While IQ is recorded, sample rate, center and gain are locked. You can still tune inside the band.
+- Recording continues when you close the page. It stops by itself when the disk is nearly full (0.5 GB left).
+- **Recordings** lists everything, to play, download or delete. An IQ recording plays like a live radio, with
+  pause and rewind; **Back to the dongle** returns to live reception.
+
+### Space station pictures and passes
+
+> The International Space Station sends pictures (SSTV) **only during occasional events**. On all other days
+> a pass brings nothing to see, and that isn't a fault. [ARISS](https://www.ariss.org) announces the events.
+
+**To receive pictures:** set each leg to 49 cm, put the antenna outside with a clear view of the sky, and choose the
+preset *iss_sstv*. The **SSTV** panel opens, and pictures appear there line by line. They are saved in the
+**Gallery**. To try it now, use `--simulate`: a virtual station sends a test card.
+
+**To see when the station passes:** open **SSTV** and type in your location (such as `51.5` and `-0.13`). You get a
+countdown, the highest elevation and the direction. Passes above 30° are the good ones. Your location is
+stored only on this computer and never sent anywhere.
+
+**To record passes without being there:** tick **Record passes automatically**. `radio ui` must be running and the
+computer awake. Each pass takes about 1.3 GB, and afterwards the radio goes back to what it was receiving.
+
+**To look for pictures in a recording:** **Recordings → Find pictures**. This also works for WAV files that you copy
+into the recordings folder.
+
+### Aircraft
+
+Most airliners, and many smaller aircraft, send their position on 1090 MHz (ADS-B). The **Aircraft** tab shows them on
+a map and in a table.
+
+1. Set each leg of the dipole to about 6.9 cm. Hold it upright, near a window or outside: these signals don't pass
+   through buildings well.
+2. Open **Aircraft** and press **Start tracking**. This retunes the radio. **Stop tracking** goes back to what you were
+   receiving.
+3. Enter your location if you want range rings and distances. It is stored only on this computer.
+
+Point at an aircraft in the table to see it on the map, or the other way around. Click to keep it highlighted. A dash means
+that the aircraft hasn't sent the value. To try it without a dongle, use `--simulate`.
+
+**Listen to airband** stops tracking and switches to aircraft voice: the radio can do only one at a time, so the map
+stops updating. Type in the frequency of your local tower or approach; the preset's 121.5 MHz is the emergency channel
+and usually silent. Nothing in a voice transmission tells which aircraft on the map it comes from.
+
+The map is rough, works offline and isn't meant for navigation.
+
+### Shortcuts
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| Space | Play / stop audio | ← / → | Tune one step |
+| M | Mute | Shift + ← / → | Move the view |
+| ↑ / ↓ | Volume | + / − | Zoom |
+| F | Type a frequency | 0 | Show the full band |
+| R | Start / stop recording | A | Automatic color range |
+| S | Start / stop the radio | P | Show / hide SSTV |
+| ? | Show this list | | |
+
+In the **Aircraft** tab, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows all aircraft, **Esc** lets go of the
+highlighted one, and the arrow keys move the map when it has the focus. The other keys do nothing there.
+
+### Where your files are
+
+| What | Where |
+|---|---|
+| Recordings | `recordings/` in the folder where you started it, or `--recordings DIR` |
+| Pictures | `sstv/` inside the recordings folder |
+| Your location | `~/.config/radiokit/station.json` |
+| Your own presets | `~/.config/radiokit/presets.toml` ([how to write them](docs/extending.md#adding-a-preset)) |
+
+### If something is wrong
+
+| What you see | What to do |
+|---|---|
+| *No dongle found* | Plug it in directly, not through a hub, then **Start radio**. Check with `uv run radio devices` |
+| *The dongle driver is not installed* | Run `scripts/setup-linux.sh`, then unplug and replug the dongle |
+| *Another program is using the dongle* | Close other SDR programs and any second `radio ui` |
+| *The dongle was disconnected* | Plug it back in and press **Start radio** |
+| *Signal is clipping* | Lower the gain |
+| Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
+| *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.9 cm. Wait a minute |
+| No sound | Press **Play**; check **Mute**, the volume, and that squelch isn't *closed* |
+| *Dropped samples* or *Behind* | Choose a lower sample rate, use another USB port, close heavy programs |
+| *Audio dropouts* | Close heavy programs. On a laptop, plug in the charger |
+| *Lost the connection to radiokit* | `radio ui` was stopped: start it again. The page reconnects by itself |
+| Port already in use | Another `radio ui` is running, or use `--port 8080` |
+| Anything else | `uv run radio doctor`, then [common errors](docs/linux-setup.md#common-errors) |
+
+**Privacy and safety:** only this computer can open the page. `--host 0.0.0.0` opens it to your whole network, and
+**there is no password**: anyone there could then control the radio and see your location.
+
+More detail and how it works inside: [docs/ui.md](docs/ui.md).
 
 ## Commands
 
@@ -73,8 +290,9 @@ uv run radio scan --start 88M --stop 108M --step 2M --simulate --plot scan.png
 | `radio listen -f 100.1M --demod wbfm` | Live demodulation |
 | `radio spectrum -f 433.92M [--live] [--file REC] [-o img.png]` | PSD + waterfall, detected signals, clipping |
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
-| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin |
+| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), or `adsb` |
 | `radio decoders` | List decoders and their options |
+| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft map and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -98,7 +316,7 @@ flowchart LR
     end
     subgraph Proc["processing"]
         DEM["demod/<br/>WBFM · NBFM · AM · USB · LSB"]
-        DEC["decoders/<br/>plugin registry (ook, …)"]
+        DEC["decoders/<br/>plugin registry (ook, sstv, adsb, …)"]
         ANA["analysis/<br/>spectrum · detection · scanner"]
     end
     subgraph Sinks["sinks/ (Sink)"]
@@ -178,20 +396,26 @@ src/radiokit/
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
-  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM example
+  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, ADS-B
+  sstv/       SSTV modes (PD120, PD180, Robot 36), receiver, encoder for tests
+  adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml
   cli/        `radio` (typer)
+  server/     `radio ui`: engine, recorder, SSTV, passes, aircraft, WebSocket protocol, web server
+              (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
   pipeline.py run_pipeline, DemodSink, DecoderSink
 tests/        unit, round-trip, chunk-boundary, mocked-dongle, CLI, examples, @hardware
+frontend/     browser interface (TypeScript, Svelte, WebGL2)
 examples/     record_fm, demod_to_wav, waterfall_from_file, scan_fm_band, run_decoder,
               custom_decoder_plugin, async_stream
-data/samples/ two tiny synthetic cu8 SigMF recordings (FM station, 433 MHz OOK sensor)
-docs/         linux-setup, rtl-sdr-v3-notes, dsp-primer, extending
+data/samples/ two tiny synthetic cu8 SigMF recordings (FM station, 433 MHz OOK sensor) and an
+              SSTV picture as WAV
+docs/         linux-setup, rtl-sdr-v3-notes, dsp-primer, extending, ui, dongle-checklist
 scripts/      setup-linux, blacklist-dvb-driver, install-udev-rules,
-              build-librtlsdr-blog, make_fixtures
+              build-librtlsdr-blog, make_fixtures, make_map
 ```
 
 ## Development
@@ -201,11 +425,17 @@ make setup        # uv sync
 make test         # pytest, no hardware needed
 make test-hardware  # also runs @pytest.mark.hardware tests (dongle attached)
 make lint fmt typecheck
+make ui           # build the browser interface (needs Node.js)
+make check-ui     # its type check, unit tests and browser smoke test
 make fixtures     # regenerate data/samples/
 ```
 
+The coastlines and borders of the aircraft map are simplified from [Natural Earth](https://www.naturalearthdata.com)
+(public domain) by `scripts/make_map.py`.
+
 CI (GitHub Actions) runs lint, `mypy --strict` and the tests on Python 3.11 and 3.13, without
-librtlsdr or PortAudio installed.
+librtlsdr or PortAudio installed; the tests without the `ui` packages; and the browser interface's own
+tests, including one of the built package.
 
 ## Documentation
 
@@ -215,7 +445,9 @@ librtlsdr or PortAudio installed.
   bias-tee safety, gain strategy, DC spike/offset tuning, antennas
 - [docs/dsp-primer.md](docs/dsp-primer.md): IQ, sample rate vs bandwidth, mixing, filtering,
   decimation, demodulation, linked to the code
+- [docs/dongle-checklist.md](docs/dongle-checklist.md): what to check, once, with a real dongle
 - [docs/extending.md](docs/extending.md): writing a decoder plugin and a preset
+- [docs/ui.md](docs/ui.md): the browser interface: use, network access, how it works, performance
 
 ## Verified vs. needs hardware
 
@@ -223,18 +455,28 @@ Everything is tested on synthetic signals and the bundled recordings, including 
 `RtlSdrSource` threading, drop accounting, offset tuning and bias-tee shutdown (against a fake
 device). What can **only be confirmed with a real V3** is the end-to-end behaviour of
 librtlsdr itself: actual drop-free throughput at 2.4 MS/s on your machine, gain/AGC behaviour,
-bias-tee switching, direct sampling, and real-station audio quality. Run
-`make test-hardware` with the dongle attached.
+bias-tee switching, direct sampling, and real-station audio quality.
+
+SSTV decoding has also been checked against recordings and an encoder made by others, but not yet
+against a signal received from the space station. The orbit download has been tried against
+CelesTrak; the passes have not been compared with observations.
+
+ADS-B decoding has been checked against published messages and, for a few minutes, with a dongle: aircraft appeared in the
+command line and in the browser. Their positions have not been compared with another source.
+
+[docs/dongle-checklist.md](docs/dongle-checklist.md) lists every open point with commands and
+expected results. `make test-hardware` runs the automatic part with the dongle attached.
 
 ## Future work
 
 Deliberately out of scope for the foundation:
 
 - WBFM **stereo** (19 kHz pilot, 38 kHz L-R) and **RDS** decoding
-- Decoders: **ADS-B/Mode S** (1090 MHz PPM + CRC-24), POCSAG/FLEX pagers, AIS, **Meteor-M
+- Decoders: POCSAG/FLEX pagers, AIS, **Meteor-M
   LRPT** (QPSK; NOAA APT ended in 2025), device-specific ISM protocols (or bridge to `rtl_433`)
-- Adaptive resampling to lock audio to the sound card clock on long `listen` sessions
-- Squelch with hysteresis and a frequency-hopping **scanner that stops on activity**
+- Adaptive resampling to lock audio to the sound card clock on long `listen` sessions (the
+  browser interface already does this)
+- A frequency-hopping **scanner that stops on activity**
 - `rtl_tcp` network source; multi-dongle coherent capture
 - SigMF archives (`.sigmf` tar) and multi-capture recordings with retuning
-- A faster live view (e.g. pyqtgraph or a web UI) once a GUI dependency is acceptable
+- More SSTV modes (Scottie, Martin), and Doppler correction for recorded passes

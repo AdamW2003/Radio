@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import queue
 import threading
 from collections.abc import Callable, Iterator
@@ -61,6 +62,8 @@ class RtlSdrSource(SampleSource):
         serial: Select by serial number instead of index.
         queue_blocks: Producer/consumer queue depth, in blocks. With 256 Ki-sample blocks at
             2.4 MS/s, 32 blocks ≈ 3.5 s of buffering.
+        queue_seconds: Queue depth in seconds of signal instead of blocks. Use this with small
+            blocks, where a fixed block count would leave very little buffering.
         read_timeout_s: Raise if no data arrives for this long (device unplugged/hung).
         sdr_factory: Testing hook: callable returning an object with the pyrtlsdr API.
     """
@@ -78,6 +81,7 @@ class RtlSdrSource(SampleSource):
         device_index: int = 0,
         serial: str | None = None,
         queue_blocks: int = 32,
+        queue_seconds: float | None = None,
         read_timeout_s: float = 5.0,
         sdr_factory: Callable[[], Any] | None = None,
     ) -> None:
@@ -88,6 +92,8 @@ class RtlSdrSource(SampleSource):
         if lo_offset_hz and abs(lo_offset_hz) >= sample_rate / 2:
             raise ValueError("lo_offset_hz must be well inside ±sample_rate/2")
         self._center_freq = float(center_freq)
+        self._acquired_freq = self._center_freq  # what the tuner is set to right now
+        self._block_freq = self._center_freq  # what the last yielded block was acquired at
         self._sample_rate = float(sample_rate)
         self.gain = gain
         self.ppm = int(ppm)
@@ -98,9 +104,11 @@ class RtlSdrSource(SampleSource):
         self.device_index = device_index
         self.serial = serial
         self.queue_blocks = queue_blocks
+        self.queue_seconds = queue_seconds
         self.read_timeout_s = read_timeout_s
         self._factory = sdr_factory or (lambda: open_rtlsdr(self.device_index, self.serial))
         self._sdr: Any = None
+        self._close_sdr: Callable[[], None] = lambda: None
         self._bias_tee_on = False
         self._streaming = False
         self.valid_gains_db: list[float] = []
@@ -134,6 +142,10 @@ class RtlSdrSource(SampleSource):
         return self._center_freq
 
     @property
+    def block_center_freq(self) -> float:
+        return self._block_freq
+
+    @property
     def hardware_freq(self) -> float:
         """Frequency the tuner is actually set to (``center_freq + lo_offset_hz``)."""
         return self._center_freq + self.lo_offset_hz
@@ -164,6 +176,11 @@ class RtlSdrSource(SampleSource):
             return
         check_frequency(self.hardware_freq, self.direct_sampling)
         sdr = self._factory()
+        # pyrtlsdr closes the device by itself whenever a setting is refused. While receiving,
+        # that never returns: librtlsdr first waits for the reader to end, and nothing tells the
+        # reader to. So only close() below closes the device, after the stream has ended.
+        self._close_sdr = sdr.close
+        sdr.close = lambda: None
         self._sdr = sdr
         try:
             self._configure(sdr)
@@ -224,7 +241,7 @@ class RtlSdrSource(SampleSource):
                 except Exception as exc:  # pragma: no cover - hardware specific
                     log.warning("could not switch bias tee off: %s", exc)
             with contextlib.suppress(Exception):
-                sdr.close()
+                self._close_sdr()
         super().close()
 
     # -- control -----------------------------------------------------------------------------
@@ -234,6 +251,7 @@ class RtlSdrSource(SampleSource):
         if self._sdr is not None:
             check_frequency(self.hardware_freq, self.direct_sampling)
             self._sdr.set_center_freq(self.hardware_freq)
+        self._acquired_freq = self._center_freq  # blocks from here on carry the new frequency
 
     def set_gain(self, gain: float | str) -> None:
         """Change gain while open (``"auto"`` or dB)."""
@@ -241,6 +259,23 @@ class RtlSdrSource(SampleSource):
         if self._sdr is not None:
             self._sdr.set_gain(gain if gain == "auto" else float(gain))
             self.actual_gain_db = None if gain == "auto" else float(self._sdr.get_gain())
+
+    def set_ppm(self, ppm: int) -> None:
+        """Change the frequency correction while open."""
+        ppm = int(ppm)
+        if self._sdr is not None and ppm != self.ppm:  # librtlsdr rejects "no change"
+            self._sdr.set_freq_correction(ppm)
+        self.ppm = ppm
+
+    def set_bias_tee(self, on: bool) -> None:
+        """Switch the 4.5 V supply on the antenna port while open.
+
+        Raises:
+            RuntimeError: If the installed librtlsdr cannot do it.
+        """
+        if self._sdr is not None:
+            self._set_bias_tee(on, strict=True)
+        self.bias_tee = on
 
     def _processors(self) -> list[Callable[[ComplexArray], ComplexArray]]:
         procs: list[Callable[[ComplexArray], ComplexArray]] = []
@@ -277,7 +312,10 @@ class RtlSdrSource(SampleSource):
             self.open()
         sdr = self._sdr
         nbytes = -(-2 * block_size // _URB_BYTES) * _URB_BYTES  # round up to whole URBs
-        q: queue.Queue[Any] = queue.Queue(maxsize=self.queue_blocks)
+        depth = self.queue_blocks
+        if self.queue_seconds is not None:
+            depth = max(4, math.ceil(self.queue_seconds * self.sample_rate / (nbytes // 2)))
+        q: queue.Queue[Any] = queue.Queue(maxsize=depth)
         stop = threading.Event()
         pending = {"samples": 0, "blocks": 0}  # producer-side drop counters
 
@@ -287,7 +325,7 @@ class RtlSdrSource(SampleSource):
                 return
             data = np.frombuffer(values, dtype=np.uint8).copy()  # buffer is reused by libusb
             try:
-                q.put_nowait((data, pending["samples"], pending["blocks"]))
+                q.put_nowait((data, self._acquired_freq, pending["samples"], pending["blocks"]))
                 pending["samples"] = pending["blocks"] = 0
             except queue.Full:
                 pending["samples"] += data.size // 2
@@ -302,7 +340,7 @@ class RtlSdrSource(SampleSource):
             # Report drops that happened after the last delivered block, then terminate.
             items: list[Any] = [final]
             if pending["samples"]:
-                items.insert(0, (None, pending["samples"], pending["blocks"]))
+                items.insert(0, (None, 0.0, pending["samples"], pending["blocks"]))
             for item in items:
                 while not stop.is_set():  # deliver even if the queue is momentarily full
                     try:
@@ -328,7 +366,7 @@ class RtlSdrSource(SampleSource):
                     return
                 if isinstance(item, BaseException):
                     raise RuntimeError(f"RTL-SDR read failed: {item}") from item
-                data, dropped_samples, dropped_blocks = item
+                data, acquired_freq, dropped_samples, dropped_blocks = item
                 if dropped_samples:
                     self.stats.record_drop(
                         self.stats.samples_delivered, dropped_samples, dropped_blocks
@@ -343,6 +381,7 @@ class RtlSdrSource(SampleSource):
                 x = cu8_to_cf32(data)
                 for p in procs:
                     x = p(x)
+                self._block_freq = acquired_freq
                 yield x
         finally:
             stop.set()
