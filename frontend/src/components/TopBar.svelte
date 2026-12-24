@@ -219,6 +219,8 @@
   header {
     flex: none;
     display: flex;
+    /* A second row if a wide font or a small window needs it, rather than controls out of reach. */
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     padding: 8px 12px;

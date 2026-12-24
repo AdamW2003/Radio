@@ -120,7 +120,8 @@ class FmTone(Emitter):
         phase = np.zeros_like(t)
         for f, a in zip(self._tones, self._amps, strict=True):
             phase += (self.deviation_hz * a / f) * np.sin(_TWO_PI * f * t)
-        return np.exp(1j * phase)
+        iq: np.ndarray = np.exp(1j * phase)
+        return iq
 
 
 @dataclass

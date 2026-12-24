@@ -11,7 +11,7 @@
 
 {#snippet head()}
   <th scope="col">Name or MMSI</th>
-  <th scope="col" class="type">Type</th>
+  <th scope="col">Type</th>
   <th scope="col">Speed<small>kn</small></th>
   <th scope="col" title="Over ground">Course</th>
   <th scope="col">Distance<small>km</small></th>
@@ -23,7 +23,7 @@
 {/snippet}
 
 {#snippet cells(s: Ship)}
-  <td class="type" title={typeOf(s)}><span>{shortTypeOf(s)}</span></td>
+  <td class="type" title={typeOf(s)}>{shortTypeOf(s)}</td>
   <td>{formatKnots(s)}</td>
   <td>{formatTrack(s.course)}</td>
   <td class={{ none: s.latitude === null }}>
@@ -53,11 +53,11 @@
     font-family: system-ui, sans-serif;
   }
 
-  .type span {
-    display: inline-block;
-    max-width: 92px;
+  /* Gets the room that the other columns leave, and shortens what doesn't fit. */
+  td.type {
+    width: 100%;
+    max-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    vertical-align: middle;
   }
 </style>
