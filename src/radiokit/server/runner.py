@@ -23,6 +23,8 @@ from radiokit.server.hub import Hub
 from radiokit.server.passes import PassService
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
+from radiokit.server.scan import ScanService
+from radiokit.server.ships import ShipService
 from radiokit.server.sstv import SstvService
 
 __all__ = ["DEFAULT_PORT", "bind", "browser_available", "make_server", "serve"]
@@ -71,15 +73,22 @@ def make_server(
     hub = Hub()
     library = RecordingLibrary(recordings)
     sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
-    aircraft = AircraftService(hub)
+    aircraft, ships = AircraftService(hub), ShipService(hub)
     engine = Engine(
-        hub, config=config, receiver=receiver, library=library, sstv=sstv, aircraft=aircraft
+        hub,
+        config=config,
+        receiver=receiver,
+        library=library,
+        sstv=sstv,
+        aircraft=aircraft,
+        scanner=ScanService(hub),
+        ships=ships,
     )
     if config is not None and preset_decoder == "sstv" and receiver is not None:
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))
 
     passes = PassService(hub, engine, sstv)
-    aircraft.location = lambda: passes.settings.location
+    aircraft.location = ships.location = lambda: passes.settings.location
 
     def ready() -> None:
         if autostart and config is not None:

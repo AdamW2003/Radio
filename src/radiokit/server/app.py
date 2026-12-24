@@ -36,17 +36,21 @@ from radiokit.server.protocol import (
     Ack,
     CancelDecoding,
     Center,
+    ClearScan,
     DecodeRecording,
     EngineCommand,
     Listen,
+    ListenTo,
     PassCommand,
     Playback,
+    Scan,
     SetAutoRecord,
     SetBiasTee,
     SetGain,
     SetLocation,
     SetPpm,
     SetReceiver,
+    SetSatellite,
     SetSpectrum,
     SetSstv,
     SstvCommand,
@@ -59,6 +63,7 @@ from radiokit.server.protocol import (
     parse_command,
 )
 from radiokit.server.receiver import mode_options
+from radiokit.server.scanplan import scan_options
 from radiokit.server.security import LocalOnlyMiddleware
 from radiokit.server.sstv import SstvError, SstvService, mode_choices
 
@@ -114,6 +119,7 @@ def _hello() -> str:
             "sample_rates": rate_options(),
             "fft_sizes": FFT_SIZES,
             "rows_per_s": [MIN_ROWS_PER_S, MAX_ROWS_PER_S],
+            "scan": scan_options(),
         }
     )
 
@@ -143,7 +149,13 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
         case Playback():
             return engine.set_playback(cmd.paused, cmd.position_s)
         case Track():
-            return engine.start_tracking() if cmd.on else engine.stop_tracking()
+            return engine.start_tracking(cmd.what) if cmd.on else engine.stop_tracking(cmd.what)
+        case Scan():
+            if cmd.on:
+                return engine.start_scanning(cmd.scan_band, cmd.threshold_db)
+            return engine.stop_scanning()
+        case ListenTo():
+            return engine.listen_to(cmd.settings)
 
 
 def _add_recordings_api(app: FastAPI, engine: Engine) -> None:
@@ -265,6 +277,8 @@ def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
                 passes.set_location(cmd.location)
             case SetAutoRecord():
                 passes.set_auto_record(cmd.on, cmd.min_elevation)
+            case SetSatellite():
+                passes.set_satellite(cmd.satellite, cmd.shown, cmd.downlink)
             case UpdateOrbit():
                 passes.update_orbit()
     except ValueError as exc:
@@ -300,6 +314,10 @@ async def _answer(
     reply: dict[str, Any] = {"type": "reply", "id": cmd.id, "ok": True}
     if isinstance(cmd, Listen):
         client.listen(cmd.on)
+        return reply
+    if isinstance(cmd, ClearScan):
+        if engine.scanner is not None:
+            engine.scanner.clear()
         return reply
     try:
         if isinstance(cmd, SstvCommand):

@@ -80,6 +80,9 @@ export function bandwidthFor(mode: ModeInfo, distance: number): number {
   return Math.min(mode.max_bandwidth, Math.max(mode.min_bandwidth, wanted));
 }
 
+/** Tuning steps on offer, Hz. */
+export const STEPS = [10, 100, 1e3, 5e3, 6.25e3, 25e3 / 3, 10e3, 12.5e3, 25e3, 50e3, 100e3, 200e3, 1e6];
+
 /** Nearest multiple of `step`, as a whole number of Hz. */
 export const snap = (freq: number, step: number): number =>
   Math.round(Math.round(freq / step) * step);

@@ -2,8 +2,13 @@
 
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
-``state``, ``sstv`` and ``passes`` (on every change), ``stats`` (twice a second), ``meter`` (ten
-times a second) and ``aircraft`` (at most once a second, when it has changed).
+``state``, ``sstv`` and ``passes`` (on every change), ``satellites`` (on every change, and every ten
+minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and ``ships`` (at
+most once a second, when they have changed) and ``scan`` (at most twice a second, likewise).
+
+While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
+then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
+waterfall rows.
 
 The ``aircraft`` message is the whole picture of the traffic, not a change to the last one. Unknown
 values are ``null``, never 0::
@@ -15,16 +20,108 @@ values are ``null``, never 0::
     messages      ADS-B messages received since the stream began
     time          when the picture was right, in seconds since 1970; it stands still unless
                   the status is "live" or "playback"
+    reach_km      farthest distance received since the stream began in each of 36 directions, from
+                  north clockwise; null without a location or if there is none yet
     aircraft      a list of
       icao                  address, six hex digits ("~" in front: not assigned by a country)
       callsign, latitude, longitude, altitude_ft (barometric), on_ground
       speed_kt, speed_type  "ground", or "true" or "indicated" airspeed
       track_deg, track_type "track" over the ground, or "heading" of the nose
       vertical_rate_fpm, signal_db (dBFS), messages
+      category              kind of aircraft: "A1" (light) to "A5" (heavy), "A6" (fast), "A7"
+                            (helicopter), "B1" (glider), "B2" (balloon), "B6" (drone), "C1" (car)
+      gnss_minus_baro_ft    height above the WGS84 ellipsoid less barometric altitude
+      squawk, emergency     "none", "general", "medical", "fuel", "radio", "unlawful" or "downed"
+      selected_altitude_ft, selected_by ("pilot" or "computer"), selected_heading_deg,
+      pressure_hpa, modes   what the autopilot and altimeter are set to; modes is a list of what is
+                            on, such as "autopilot" or "approach"
+      adsb_version (0 to 2), accuracy_m   of the equipment and the position, as it claims
       seen_s, position_s    seconds from the last message and position to ``time``
       stale                 nothing heard for 15 s; after 60 s it leaves the list
       distance_km, bearing_deg   from the stored location
-      trail                 up to 60 earlier positions, [latitude, longitude], oldest first
+      trail                 up to 60 positions, [latitude, longitude, altitude_ft], oldest first
+
+All of this is received. What radiokit infers from it, such as the airline or the closest
+approach, is worked out in the browser (``lib/flight.ts``) and isn't in the message.
+
+The ``ships`` message is the same for AIS. Everything in it is what a transmitter claims, and texts
+can contain any of the characters `` !"#$%&'()*+,-./0-9:;<=>?@A-Z[\\]^_``::
+
+    status, started_here, source, time   as above, receiving at 162 MHz
+    messages      AIS messages received since the stream began
+    types         how many of them there were of each type, by number; most aren't read
+    ships         a list of, at most 300
+      mmsi                  nine digits
+      kind                  "ship", "base" (station on shore), "aid" (to navigation), "sar" (search
+                            and rescue aircraft) or "beacon" (distress)
+      station               "A" or "B", the class of a ship's equipment
+      name, callsign, imo, destination, eta (UTC, "month-day hour:minute" or a part of that)
+      ship_type             in words, also for aids to navigation
+      length_m, beam_m, draught_m
+      virtual, off_position only for aids to navigation: exists only as a message; has drifted
+      latitude, longitude, speed_kn, course (over ground), heading (of the bow)
+      turning               "left", "right" or null: straight on, or unknown
+      status                navigational status, in words
+      altitude_m            of an aircraft
+      signal_db, messages, seen_s, position_s, distance_km, bearing_deg   as above
+      stale                 not heard for several times as long as usual: 2 min, or 10 min if it
+                            isn't moving. After 10 and 30 min it leaves the list
+      trail                 up to 40 positions, [latitude, longitude], oldest first
+
+The ``scan`` message is likewise everything the scanner knows::
+
+    status        "scanning"; "paused": a space station pass has the radio; "stopped"
+    problem       why scanning ended by itself, if the radio itself goes on, or null
+    threshold_db  how far above the noise a signal has to be
+    time          of the latest look, in seconds since 1970, or null
+    band          what these results are of, or null if there are none: id, name, start, stop,
+                  first (channel), spacing, mode, bandwidth_hz (to listen with)
+    source        "rtlsdr" or "simulated": where they were received
+    continuous    the band is watched all the time, without hopping
+    looks         complete sweeps so far
+    look_s        length of one look at a frequency, in seconds
+    revisit_s     measured time from one look at a frequency to the next, or null
+    spectrum      low and high (Hz), and two lists of whole dBFS that divide this range evenly:
+                  level (latest) and max (strongest so far); null where nothing was received yet
+    channels      those heard at least once, by frequency; at most 200
+      freq              to tune to, Hz
+      heard, looks      heard in this many of so many looks
+      level_db, max_db  strongest point of its spectrum in the latest look, and ever (dBFS)
+      first_heard, last_heard   seconds since 1970
+      active            heard in the latest look, and the radio is scanning
+      always_on         heard in at least 95% of 20 looks or more
+    dropped       there were more than 200; those heard least were left out
+
+The ``satellites`` message is **calculated from orbit data**, not received. It is independent of the
+radio, and empty of passes and paths without a location. The location itself is only in ``passes``,
+which is about the space station alone::
+
+    satellites    all that radiokit knows, a list of
+      id, name, catalog_number, notes
+      downlinks             a list of id, name, type ("sstv", "packet", "lrpt"), freq, bandwidth_hz
+      shown, downlink       chosen by the user: whether it is shown, and the id of its downlink
+      epoch                 time for which the orbit data is right, or null if there is none
+      problem               why its last download failed, or null
+      track                 null if it isn't shown or nothing is known, else
+        start, step_s       time of the first point in seconds since 1970, and between points
+        period_s            length of one orbit
+        points              for one orbit and at least 10 minutes from now, each a list of
+                            latitude, longitude, altitude_km, coverage_km (how far around the point
+                            below it the satellite is above the horizon), and its place as seen by
+                            the user: km to the east, to the north and up
+    passes        of the satellites that are shown, by the time they rise; at most 40
+      id                    stays the same when the pass is calculated again
+      satellite             its id
+      rise, culmination, set, max_elevation
+      rise_azimuth, culmination_azimuth, set_azimuth
+      path                  25 pairs of azimuth and elevation, evenly spaced from rise to set
+    orbit         next_update: earliest time for a download, or null; updating: one is under way
+
+Between two points, browsers calculate position, direction, distance and Doppler shift themselves
+(``frontend/src/lib/satellites.ts``).
+
+``hello`` has the bands and limits on offer in ``scan``, see
+:func:`radiokit.server.scanplan.scan_options`.
 
 **Binary frames** from the server start with a type byte. Everything is little-endian.
 
@@ -88,6 +185,16 @@ from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
 from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
+from radiokit.server.scanplan import (
+    BANDS,
+    DEFAULT_THRESHOLD_DB,
+    MAX_THRESHOLD_DB,
+    MIN_THRESHOLD_DB,
+    ScanBand,
+    ScanMode,
+    custom_band,
+)
+from radiokit.server.tracking import Tracked
 
 __all__ = [
     "AUDIO_HEADER",
@@ -99,18 +206,24 @@ __all__ = [
     "Ack",
     "CancelDecoding",
     "Center",
+    "ClearScan",
     "Command",
     "DecodeRecording",
     "EngineCommand",
     "Listen",
+    "ListenTo",
     "PassCommand",
     "Playback",
+    "Scan",
+    "ScanCommand",
+    "ScanRange",
     "SetAutoRecord",
     "SetBiasTee",
     "SetGain",
     "SetLocation",
     "SetPpm",
     "SetReceiver",
+    "SetSatellite",
     "SetSpectrum",
     "SetSstv",
     "SstvCommand",
@@ -278,10 +391,64 @@ class Playback(_Request):
 
 
 class Track(_Request):
-    """Start tracking aircraft, which retunes the radio, or stop and go back."""
+    """Start tracking aircraft or ships, which retunes the radio, or stop and go back."""
 
     cmd: Literal["track"]
     on: bool
+    what: Tracked = "aircraft"
+
+
+class ScanRange(_Message):
+    """A range of the user's choice to scan. ``spacing`` null is the usual one of the mode."""
+
+    start: float
+    stop: float
+    mode: ScanMode
+    spacing: float | None = None
+
+
+class Scan(_Request):
+    """Start scanning, which retunes the radio, or stop and go back.
+
+    ``band`` is one of the ids in ``hello``, or a range. Naming the band that is being scanned
+    changes the sensitivity.
+    """
+
+    cmd: Literal["scan"]
+    on: bool
+    band: str | ScanRange | None = None
+    threshold_db: float = Field(
+        default=DEFAULT_THRESHOLD_DB, ge=MIN_THRESHOLD_DB, le=MAX_THRESHOLD_DB
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.on:
+            _ = self.scan_band
+        return self
+
+    @property
+    def scan_band(self) -> ScanBand:
+        """What to scan."""
+        b = self.band
+        if isinstance(b, ScanRange):
+            return custom_band(b.start, b.stop, b.mode, b.spacing)
+        if b is None or b not in BANDS:
+            raise ValueError("there is no such band")
+        return BANDS[b]
+
+
+class ClearScan(_Request):
+    """Forget what the scanner has found."""
+
+    cmd: Literal["scan_clear"]
+
+
+class ListenTo(_Request):
+    """Receive this, whatever the radio is doing, starting it if it is stopped."""
+
+    cmd: Literal["listen"]
+    settings: ReceiverSettings
 
 
 class SetSstv(_Request):
@@ -331,6 +498,8 @@ EngineCommand = (
     | StopRecording
     | Playback
     | Track
+    | Scan
+    | ListenTo
 )
 
 
@@ -349,25 +518,40 @@ class SetAutoRecord(_Request):
     min_elevation: float = Field(ge=0, le=90)
 
 
+class SetSatellite(_Request):
+    """Choose whether a satellite is shown, and which of its downlinks is used."""
+
+    cmd: Literal["satellite"]
+    satellite: str = Field(max_length=40)
+    shown: bool
+    downlink: str = Field(max_length=40)
+
+
 class UpdateOrbit(_Request):
     """Download new orbit data."""
 
     cmd: Literal["update_orbit"]
 
 
-PassCommand = SetLocation | SetAutoRecord | UpdateOrbit
+PassCommand = SetLocation | SetAutoRecord | SetSatellite | UpdateOrbit
+ScanCommand = ClearScan
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
 Command = Annotated[
-    EngineCommand | SstvCommand | PassCommand | Listen | Ack, Field(discriminator="cmd")
+    EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack,
+    Field(discriminator="cmd"),
 ]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
 
 
-def parse_command(text: str) -> EngineCommand | SstvCommand | PassCommand | Listen | Ack:
+def parse_command(
+    text: str,
+) -> EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack:
     """Validate one incoming JSON message.
 
     Raises:
         pydantic.ValidationError: For anything that isn't exactly a known command.
     """
-    cmd: EngineCommand | SstvCommand | PassCommand | Listen | Ack = _commands.validate_json(text)
+    cmd: EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack = (
+        _commands.validate_json(text)
+    )
     return cmd

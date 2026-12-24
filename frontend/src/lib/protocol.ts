@@ -166,6 +166,72 @@ export interface PassState {
   position: { elevation: number; azimuth: number; range_km: number; doppler_hz: number } | null;
 }
 
+export interface Downlink {
+  id: string;
+  name: string;
+  type: "sstv" | "packet" | "lrpt";
+  freq: number;
+  bandwidth_hz: number;
+}
+
+/** Calculated positions of a satellite, evenly spaced in time. */
+export interface SatelliteTrack {
+  /** Of the first point, in seconds since 1970. */
+  start: number;
+  step_s: number;
+  /** Length of one orbit. */
+  period_s: number;
+  /** Place below it, height, radius of the area it covers, and km from the user. */
+  points: [
+    latitude: number,
+    longitude: number,
+    altitude_km: number,
+    coverage_km: number,
+    east: number,
+    north: number,
+    up: number,
+  ][];
+}
+
+export interface Satellite {
+  id: string;
+  name: string;
+  catalog_number: number;
+  notes: string;
+  downlinks: Downlink[];
+  /** Chosen by the user, as is `downlink`, an id. */
+  shown: boolean;
+  downlink: string;
+  /** Time for which the orbit data is right. */
+  epoch: string | null;
+  /** Why the last download of it failed. */
+  problem: string | null;
+  track: SatelliteTrack | null;
+}
+
+/** One pass of any satellite; angles in degrees, azimuth clockwise from north. */
+export interface SatellitePass {
+  id: string;
+  satellite: string;
+  rise: string;
+  culmination: string;
+  set: string;
+  max_elevation: number;
+  rise_azimuth: number;
+  culmination_azimuth: number;
+  set_azimuth: number;
+  /** Evenly spaced in time from rise to set. */
+  path: [azimuth: number, elevation: number][];
+}
+
+/** Everything in it is calculated from orbit data. Nothing says that a satellite was received. */
+export interface SatelliteState {
+  type: "satellites";
+  satellites: Satellite[];
+  passes: SatellitePass[];
+  orbit: { next_update: string | null; updating: boolean };
+}
+
 /** One aircraft. null means unknown. */
 export interface Aircraft {
   /** Address: six hex digits, after "~" if it wasn't assigned by a country. */
@@ -183,6 +249,23 @@ export interface Aircraft {
   /** Movement over the ground, or where the nose points. */
   track_type: "track" | "heading" | null;
   vertical_rate_fpm: number | null;
+  /** Kind of aircraft, e.g. "A3"; see `CATEGORIES` in lib/flight.ts. */
+  category: string | null;
+  /** Height above the WGS84 ellipsoid less barometric altitude. */
+  gnss_minus_baro_ft: number | null;
+  /** Four digits assigned by air traffic control. */
+  squawk: string | null;
+  emergency: "none" | "general" | "medical" | "fuel" | "radio" | "unlawful" | "downed" | null;
+  /** What the autopilot and the altimeter are set to. */
+  selected_altitude_ft: number | null;
+  selected_by: "pilot" | "computer" | null;
+  selected_heading_deg: number | null;
+  pressure_hpa: number | null;
+  /** What is switched on, e.g. "autopilot", "approach". */
+  modes: string[] | null;
+  /** Edition of the standard: 0, 1 or 2. */
+  adsb_version: number | null;
+  accuracy_m: number | null;
   signal_db: number;
   messages: number;
   /** Seconds from the last message, and the last position, to the time of the picture. */
@@ -191,21 +274,158 @@ export interface Aircraft {
   stale: boolean;
   distance_km: number | null;
   bearing_deg: number | null;
-  /** Earlier positions, oldest first. */
-  trail: [number, number][];
+  /** Earlier positions, oldest first, with the altitude there. */
+  trail: [latitude: number, longitude: number, altitude_ft: number | null][];
 }
 
-export interface AircraftState {
-  type: "aircraft";
+/** What tracking aircraft and tracking ships have in common. */
+export interface TrackingState {
   status: "live" | "paused" | "playback" | "stopped";
   /** By the command to track, which can therefore be undone. */
   started_here: boolean;
-  /** Where these aircraft were received. */
+  /** Where what is in the list was received. */
   source: SourceKind | null;
   messages: number;
   /** When the picture was right, in seconds since 1970. */
   time: number | null;
+}
+
+export interface AircraftState extends TrackingState {
+  type: "aircraft";
+  /** Farthest received in each of 36 directions, from north clockwise, km. */
+  reach_km: (number | null)[] | null;
   aircraft: Aircraft[];
+}
+
+/**
+ * A ship or another sender of AIS messages. null means unknown. All of it is what the sender
+ * claims, and texts can contain anything.
+ */
+export interface Ship {
+  /** Nine digits. */
+  mmsi: string;
+  kind: "ship" | "base" | "aid" | "sar" | "beacon";
+  /** Class of its equipment. */
+  station: "A" | "B" | null;
+  name: string | null;
+  callsign: string | null;
+  imo: number | null;
+  /** In words, also of an aid to navigation. */
+  ship_type: string | null;
+  length_m: number | null;
+  beam_m: number | null;
+  draught_m: number | null;
+  destination: string | null;
+  /** UTC, e.g. "12-31 23:59" or a part of it. */
+  eta: string | null;
+  /** Only of an aid to navigation: it exists only as a message; it has drifted away. */
+  virtual: boolean | null;
+  off_position: boolean | null;
+  latitude: number | null;
+  longitude: number | null;
+  /** Over ground. */
+  speed_kn: number | null;
+  course: number | null;
+  /** Where the bow points. */
+  heading: number | null;
+  turning: "left" | "right" | null;
+  /** In words. */
+  status: string | null;
+  altitude_m: number | null;
+  signal_db: number;
+  messages: number;
+  seen_s: number;
+  position_s: number | null;
+  stale: boolean;
+  distance_km: number | null;
+  bearing_deg: number | null;
+  trail: [number, number][];
+}
+
+export interface ShipState extends TrackingState {
+  type: "ships";
+  /** How many messages of each type were received. */
+  types: Record<string, number>;
+  ships: Ship[];
+}
+
+export type ScanMode = "am" | "nbfm" | "wbfm";
+
+/** A band to scan. Frequencies in Hz. */
+export interface ScanBand {
+  /** "custom" for a range of the user's choice. */
+  id: string;
+  name: string;
+  start: number;
+  stop: number;
+  /** The first channel; the others follow every `spacing`. */
+  first: number;
+  spacing: number;
+  /** How to listen to it. */
+  mode: ScanMode;
+  bandwidth_hz: number;
+}
+
+export interface ScanRange {
+  start: number;
+  stop: number;
+  mode: ScanMode;
+  /** null = the usual one of the mode. */
+  spacing: number | null;
+}
+
+/** What the scanner offers. */
+export interface ScanOptions {
+  bands: ScanBand[];
+  custom: { min: number; max: number; max_width: number; spacings: Record<ScanMode, number[]> };
+  threshold_db: [number, number];
+  default_threshold_db: number;
+}
+
+/** A channel that was heard at least once. Times are seconds since 1970, levels dBFS. */
+export interface ScanChannel {
+  freq: number;
+  looks: number;
+  /** In this many of the looks. */
+  heard: number;
+  level_db: number;
+  max_db: number;
+  first_heard: number;
+  last_heard: number;
+  /** Heard in the latest look. */
+  active: boolean;
+  /** Heard in nearly every look. */
+  always_on: boolean;
+}
+
+export interface ScanState {
+  type: "scan";
+  status: "scanning" | "paused" | "stopped";
+  /** Why scanning ended by itself while the radio goes on. */
+  problem: string | null;
+  threshold_db: number;
+  /** Of the latest look. */
+  time: number | null;
+  /** What the results are of; null if there are none. */
+  band: ScanBand | null;
+  source: SourceKind | null;
+  /** Watched all the time, because it is narrow enough. */
+  continuous: boolean;
+  /** Complete sweeps. */
+  looks: number;
+  look_s: number | null;
+  /** Measured time from one look at a frequency to the next. */
+  revisit_s: number | null;
+  /** Levels at evenly spaced frequencies from `low` to `high`; null = not received yet. */
+  spectrum: {
+    low: number;
+    high: number;
+    level: (number | null)[];
+    max: (number | null)[];
+  } | null;
+  channels: ScanChannel[];
+  /** There were too many channels; those heard least are missing. */
+  dropped: boolean;
 }
 
 /** A picture in the gallery, from GET /api/sstv. */
@@ -237,11 +457,14 @@ export interface Hello {
   sample_rates: { rate: number; reliable: boolean }[];
   fft_sizes: number[];
   rows_per_s: [number, number];
+  scan: ScanOptions;
 }
 
 export interface EngineState {
   type: "state";
   running: boolean;
+  /** While scanning, `source` and `receiver` are what the radio goes back to. */
+  scanning: boolean;
   source: SourceConfig;
   receiver: ReceiverSettings & { bandwidth_hz: number };
   tuner: Tuner | null;
@@ -321,7 +544,10 @@ export type ServerMessage =
   | EngineState
   | SstvState
   | PassState
+  | SatelliteState
   | AircraftState
+  | ShipState
+  | ScanState
   | Stats
   | Meter
   | Reply;
@@ -338,12 +564,17 @@ export type Request =
   | { cmd: "record"; iq: boolean; audio: boolean }
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
-  | { cmd: "track"; on: boolean }
+  | { cmd: "track"; on: boolean; what: "aircraft" | "ships" }
+  | { cmd: "scan"; on: true; band: string | ScanRange; threshold_db: number }
+  | { cmd: "scan"; on: false }
+  | { cmd: "scan_clear" }
+  | { cmd: "listen"; settings: ReceiverSettings }
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
   | { cmd: "sstv_cancel" }
   | { cmd: "location"; location: Location | null }
   | { cmd: "auto_record"; on: boolean; min_elevation: number }
+  | { cmd: "satellite"; satellite: string; shown: boolean; downlink: string }
   | { cmd: "update_orbit" }
   | { cmd: "spectrum"; settings: SpectrumSettings };
 

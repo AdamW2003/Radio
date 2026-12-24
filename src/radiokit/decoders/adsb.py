@@ -30,6 +30,20 @@ _MAX_KM_PER_S = 0.7
 _MAX_REJECTED = 3
 #: Aircraft on the ground are only heard from nearby. (Their messages repeat every 90 degrees.)
 _SURFACE_KM = 80.0
+#: What is passed on as it is in the message.
+_EXTRA = (
+    "category",
+    "gnss_minus_baro_ft",
+    "squawk",
+    "emergency",
+    "selected_altitude_ft",
+    "selected_by",
+    "selected_heading_deg",
+    "pressure_hpa",
+    "modes",
+    "adsb_version",
+    "accuracy_m",
+)
 
 
 @dataclass
@@ -113,6 +127,7 @@ class AdsbDecoder(Decoder):
             "track_deg": m.track_deg,
             "track_type": m.track_type,
             "vertical_rate_fpm": m.vertical_rate_fpm,
+            **{name: getattr(m, name) for name in _EXTRA},
             "signal_db": frame.signal_db,
             "raw": frame.data.hex().upper(),
         }
@@ -181,4 +196,18 @@ def _summary(m: Message, position: tuple[float, float] | None) -> str:
         parts.append(f"{m.track_type} {m.track_deg:.0f}°")
     if m.vertical_rate_fpm is not None:
         parts.append(f"{m.vertical_rate_fpm:+d} ft/min")
+    if m.squawk is not None:
+        parts.append(f"squawk {m.squawk}")
+    if m.emergency not in (None, "none"):
+        parts.append(f"EMERGENCY: {m.emergency}")
+    if m.kind == "autopilot":
+        parts.append("autopilot set to")
+        if m.selected_altitude_ft is not None:
+            parts.append(f"{m.selected_altitude_ft} ft")
+        if m.selected_heading_deg is not None:
+            parts.append(f"heading {m.selected_heading_deg:.0f}°")
+        if m.pressure_hpa is not None:
+            parts.append(f"{m.pressure_hpa:g} hPa")
+    if m.adsb_version is not None:
+        parts.append(f"ADS-B version {m.adsb_version}")
     return "  ".join(parts)

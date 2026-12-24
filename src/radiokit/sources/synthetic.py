@@ -18,6 +18,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -28,11 +29,15 @@ from radiokit.sources.base import SampleSource, SourceInfo
 
 __all__ = [
     "AdsbTraffic",
+    "AisStation",
+    "AisTraffic",
     "AmTone",
     "Emitter",
     "FmTone",
+    "Intermittent",
     "OokPwm",
     "SimulatedAircraft",
+    "SimulatedShip",
     "SstvStation",
     "SyntheticSource",
     "Tone",
@@ -115,7 +120,8 @@ class FmTone(Emitter):
         phase = np.zeros_like(t)
         for f, a in zip(self._tones, self._amps, strict=True):
             phase += (self.deviation_hz * a / f) * np.sin(_TWO_PI * f * t)
-        return np.exp(1j * phase)
+        iq: np.ndarray = np.exp(1j * phase)
+        return iq
 
 
 @dataclass
@@ -175,6 +181,38 @@ class OokPwm(Emitter):
         on_len = np.where(self._bit_arr[bit_idx], self.long_us, self.short_us) * 1e-6
         on = valid & (within < on_len)
         return on.astype(np.complex128)
+
+
+@dataclass
+class Intermittent(Emitter):
+    """An emitter that transmits now and then, on a fixed schedule.
+
+    It is on for ``on_s`` seconds from ``start_s``, and again every ``period_s``.
+    """
+
+    emitter: Emitter
+    on_s: float
+    period_s: float
+    start_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        self.freq = self.emitter.freq
+        self.power_dbfs = self.emitter.power_dbfs
+        self.bandwidth = self.emitter.bandwidth
+
+    def is_on(self, t: Float64Array) -> np.ndarray:
+        """Whether it transmits at times ``t``."""
+        return np.asarray((t >= self.start_s) & ((t - self.start_s) % self.period_s < self.on_s))
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        return np.asarray(self.emitter.baseband(t) * self.is_on(t))
+
+    def render(self, t: Float64Array, center_freq: float, sample_rate: float) -> np.ndarray:
+        if not self.is_on(t[[0, -1]]).any() and (t[-1] - t[0]) < min(
+            self.on_s, self.period_s - self.on_s
+        ):
+            return np.zeros(t.size, dtype=np.complex128)  # off all the time: save the work
+        return super().render(t, center_freq, sample_rate)
 
 
 class SyntheticSource(SampleSource):
@@ -390,6 +428,10 @@ class SimulatedAircraft:
         offset_hz: Error of its transmitter's frequency.
         sends_position: Some aircraft only send who they are and how fast.
         sends_airspeed: Send airspeed and heading instead of ground speed and track.
+        category: Kind of aircraft; see :class:`radiokit.adsb.Message`.
+        squawk: Four digits from 0 to 7.
+        has_autopilot: Send what the autopilot is set to: the altitude at which climbing or
+            descending ends.
     """
 
     icao: int
@@ -407,6 +449,9 @@ class SimulatedAircraft:
     offset_hz: float = 0.0
     sends_position: bool = True
     sends_airspeed: bool = False
+    category: str = "A3"
+    squawk: str = "1000"
+    has_autopilot: bool = False
 
     def position(self, t: float) -> tuple[float, float]:
         """Latitude and longitude at time ``t``."""
@@ -435,8 +480,8 @@ class SimulatedAircraft:
     def messages(self, second: int) -> Iterator[tuple[float, bytes]]:
         """``(time, message)`` for everything sent from ``second`` until the next one.
 
-        As in reality, position and velocity are sent twice a second and the callsign every five
-        seconds, at slightly irregular times.
+        As in reality, position and velocity are sent twice a second, the callsign every five
+        seconds and the rest every few seconds, at slightly irregular times.
         """
         from radiokit.adsb import encoder
 
@@ -459,7 +504,16 @@ class SimulatedAircraft:
                 make(self.icao, self.speed_kt, self.track_deg(t), self.vertical_rate_fpm(t)),
             )
         if (second + self.icao) % 5 == 0:
-            yield at(2), encoder.identification_message(self.icao, self.callsign)
+            yield at(2), encoder.identification_message(self.icao, self.callsign, self.category)
+        turn = (second + self.icao) % 3
+        if turn == 0:
+            yield at(5), encoder.status_message(self.icao, self.squawk)
+        elif turn == 1:
+            yield at(5), encoder.equipment_message(self.icao)
+        elif self.has_autopilot:
+            t = at(5)
+            target = self.altitude_ft + math.copysign(self.climb_ft, self.vertical_rate_fpm(t))
+            yield t, encoder.autopilot_message(self.icao, target, 1013.6, self.track_deg(t))
 
 
 _KM_PER_DEG = 111.195
@@ -502,19 +556,245 @@ class AdsbTraffic(Emitter):
 def _aircraft() -> list[SimulatedAircraft]:
     """Invented traffic near the Channel. The addresses are in a block no country uses."""
     return [
-        SimulatedAircraft(0xF00001, "TEST1", 51.6, 2.6, 70, 450, 300, altitude_ft=36_000),
+        SimulatedAircraft(0xF00001, "TEST1", 51.6, 2.6, 70, 450, 300, altitude_ft=36_000,
+                          category="A5", squawk="2211", has_autopilot=True),
         SimulatedAircraft(0xF00002, "DEMO22", 50.8, 1.6, 45, 380, 80, clockwise=False,
-                          altitude_ft=24_000, climb_ft=5_000, relative_db=-4, offset_hz=30e3),
+                          altitude_ft=24_000, climb_ft=5_000, relative_db=-4, offset_hz=30e3,
+                          squawk="5432", has_autopilot=True),
         SimulatedAircraft(0xF00003, "FAKE333", 51.1, 3.6, 30, 260, 190,
                           altitude_ft=9_000, climb_ft=4_000, climb_s=720, relative_db=-6,
-                          offset_hz=-50e3),
+                          offset_hz=-50e3, category="A2", squawk="0317", has_autopilot=True),
         SimulatedAircraft(0xF00004, "MOCK4", 52.2, 1.4, 25, 110, 20, clockwise=False,
-                          altitude_ft=2_500, relative_db=-9, offset_hz=80e3),
+                          altitude_ft=2_500, relative_db=-9, offset_hz=80e3, category="A1",
+                          squawk="7000"),
         SimulatedAircraft(0xF00005, "SIM55", 51.9, 4.2, 55, 420, 240, altitude_ft=31_000,
-                          relative_db=-12, sends_airspeed=True),
+                          relative_db=-12, sends_airspeed=True, squawk="1000"),
         SimulatedAircraft(0xF00006, "NOPOS6", 51.4, 2.2, 40, 300, 0, altitude_ft=18_000,
-                          relative_db=-8, sends_position=False),
+                          relative_db=-8, sends_position=False, category="A7"),
     ]  # fmt: skip
+
+
+@dataclass(frozen=True)
+class AisStation:
+    """Something that sends AIS messages at regular times, on both channels in turn.
+
+    Attributes:
+        reports: ``(first, every, message)``: when it is sent first and then how often, in
+            seconds, and what makes the message for a time.
+        relative_db: Strength relative to the emitter's ``power_dbfs``.
+        offset_hz: Error of its transmitter's frequency.
+    """
+
+    reports: Sequence[tuple[float, float, Callable[[float], bytes]]]
+    relative_db: float = 0.0
+    offset_hz: float = 0.0
+
+
+@dataclass(frozen=True)
+class SimulatedShip:
+    """Where a ship is that sails in a circle at constant speed. At speed 0 it lies still.
+
+    Attributes:
+        latitude, longitude: Middle of the circle, degrees.
+        radius_km: Radius of the circle.
+        speed_kn: Over ground.
+        start_deg: Direction from the middle to the ship at time 0.
+    """
+
+    latitude: float
+    longitude: float
+    radius_km: float = 5.0
+    speed_kn: float = 0.0
+    start_deg: float = 0.0
+
+    def _bearing(self, t: float) -> float:
+        return self.start_deg + math.degrees(self.speed_kn * _KM_PER_S_PER_KT * t / self.radius_km)
+
+    def position(self, t: float) -> tuple[float, float]:
+        """Latitude and longitude at time ``t``."""
+        a = math.radians(self._bearing(t))
+        lat = self.latitude + self.radius_km * math.cos(a) / _KM_PER_DEG
+        east = self.radius_km * math.sin(a) / _KM_PER_DEG
+        return lat, self.longitude + east / math.cos(math.radians(lat))
+
+    def course(self, t: float) -> float:
+        """Over ground at time ``t``, in degrees."""
+        return (self._bearing(t) + 90) % 360
+
+
+@lru_cache(maxsize=64)
+def _ais_phase(message: bytes) -> np.ndarray:
+    """Phase of a transmission in radians, :data:`_AIS_STEPS` times per bit."""
+    from radiokit.ais.demod import BIT_RATE, gmsk_frequency
+    from radiokit.ais.framing import frame_bits, nrzi
+
+    frequency = gmsk_frequency(nrzi(frame_bits(message)), _AIS_STEPS)
+    return np.asarray(_TWO_PI * np.cumsum(frequency) / (BIT_RATE * _AIS_STEPS))
+
+
+_AIS_STEPS = 20
+
+
+@dataclass
+class AisTraffic(Emitter):
+    """What stations send on one of the two AIS channels (see :mod:`radiokit.ais`).
+
+    ``channel`` is 0 for 161.975 MHz and 1 for 162.025 MHz. A station's messages alternate.
+    """
+
+    stations: Sequence[AisStation]
+    channel: int
+    power_dbfs: float = -22.0
+
+    #: Longer than any message that is simulated.
+    _LONGEST_S = 0.06
+
+    def __post_init__(self) -> None:
+        self.freq = (161.975e6, 162.025e6)[self.channel]
+        self.bandwidth = 25e3
+
+    def messages(self, begin: float, end: float) -> Iterator[tuple[float, bytes, AisStation]]:
+        """What starts at a time from ``begin`` to before ``end``."""
+        for station in self.stations:
+            for i, (first, every, make) in enumerate(station.reports):
+                for n in range(
+                    max(0, math.ceil((begin - first) / every)), math.ceil((end - first) / every)
+                ):
+                    if (n + i) % 2 == self.channel:
+                        start = first + n * every
+                        yield start, make(start), station
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        from radiokit.ais.demod import BIT_RATE
+
+        out = np.zeros(t.size, dtype=np.complex128)
+        if t.size == 0:
+            return out
+        rate = BIT_RATE * _AIS_STEPS
+        for start, message, station in self.messages(
+            float(t[0]) - self._LONGEST_S, float(t[-1]) + 1e-9
+        ):
+            phase = _ais_phase(message)
+            i, j = np.searchsorted(t, (start, start + phase.size / rate))
+            at = t[i:j] - start
+            angle = np.interp(at * rate, np.arange(phase.size), phase)
+            angle += _TWO_PI * station.offset_hz * at
+            out[i:j] += _amp(station.relative_db) * np.exp(1j * angle)
+        return out
+
+
+def _ais_stations() -> list[AisStation]:
+    """Invented traffic between England and Belgium.
+
+    No ship's number starts with 9, and no country has the digits 900 that the others contain.
+    They send as often as real ones, but things that take minutes begin early.
+    """
+    from radiokit.ais import encoder as enc
+
+    slot = 256 / 9600
+    ferry = SimulatedShip(51.45, 2.55, radius_km=9, speed_kn=16, start_deg=200)
+    sailor = SimulatedShip(51.62, 2.95, radius_km=4, speed_kn=5.5, start_deg=60)
+    tug = SimulatedShip(51.35, 2.95, radius_km=3, speed_kn=9, start_deg=320)
+    rescue = SimulatedShip(51.55, 2.3, radius_km=14, speed_kn=95, start_deg=20)
+
+    def class_a(ship: SimulatedShip, mmsi: int) -> Callable[[float], bytes]:
+        def make(t: float) -> bytes:
+            course = ship.course(t)
+            return enc.class_a_message(
+                mmsi, *ship.position(t), speed_kn=ship.speed_kn, course=course,
+                heading=course + 2, turn=0, status=0, second=int(t) % 60,
+            )  # fmt: skip
+
+        return make
+
+    def class_b(t: float) -> bytes:
+        return enc.class_b_message(
+            900_000_003, *sailor.position(t), speed_kn=sailor.speed_kn, course=sailor.course(t)
+        )
+
+    def helicopter(t: float) -> bytes:
+        return enc.rescue_aircraft_message(
+            111_900_001, *rescue.position(t), altitude_m=150, speed_kn=rescue.speed_kn,
+            course=rescue.course(t),
+        )  # fmt: skip
+
+    def always(message: bytes) -> Callable[[float], bytes]:
+        return lambda t: message
+
+    ferry_data = enc.static_a_message(
+        900_000_001, name="TEST FERRY", callsign="TEST1", ship_type=60, size=(90, 30, 10, 10),
+        draught_m=5.4, destination="NOWHERE", eta=(12, 31, 23, 59),
+    )  # fmt: skip
+    tanker_data = enc.static_a_message(
+        900_000_002, name="DEMO TANKER", callsign="DEMO2", ship_type=80, size=(180, 30, 15, 17),
+        draught_m=11.2, destination="EXAMPLE PORT",
+    )  # fmt: skip
+    tanker = enc.class_a_message(
+        900_000_002, 51.52, 2.72, speed_kn=0.1, course=213, heading=48, turn=0, status=1
+    )
+    sailor_data = enc.static_b_messages(
+        900_000_003, name="MOCK SAILOR", callsign="MOCK3", ship_type=36, size=(8, 4, 2, 2)
+    )
+    nowhere = enc.class_a_message(900_000_004, speed_kn=0.0, status=5)
+    nowhere_data = enc.static_a_message(900_000_004, name="NO POSITION", ship_type=70)
+    buoy = enc.aid_message(
+        999_000_001, 51.58, 2.62, name="INVENTED BUOY", aid_type=30, off_position=False
+    )
+    wreck = enc.aid_message(
+        999_000_002, 51.4, 2.75, name="IMAGINARY WRECK MARK", aid_type=28, virtual=True
+    )
+    base = enc.base_message(9_000_001, 51.35, 3.2)
+    return [
+        # The ferry and the base station send at the same time, on different channels.
+        AisStation(
+            [(1.0, 6, class_a(ferry, 900_000_001)), (3.0, 360, always(ferry_data))], offset_hz=300
+        ),
+        AisStation([(1.4, 360, always(tanker_data)), (2.5, 180, always(tanker))], relative_db=-4),
+        AisStation(
+            [
+                (2.0, 30, class_b),
+                (4.0, 360, always(sailor_data[0])),
+                (4.5, 360, always(sailor_data[1])),
+            ],
+            relative_db=-9,
+            offset_hz=-450,
+        ),
+        AisStation(
+            [(3.5, 180, always(nowhere)), (5.0, 360, always(nowhere_data))], relative_db=-6
+        ),
+        # Its name comes late.
+        AisStation(
+            [
+                (1.5, 10, class_a(tug, 900_000_005)),
+                (120, 360, always(enc.static_a_message(900_000_005, name="FICTION TUG",
+                                                       callsign="FAKE5", ship_type=52,
+                                                       size=(10, 20, 5, 5)))),
+            ],
+            relative_db=-8,
+        ),
+        # One right after the other. These take two time slots.
+        AisStation([(2.0 + slot, 180, always(buoy))], relative_db=-7),
+        AisStation([(2.0 + 3 * slot, 180, always(wreck))], relative_db=-3),
+        AisStation([(1.0 + slot, 10, always(base)), (1.0, 10, always(base))], relative_db=2),
+        AisStation([(5.5, 10, helicopter)], relative_db=-5, offset_hz=700),
+    ]  # fmt: skip
+
+
+def _airband_traffic() -> list[Emitter]:
+    """Invented stations, clear of 121.5 MHz. Each has its own tone, so it can be told by ear."""
+
+    def station(
+        freq: float, tone: float, power: float, on: float, every: float, start: float
+    ) -> Emitter:
+        return Intermittent(AmTone(freq, tone, 0.6, power), on, every, start)
+
+    return [
+        station(119.1e6, 500, -32, on=2.5, every=7, start=1),
+        station(124.2e6, 600, -34, on=3, every=10, start=2),
+        station(124.2e6 + 25e3 / 3, 700, -38, on=4, every=13, start=3),
+        station(129.425e6, 900, -45, on=1.5, every=11, start=4),
+        station(134.975e6, 400, -40, on=5, every=17, start=5),
+    ]
 
 
 def default_scene() -> list[Emitter]:
@@ -522,10 +802,14 @@ def default_scene() -> list[Emitter]:
 
     * FM broadcast stations (88-108 MHz) carrying chords of audio tones,
     * an AM airband carrier at 121.5 MHz,
+    * five invented airband stations that transmit now and then, two of them on neighboring
+      8.33 kHz channels,
     * an SSTV station at 145.8 MHz that repeats a test card in PD120,
     * an NBFM carrier at 146.52 MHz,
     * an OOK/PWM ISM sensor at 433.92 MHz,
     * six invented aircraft sending ADS-B at 1090 MHz, one of them without its position,
+    * invented ships, buoys and a base station sending AIS at 161.975 and 162.025 MHz, one ship
+      without its position,
     * a CW carrier at 7.1 MHz (HF, for direct-sampling presets).
     """
     return [
@@ -535,10 +819,12 @@ def default_scene() -> list[Emitter]:
         FmTone(100.1e6, audio_hz=[440.0, 550.0, 660.0], power_dbfs=-18),
         FmTone(104.3e6, audio_hz=[349.2, 440.0, 523.3], power_dbfs=-28),
         AmTone(121.5e6, audio_hz=800.0, mod_index=0.6, power_dbfs=-30),
+        *_airband_traffic(),
         SstvStation(145.8e6, power_dbfs=-30),
         FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
         AdsbTraffic(_aircraft()),
+        *(AisTraffic(_ais_stations(), channel) for channel in (0, 1)),
         Tone(7.1e6, power_dbfs=-30),
     ]
 

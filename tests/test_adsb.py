@@ -131,8 +131,76 @@ def test_unreadable_callsigns_and_other_messages_are_ignored() -> None:
     m = parse_message(enc.with_crc(1, 4 << 51 | 0x1F << 42))
     assert m is not None
     assert m.callsign is None
-    assert parse_message(enc.with_crc(1, 28 << 51)) is None  # emergency status
+    assert parse_message(enc.with_crc(1, 28 << 51)) is None  # nothing in it
+    assert parse_message(enc.with_crc(1, 28 << 51 | 2 << 48)) is None  # about collision avoidance
+    assert parse_message(enc.with_crc(1, 29 << 51)) is None  # an older layout
     assert parse_message(enc.with_crc(1, 4 << 51, df=11)) is None
+
+
+def test_known_status_and_autopilot_messages() -> None:
+    """Received ones, with the values that pyModeS's tests give for them."""
+    m = parse("8DA2C1B6E112B600000000760759")
+    assert (m.kind, m.squawk, m.emergency) == ("status", "6513", "none")
+    m = parse("8DA05629EA21485CBF3F8CADAEEB")
+    assert (m.kind, m.selected_altitude_ft, m.selected_by) == ("autopilot", 16992, "pilot")
+    assert (m.pressure_hpa, m.selected_heading_deg) == (1012.8, 66.8)
+    assert m.modes == (
+        "autopilot",
+        "vertical navigation",
+        "lateral navigation",
+        "collision avoidance",
+    )
+    assert parse(GROUND_SPEED).gnss_minus_baro_ft == 550
+    assert parse(AIRSPEED).gnss_minus_baro_ft is None
+    assert parse(CALLSIGN).category is None  # sent as "no information"
+
+
+def test_status_messages() -> None:
+    for squawk in ("7700", "0001", "1234", "4321", "7070"):
+        m = parse_message(enc.status_message(1, squawk, 1))
+        assert m is not None
+        assert (m.squawk, m.emergency) == (squawk, "general")
+    states = [parse_message(enc.status_message(1, "1000", n)) for n in range(8)]
+    names = ["none", "general", "medical", "fuel", "radio", "unlawful", "downed", None]
+    assert [m and m.emergency for m in states] == names
+    unknown = parse_message(enc.with_crc(1, 28 << 51 | 1 << 48))
+    assert unknown is not None
+    assert (unknown.squawk, unknown.emergency) == (None, "none")
+
+
+def test_autopilot_and_equipment_messages() -> None:
+    m = parse_message(enc.autopilot_message(1, 32_000, 1013.6, 270, by_computer=True))
+    assert m is not None
+    assert (m.selected_altitude_ft, m.selected_by) == (32_000, "computer")
+    assert (m.pressure_hpa, m.selected_heading_deg, m.accuracy_m) == (1013.6, 270, 30)
+    assert m.modes == ("autopilot", "collision avoidance")
+    unknown = parse_message(enc.with_crc(1, 29 << 51 | 1 << 49))
+    assert unknown is not None
+    assert (unknown.selected_altitude_ft, unknown.selected_by, unknown.modes) == (None,) * 3
+    assert (unknown.pressure_hpa, unknown.selected_heading_deg) == (None, None)
+    m = parse_message(enc.equipment_message(1, 2, 10))
+    assert m is not None
+    assert (m.kind, m.adsb_version, m.accuracy_m) == ("equipment", 2, 10)
+    m = parse_message(enc.equipment_message(1, 0, 10))
+    assert m is not None
+    assert (m.adsb_version, m.accuracy_m) == (0, None)  # these bits meant something else then
+
+
+def test_categories() -> None:
+    for category in ("A1", "A7", "B2", "C3", "D1"):
+        m = parse_message(enc.identification_message(1, "TEST1", category))
+        assert m is not None
+        assert (m.callsign, m.category) == ("TEST1", category)
+
+
+def test_difference_between_the_two_altitudes() -> None:
+    for feet in (0, 25, -350, 3100):
+        m = parse_message(enc.velocity_message(1, 300, 45, 640, feet))
+        assert m is not None
+        assert (m.gnss_minus_baro_ft, m.vertical_rate_fpm) == (feet, 640)
+    m = parse_message(enc.velocity_message(1, 300, 45, 640, 3150))  # as much as fits, or more
+    assert m is not None
+    assert m.gnss_minus_baro_ft is None
 
 
 def test_df18_only_where_it_is_adsb() -> None:

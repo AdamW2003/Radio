@@ -164,12 +164,69 @@ Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee 
 - [ ] **Location (person):** with it entered, an aircraft you can see from the window is in the right direction and at a
   plausible distance.
 - [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **Details (person):** for a few airliners, compare kind, squawk and set altitude with a public flight tracking site. Most
+  should have them within half a minute.
+- [ ] **Inferred (person):** airline and country are right; near an airport, the runway in *Probably landing at* is the one it
+  lands on; and one that flies straight past you is closest about when and where *Closest* said.
 - [ ] **Airband (person):** *Listen to airband*, then your local tower or approach frequency: voices are understandable.
 - [ ] **Range:** note the farthest distance, and try *Gain* one or two steps lower: near an airport or a mast, less may receive more.
 - [ ] **Half an hour:** tracking goes on, the list doesn't keep old aircraft, and the page stays fast.
 - [ ] **Unplugged while tracking:** the tab says so, and *Start tracking* works again after plugging in.
 
-## 9. When everything is ticked
+## 9. Ships
+
+Set each leg to about 44 cm, antenna upright, as high as possible, with a view of the water. The bias tee isn't needed. Without water
+within about 40 km, hearing nothing proves nothing: come back to this near a coast, a port or a busy river.
+
+- [ ] **Command line:** `uv run radio decode ais -t 5m` lists messages with plausible positions, from both channels (see `channel` with `--json`).
+- [ ] **Another program:** record IQ at 162 MHz and 288 kS/s, and decode it with radiokit (`--file REC --nmea`) and another AIS decoder: the
+  sentences are the same, and neither has many that the other lacks.
+- [ ] **Tab:** *Ships → Start tracking ships* shows ships within a few minutes. *Dropped samples* (Receiver tab) stays at 0.
+- [ ] **Positions are right (person):** compare a few with what you can see, or with a public ship tracking site, by name.
+- [ ] **Names (person):** within 10 minutes most ships near you have one. They are spelled as on such a site.
+- [ ] **Anchored ships** stay in the list between their reports, which are 3 minutes apart, and don't fade.
+- [ ] **Frequency error:** `offset_hz` with `--json` stays within ±2000 for most ships. If all are off by the same amount, enter a *Correction*.
+- [ ] **Gain:** try one or two steps more and less than 40 dB, for a few minutes each, and compare the number of messages. If another gain is
+  clearly better, change `AIS_GAIN_DB` in `src/radiokit/server/config.py` and the preset `ais`.
+- [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **An hour:** tracking goes on, ships that have left disappear, and the page stays fast.
+- [ ] **Unplugged while tracking:** the tab says so, and *Start tracking ships* works again after plugging in.
+
+## 10. Scanner
+
+The bias tee isn't needed. Set the legs for the band: about 71 cm for FM broadcast, 57 cm for the airband, 16 cm for PMR446.
+
+- [ ] **FM broadcast:** *Scanner → Start scanning* lists your local stations on their announced frequencies, each once.
+- [ ] **Speed:** in the airband the status line says that each frequency is checked at least every 2 seconds. *Dropped samples*
+  (Receiver tab) stays at 0.
+- [ ] **Airband (person):** within ten minutes something intermittent is listed. *Listen* opens it, and a voice is understandable when it
+  transmits again.
+- [ ] **PMR446 (person):** transmit with a PMR radio on a known channel: it is the only one listed, on the right frequency, and
+  *active now* follows the button.
+- [ ] **Interference (person):** note what is *always on* with the antenna unplugged. That is made by the dongle or the computer.
+- [ ] **Clipping:** with automatic gain, *Signal is clipping* doesn't stay on. If it does, lower `gain_db` in `_SHAPES`,
+  `src/radiokit/server/scanplan.py`.
+- [ ] **Going back:** *Stop scanning* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **Half an hour:** scanning goes on, and the page stays fast.
+- [ ] **Unplugged while scanning:** the tab says so, and *Resume scanning* works again after plugging in.
+
+If signals appear on several frequencies at once or in the wrong slice, look at `SETTLE_S` in `src/radiokit/server/scanplan.py`.
+
+## 11. Satellites
+
+The map and the list are calculated, so they need no dongle. Use your own location here, but never write it down.
+
+- [ ] **Passes (person):** compare the next passes with another source, such as [Heavens-Above](https://www.heavens-above.com). Rise, set and highest
+  elevation agree within a minute and a degree. (24 Dec 2026: over Greenwich, 71 passes agree with PyEphem to within 0.3 seconds. Both used the
+  same orbit data, so this says nothing about how good that is.)
+- [ ] **Seen in the sky (person):** on a clear evening pass of the space station, it is where the sky view says.
+- [ ] **Orbit data:** less than two days old for all satellites, with no error shown.
+- [ ] **A day:** satellites still move, and passed ones have left the list.
+
+For receiving Meteor-M (137.9 or 137.1 MHz), which this tab can't do yet: each leg about 52 cm, the dipole flat, opened to 120°, with a
+clear view of the sky. The bias tee isn't needed.
+
+## 12. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).

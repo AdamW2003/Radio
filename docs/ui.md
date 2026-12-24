@@ -142,10 +142,116 @@ altitude and speed. Changing tabs never changes what the radio does.
 - An aircraft fades 15 seconds after its last message and disappears after 60.
 - **The map** is centered on your location, and on the aircraft if you haven't entered one or if they are far from it, as the
   simulated ones may be. If a highlighted aircraft is outside the view, an arrow at the edge points to it.
-- **Nothing is looked up online.** Coastlines and borders come with radiokit and are rough. Your location is only used
-  on this computer.
+- **On the map** are airports, runways, cities and lakes, depending on how close you look. Under each name is the altitude in
+  hundreds of feet, with an arrow while climbing or descending. The line behind an aircraft is the last four minutes, in the color of
+  the altitude there. The dashed line ahead shows the next two minutes if it goes straight on, or five for the highlighted one.
+  Dotted arcs around you show the farthest distance received in each of 36 directions since tracking began.
+- **Received values** come from these messages: callsign and kind (types 1 to 4), position and altitude (5 to 18), speed (19),
+  squawk and emergency (28), autopilot and altimeter settings (29) and version and accuracy (31). Not every aircraft
+  sends all of them. Squawk, emergency and settings disappear if they aren't repeated for a minute.
+- **Inferred values** are worked out in the browser (`lib/flight.ts`) and always shown apart from received ones, with the reason
+  in the tooltip:
+  - *Airline*: the first three letters of a callsign like `BAW12P`. The list comes from Wikidata and has gaps.
+  - *Registered*: each country has its own range of addresses. Territories count as their country. United States addresses also
+    give the registration, or tell that it isn't a civil one.
+  - *Airport*: a runway if the aircraft is descending in line with it at a usual height; otherwise an airport if there is only
+    one it can be; for climbing aircraft, one where it was low in the last four minutes. When in doubt there is none.
+  - *Closest* and the lines ahead: straight on at the same speed and altitude, which few aircraft do for long. Not for those that
+    send only airspeed, as the wind is unknown.
+  - *Look*: direction and angle above the horizon, for a flat horizon at sea level.
+  - *GPS height*: altitude by air pressure plus the difference the aircraft sends. Above the ellipsoid, not the sea.
+- **Nothing is looked up online.** The map, airports and airlines come with radiokit, are simplified and can be out of
+  date. Your location is only used on this computer.
 - An IQ recording made at 1090 MHz with exactly 2 MS/s shows its aircraft when it is played.
 - On the command line: `radio decode adsb --preset adsb_1090`, with `--json` for all fields.
+
+### Ships
+
+The **Ships** tab decodes AIS on 161.975 and 162.025 MHz, both at once: messages in which ships send their number (MMSI), position,
+course, speed and, less often, name, callsign, type, size, destination and draught. Opening it changes nothing.
+
+**It isn't for navigation or avoiding collisions.** Many boats don't send AIS, and messages get lost. A ship missing from the map doesn't
+mean the water is empty. Everything shown is what a transmitter claims. Names and destinations are typed in on board, positions come from
+the ship's own receiver, and anybody can send anything.
+
+- **Start tracking ships** retunes the radio (162 MHz, 288 kS/s, gain 40 dB). **Stop tracking** goes back to the source, frequency, mode,
+  gain and running state from before, also after going directly from one of ship tracking, aircraft tracking and scanning to another.
+  Using the radio for something else also ends tracking. It can't start while something is recorded or played, and is *Paused* during an
+  automatically recorded pass.
+- **Messages read:** position (types 1, 2, 3, 18, 19), base station (4, 11), ship data (5, 19, 24), search and rescue aircraft (9) and aids to
+  navigation, real and virtual (21). Others are only counted, by type.
+- **Names come late.** Ships send them every 6 minutes. Until then the number is shown, with *name not known yet*. Values that a ship sends as
+  "not available" appear as a dash, never as a number. Without a position a ship is in the table but not on the map.
+- **Symbols** differ in shape: a hull that points where the bow does, or along the course if the heading isn't known; a disc for a ship that
+  isn't moving; a ring if the direction isn't known; a triangle for a base station; a diamond for a buoy or light, hollow if it is virtual;
+  a cross for a rescue aircraft; a star for a distress beacon. The highlighted ship also shows where it has been.
+- **Fading** depends on how often something reports. Ships under way do so every 2 to 30 seconds: they fade after 2 minutes and disappear
+  after 10. Ships at anchor or moored, slow class B boats and buoys report every 3 minutes: they fade after 10 and disappear after 30.
+- **The table** is sorted by distance, or by name without a location, and stays in order while you point at it.
+- **The coastline** has steps of about 1 km, so ships in ports and rivers can appear on land. Zoomed in on a harbor it is of no use.
+- Ships are only kept in memory, never in logs or files. **Nothing is looked up online.** Your location is only used on this computer.
+- An IQ recording made at 162 MHz with exactly 288 kS/s shows its ships when it is played.
+- On the command line: `radio decode ais`, with `--json` for all fields or `--nmea` for AIVDM sentences, which other programs read. With
+  `--file`, a recording may have any center and sample rate that include both channels.
+- What may be received, and passed on, differs by country: see the legal note in the [README](../README.md).
+
+### Satellites
+
+The **Satellites** tab shows the space station and Meteor-M N2-3 and N2-4 on a map, and lists their passes. Everything in it is **calculated
+from orbit data**. It works with the radio stopped, never changes what the radio does, and doesn't mean that anything is received.
+
+- **Your location** is needed first. Without it nothing is calculated and nothing is downloaded. It is the same one as for the other tabs.
+- **The map** is centered on you, and directions from there are true. Farther out it stretches, up to the edge, which is the point on the other
+  side of the Earth. There is therefore no scale bar; the rings show distances from you.
+- **The area a satellite covers**, in which it is above the horizon, reaches about 2250 km around the space station and 3050 km around
+  Meteor-M. It is a circle on the ground, but on the map only if it is centered on you. The line is dashed, and solid while you are inside.
+- **Dots** show the path of the next orbit.
+- **The list** has up to 40 passes of the next three days, by time. Those that reach 30° are marked *high*. Pointing at one shows its way
+  across the sky and highlights the satellite on the map. Pointing at a satellite shows its next pass.
+- **The sky view** has the horizon at the edge and overhead in the middle, north up and east to the right. ○ is where it rises, × where it sets.
+  During a pass it shows the satellite, and next to it elevation, azimuth, distance and Doppler shift on the chosen frequency.
+- **Satellites** chooses which ones are shown, and their frequency. Orbit data is only downloaded for those, and always for the space
+  station, whose passes the SSTV panel shows.
+- **Orbit data** follows [CelesTrak's rules](https://celestrak.org/usage-policy.php), for each satellite as described
+  [above](#space-station-passes). If CelesTrak refuses a request, nothing more is requested for *any* satellite until you press **Update
+  orbit**, because they ask for that. If the data of one satellite is no use, or it wasn't reached, the others aren't affected. Data older than a week
+  brings a warning.
+- The satellites and their frequencies are in `src/radiokit/config/satellites.toml`, with sources and the date they were checked.
+
+### Scanner
+
+The **Scanner** tab sweeps a band, lists the frequencies in use, and counts how often each was heard. Opening it changes nothing.
+
+- **Start scanning** retunes the radio several times a second. Audio is silent, and the waterfall stands still. **Stop scanning** goes back
+  to the source, frequency, mode, gain and running state from before. Going back and forth between scanning and tracking aircraft or ships doesn't lose
+  them. After **Listen**, *Resume* and *Stop* lead back to the frequency listened to.
+- Using the radio for anything else ends scanning. Changing gain or correction doesn't. Scanning isn't possible during a recording or
+  while one is played. During an automatically recorded pass it is *Paused*.
+- **Bands.** Each detection counts for the nearest channel:
+
+  | Band | MHz | Channels every | Mode |
+  |---|---|---|---|
+  | Airband | 118–137 | 8.33 kHz | AM |
+  | FM broadcast | 87.5–108 | 100 kHz | WBFM |
+  | 2 m amateur | 144–148 | 12.5 kHz | NBFM |
+  | Marine VHF | 156–162.05 | 25 kHz, from 156.025 | NBFM |
+  | PMR446 | 446.0–446.2 | 12.5 kHz, from 446.00625 | NBFM |
+  | Custom | up to 60 MHz wide, within 24–1766 | chosen, from the start of the range | AM, NBFM, WBFM |
+
+  In the airband the frequency to tune to is shown. The names of 8.33 kHz channels differ: "118.010" is on 118.0083 MHz. In the Americas, 2 m
+  repeaters are 15 or 20 kHz apart, so the frequency shown can be up to about 6 kHz off; use a custom range with that spacing.
+- **Heard** is a number of looks. A look takes 0.05 s, and the status line says how often each frequency gets one, as measured. A band narrower
+  than about 2 MHz, such as PMR446, is watched all the time. *Always on* means heard in at least 95% of 20 looks or more.
+- **Sensitivity** is how far a signal must rise above the noise around it: 10 dB unless changed. That gave no false signals on simulated noise.
+  Real interference is another matter: strong signals nearby, computers and the dongle itself make signals of their own.
+- **Gain.** Yours is used if you set one. Automatic gain is replaced by 29.7 dB (19.7 for FM broadcast) while scanning: it needs time
+  to settle and would make levels incomparable. If *Signal is clipping* appears, lower it: overload invents signals.
+- **The graph** shows the latest level, the strongest so far, and a mark for each frequency found: filled if heard in the latest look.
+  Pointing at a mark highlights the row, and the other way around. A click keeps it, **Esc** lets go.
+- **The table** is sorted by how often or by frequency, and stays in order while you point at it. The 200 frequencies heard most are kept.
+- **Clear results** starts counting again. Scanning another band starts a new list. **Ignore** hides a frequency until the page is closed.
+- Results are only kept in memory, never in logs or files, and are gone when `radio ui` ends.
+- Nothing says who is transmitting. What may be received differs by country: see the legal note in the [README](../README.md).
 
 ### Status
 
@@ -174,6 +280,10 @@ flowchart LR
     TV --> HUB
     ENG -->|"bounded queue"| AIR["Aircraft thread<br/>PPM → messages → tracks"]
     AIR --> HUB
+    ENG -->|"bounded queue"| AIS["Ships thread<br/>GMSK → messages → tracks"]
+    AIS --> HUB
+    ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
+    SCN --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
     SPEC --> HUB["Hub"]
     AUD --> HUB
@@ -193,6 +303,17 @@ flowchart LR
   length, so a gap costs the lines it falls in and nothing after them.
 - **Aircraft messages must be right.** Only messages whose 24-bit checksum fits are used; none are repaired. A
   position that would need an impossible speed is dropped. At most 300 aircraft are kept, and browsers get one picture per second.
+- **So must ship messages.** Only those whose 16-bit checksum, length and sender fit are used; none are repaired. A position that would
+  need more than 100 knots (300 for aircraft) is dropped, unless the next one agrees with it: then the earlier ones were wrong. At most 300
+  ships with 40 earlier positions each are kept. What tracking aircraft and ships have in common is in `server/tracking.py`.
+- **Both AIS channels come from one capture.** 288 kS/s around 162 MHz puts them 25 kHz to each side of the DC spike, outside the filters, and
+  is 30 samples per bit. A message is found by its training sequence and start flag, which also give the timing and the frequency error.
+- **Scanning never uses samples from before a retune.** Blocks labelled with the old frequency are ignored, and so are the first 25 ms after the
+  new one appears: with a dongle (R820T) the samples were right 3 ms after tuning at the latest, in 120 retunes. A look that lost
+  samples is repeated, and one that was skipped in the queue isn't counted.
+- **Slices of a band overlap, channels don't.** Each channel belongs to one slice, so what is received twice counts once. The spike in the
+  middle of a slice falls between two channels. The parts shared with `radio scan` are in `radiokit/analysis/scanner.py`, bands and slices in
+  `server/scanplan.py`, and the counting in `server/scan.py`.
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the
@@ -210,6 +331,10 @@ flowchart LR
   draw one edge of the band at the wrong frequency. The engine converts it into a hardware
   tuning offset instead (see `radiokit/server/config.py`).
 - **Passes are calculated locally** with [Skyfield](https://rhodesmill.org/skyfield/), once an hour.
+- **Satellites move without messages.** Every ten minutes browsers get the path of each satellite for the next orbit, one point per minute, and
+  calculate the positions between (`frontend/src/lib/satellites.ts`). These are within 1 km and 0.1° of the server's own. The place as seen by the
+  user is sent in km east, north and up, because angles change too abruptly when a satellite passes overhead.
+- **Settings survive changes of the program.** A part of `station.json` that isn't understood is left out; the location is kept.
 - The message format is documented in `radiokit/server/protocol.py`.
 
 ## Working on the frontend
@@ -221,4 +346,6 @@ make check-ui                           # type check, unit tests, browser smoke 
 ```
 
 `frontend/src/assets/map.json` is made by `scripts/make_map.py` from [Natural Earth](https://www.naturalearthdata.com)
-data, which is in the public domain. The page loads it when the Aircraft tab is first opened.
+data, which is in the public domain. The page loads it when a tab with a map is first opened. `map-fine.json`, from the same
+script, has more points; the aircraft map uses it when you look closely. `aviation.json` is made by `scripts/make_aviation.py` from
+OurAirports, Natural Earth and Wikidata. `lib/countries.ts` has the ranges of addresses from ICAO Annex 10.

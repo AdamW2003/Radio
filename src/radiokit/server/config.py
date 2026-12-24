@@ -12,9 +12,17 @@ the DC spike never lands on what you are listening to.
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from radiokit.config.models import Preset, RadioSettings
 from radiokit.device import (
@@ -28,6 +36,7 @@ from radiokit.sources.base import SampleSource
 
 __all__ = [
     "ADSB_GAIN_DB",
+    "AIS_GAIN_DB",
     "BLOCK_S",
     "FFT_SIZES",
     "ISS_SSTV_HZ",
@@ -36,6 +45,7 @@ __all__ = [
     "SAMPLE_RATES",
     "Location",
     "PassSettings",
+    "SatelliteSettings",
     "SourceConfig",
     "SourceKind",
     "SpectrumSettings",
@@ -45,6 +55,7 @@ __all__ = [
     "check_center_freq",
     "preset_summary",
     "rate_options",
+    "read_settings",
     "receiver_for",
 ]
 
@@ -58,6 +69,8 @@ MAX_ROWS_PER_S = 100.0
 
 #: Gain for tracking aircraft: all the tuner has, as in the ``adsb_1090`` preset.
 ADSB_GAIN_DB = 49.6
+#: Gain for tracking ships, as in the ``ais`` preset. Less, because VHF has strong neighbors.
+AIS_GAIN_DB = 40.0
 
 #: Downlink used by the ISS for SSTV.
 ISS_SSTV_HZ = 145.8e6
@@ -181,8 +194,22 @@ class Location(BaseModel):
     altitude_m: float = Field(default=0, ge=-500, le=9000)
 
 
+class SatelliteSettings(BaseModel):
+    """What the user has set for one satellite."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    #: In the Satellites tab.
+    shown: bool = True
+    #: Id of the downlink to use, or ``None`` for the first one.
+    downlink: str | None = None
+
+
 class PassSettings(BaseModel):
-    """What the user has set, as stored on disk."""
+    """What the user has set, as stored on disk.
+
+    Everything has a default, so files of older versions stay valid. See ``read_settings``.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
@@ -190,6 +217,30 @@ class PassSettings(BaseModel):
     auto_record: bool = False
     #: Passes that stay lower than this (degrees) are not recorded.
     min_elevation: float = Field(default=20, ge=0, le=90)
+    #: By id. Satellites that aren't mentioned have the defaults.
+    satellites: dict[str, SatelliteSettings] = Field(default_factory=dict)
+
+
+def read_settings(text: str) -> tuple[PassSettings, list[str]]:
+    """Read stored settings, and say which of them had to be left out.
+
+    What isn't understood, because it is damaged or from another version, must not cost the user the
+    location that was typed in.
+
+    Raises:
+        ValueError: There is nothing to be read.
+    """
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("not a table of settings")
+    good: dict[str, Any] = {}
+    for name, value in data.items():
+        try:
+            PassSettings.model_validate({name: value})
+        except ValidationError:
+            continue
+        good[name] = value
+    return PassSettings.model_validate(good), [name for name in data if name not in good]
 
 
 def build_source(config: SourceConfig) -> SampleSource:

@@ -1,0 +1,282 @@
+<script lang="ts">
+  /** Where satellites are and when they pass. All of it is calculated, with or without a radio. */
+  import { onDestroy, onMount } from "svelte";
+  import { compass, formatCountdown, formatFreqInput } from "../lib/format";
+  import { satelliteHighlight } from "../lib/highlight.svelte";
+  import type { Satellite, SatellitePass } from "../lib/protocol";
+  import { radio } from "../lib/radio.svelte";
+  import {
+    dopplerHz, downlinkOf, fixAt, formatClock, formatShift, formatWhen, hasRisen, highlightedPass,
+    OLD_ORBIT_S, orbitAge, remaining,
+  } from "../lib/satellites"; // prettier-ignore
+  import LocationForm from "./LocationForm.svelte";
+  import MapTab from "./MapTab.svelte";
+  import OrbitData from "./OrbitData.svelte";
+  import PassTable from "./PassTable.svelte";
+  import SatelliteMap, { type Placed } from "./SatelliteMap.svelte";
+  import SkyView from "./SkyView.svelte";
+
+  let chart = $state<SatelliteMap>();
+  export const zoom = (factor: number) => chart?.zoom(factor);
+  export const reset = () => chart?.reset();
+
+  // Nothing is pointed at in a view that is gone. What was clicked stays.
+  onDestroy(() => (satelliteHighlight.hovered = satelliteHighlight.focused = null));
+
+  let now = $state(Date.now());
+  onMount(() => {
+    // Often enough for an even movement on the map.
+    const timer = setInterval(() => (now = Date.now()), 250);
+    return () => clearInterval(timer);
+  });
+  /** For everything that is text. */
+  const second = $derived(Math.floor(now / 1000) * 1000);
+
+  const info = $derived(radio.satellites);
+  const home = $derived(radio.passes?.location ?? null);
+  const ready = $derived(radio.link === "open" && info !== null);
+  const shown = $derived((info?.satellites ?? []).filter((s) => s.shown));
+  const byId = $derived(new Map(shown.map((s) => [s.id, s])));
+  const nameOf = (p: SatellitePass) => byId.get(p.satellite)?.name ?? p.satellite;
+
+  const passes = $derived(remaining(info?.passes ?? [], second));
+  const next = $derived(passes[0] ?? null);
+  const fixes = $derived(
+    shown.flatMap((s): Placed[] => {
+      const fix = s.track && fixAt(s.track, now / 1000);
+      return fix ? [{ satellite: s, fix }] : [];
+    }),
+  );
+  const fixOf = (p: SatellitePass) => fixes.find((f) => f.satellite.id === p.satellite)?.fix ?? null;
+
+  const present = $derived(new Set([...byId.keys(), ...passes.map((p) => p.id)]));
+  const highlighted = $derived(highlightedPass(satelliteHighlight.among(present), passes));
+  /** The one in the sky view: what is pointed at or was clicked, or else the next. */
+  const selected = $derived(highlighted.pass ?? next);
+  const selectedFix = $derived(selected && hasRisen(selected, now) ? fixOf(selected) : null);
+  const selectedLink = $derived.by(() => {
+    const satellite = selected && byId.get(selected.satellite);
+    return satellite ? downlinkOf(satellite) : null;
+  });
+
+  const old = $derived(shown.filter((s) => s.epoch && orbitAge(s.epoch, second) > OLD_ORBIT_S));
+  const seconds = (iso: string) => (Date.parse(iso) - second) / 1000;
+
+  const MHz = (hz: number) => `${formatFreqInput(hz)} MHz`;
+
+  function show(s: Satellite, on: boolean) {
+    void radio.setSatellite({ ...s, shown: on });
+  }
+</script>
+
+{#if info && radio.passes && !home}
+  <aside class="ask" aria-label="Your location">
+    <section>
+      <h2>Where is your antenna?</h2>
+      <p>
+        When a satellite rises, how high it gets and in which direction to look depend on where you are, so
+        radiokit needs to know. Without it, nothing is calculated and nothing is downloaded.
+      </p>
+      <LocationForm ondone={() => {}} />
+    </section>
+  </aside>
+{:else if home}
+  <MapTab what="satellites" why="">
+    {#snippet head()}
+      <p data-testid="next">
+        {#if next && hasRisen(next, second)}
+          <b class="on">{nameOf(next)} is above your horizon</b> for another
+          {formatCountdown(seconds(next.set))}, highest {next.max_elevation.toFixed(0)}° in the
+          {compass(next.culmination_azimuth)} at {formatClock(next.culmination)}.
+        {:else if next}
+          Next pass: <b>{nameOf(next)}</b> in <b class="on">{formatCountdown(seconds(next.rise))}</b>, highest
+          {next.max_elevation.toFixed(0)}° in the {compass(next.culmination_azimuth)}.
+        {:else if info?.orbit.updating}
+          Downloading orbit data…
+        {:else if !shown.length}
+          Choose at least one satellite.
+        {:else if shown.every((s) => !s.epoch)}
+          There is no orbit data yet, so nothing can be calculated.
+        {:else}
+          No passes in the next three days.
+        {/if}
+      </p>
+      {#if old.length}
+        <p class="bad" role="alert" data-testid="old-orbit">
+          Old orbit data ({old.map((s) => s.name).join(", ")}): times and positions may be far off.
+        </p>
+      {/if}
+      <span class="tag" title="From orbit data. It doesn't mean that anything is received.">
+        Calculated, not received
+      </span>
+    {/snippet}
+
+    {#snippet map()}
+      <SatelliteMap
+        bind:this={chart}
+        placed={fixes}
+        {home}
+        highlighted={highlighted.satellite}
+        {now}
+      />
+    {/snippet}
+
+    {#snippet list()}
+      {#if passes.length}
+        <PassTable {passes} {nameOf} highlighted={highlighted.pass?.id ?? null} now={second} />
+      {:else}
+        <section class="empty"><p>Passes appear here once there is orbit data.</p></section>
+      {/if}
+      {#if selected}
+        <!-- Always there and always as high, so that pointing at a row doesn't move the rows. -->
+        <section class="sky" aria-label="Sky view" data-testid="sky-view">
+          <SkyView pass={selected} name={nameOf(selected)} fix={selectedFix} />
+          <div>
+            <h2>{nameOf(selected)}</h2>
+            <dl>
+              <dt>Rises</dt>
+              <dd>{formatWhen(selected.rise, second)} in the {compass(selected.rise_azimuth)}</dd>
+              <dt>Highest</dt>
+              <dd>
+                {formatClock(selected.culmination)}, {selected.max_elevation.toFixed(0)}° in the
+                {compass(selected.culmination_azimuth)}
+              </dd>
+              <dt>Sets</dt>
+              <dd>{formatClock(selected.set)} in the {compass(selected.set_azimuth)}</dd>
+            </dl>
+            {#if selectedFix && selectedLink}
+              <dl class="live" data-testid="now">
+                <dt>Now</dt>
+                <dd>{selectedFix.elevation.toFixed(0)}° up, {selectedFix.azimuth.toFixed(0)}°
+                  {compass(selectedFix.azimuth)}</dd>
+                <dt>Distance</dt>
+                <dd>{selectedFix.range_km.toFixed(0)} km</dd>
+                <dt>Doppler</dt>
+                <dd>
+                  {formatShift(dopplerHz(selectedFix, selectedLink.freq))}
+                </dd>
+                <dt>at</dt>
+                <dd>{MHz(selectedLink.freq)}</dd>
+              </dl>
+            {:else}
+              <p class="muted">○ rises, × sets. The edge is the horizon, the middle is overhead.</p>
+            {/if}
+          </div>
+        </section>
+      {/if}
+      <section aria-labelledby="satellites-title">
+        <h2 id="satellites-title">Satellites</h2>
+        {#each info?.satellites ?? [] as s (s.id)}
+          <div class="satellite">
+            <label class="check" title={s.notes}>
+              <input
+                type="checkbox"
+                checked={s.shown}
+                disabled={!ready}
+                onchange={(e) => show(s, e.currentTarget.checked)}
+              />
+              {s.name}
+            </label>
+            <select
+              aria-label="Frequency of {s.name}"
+              value={s.downlink}
+              disabled={!ready || !s.shown}
+              onchange={(e) => radio.setSatellite({ ...s, downlink: e.currentTarget.value })}
+            >
+              {#each s.downlinks as d (d.id)}<option value={d.id}>{MHz(d.freq)}, {d.name}</option>{/each}
+            </select>
+          </div>
+        {/each}
+        <p>
+          A pass means that a satellite could be heard, not that it sends. The space station sends pictures
+          only during events, and satellites change frequency or fall silent without notice.
+        </p>
+      </section>
+      {#if info && shown.length}
+        <section aria-labelledby="orbit-title">
+          <h2 id="orbit-title">Orbit data</h2>
+          <OrbitData orbits={shown} {...info.orbit} now={second} />
+        </section>
+      {/if}
+    {/snippet}
+  </MapTab>
+{:else}
+  <p class="wait">{radio.link === "open" ? "Connecting…" : "Not connected."}</p>
+{/if}
+
+<style>
+  .on {
+    color: var(--accent);
+  }
+
+  .bad {
+    color: var(--bad);
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .tag {
+    margin-left: auto;
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .ask {
+    align-self: center;
+    width: 420px;
+    max-width: 100%;
+    margin-top: 40px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+
+  .wait {
+    margin: 40px auto;
+  }
+
+  .sky {
+    flex-direction: row;
+    gap: 14px;
+    height: 206px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .sky h2 {
+    margin: 4px 0 6px;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: 62px 1fr;
+    gap: 1px 6px;
+    margin: 0 0 8px;
+    font-size: 12px;
+  }
+
+  dt {
+    color: var(--muted);
+  }
+
+  dd {
+    margin: 0;
+  }
+
+  .live dd {
+    color: var(--accent);
+    font-family: var(--mono);
+  }
+
+  .satellite {
+    display: grid;
+    grid-template-columns: 130px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+</style>

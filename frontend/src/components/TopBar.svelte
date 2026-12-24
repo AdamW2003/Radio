@@ -2,7 +2,7 @@
   import { formatFreqInput, formatKHz, parseFreq } from "../lib/format";
   import type { Mode } from "../lib/protocol";
   import { radio, type RecordChoice, type Tab } from "../lib/radio.svelte";
-  import { stepFrom } from "../lib/view";
+  import { stepFrom, STEPS } from "../lib/view";
 
   let { onhelp, onrecordings }: { onhelp: () => void; onrecordings: () => void } = $props();
 
@@ -13,11 +13,13 @@
     usb: "USB",
     lsb: "LSB",
   };
-  const STEPS = [10, 100, 1e3, 5e3, 6.25e3, 25e3 / 3, 10e3, 12.5e3, 25e3, 50e3, 100e3, 200e3, 1e6];
 
   const TABS: { id: Tab; label: string }[] = [
     { id: "receiver", label: "Receiver" },
     { id: "aircraft", label: "Aircraft" },
+    { id: "ships", label: "Ships" },
+    { id: "satellites", label: "Satellites" },
+    { id: "scanner", label: "Scanner" },
   ];
 
   let input = $state<HTMLInputElement>();
@@ -72,6 +74,7 @@
     const p = radio.player;
     if (radio.audio !== "on" || !p) return "";
     if (!radio.engine?.running) return "Radio stopped";
+    if (radio.engine.scanning) return "Scanning";
     return p.playing ? `Buffer ${Math.round(p.level * 1000)} ms` : "Buffering";
   });
 </script>
@@ -216,6 +219,8 @@
   header {
     flex: none;
     display: flex;
+    /* A second row if a wide font or a small window needs it, rather than controls out of reach. */
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     padding: 8px 12px;
@@ -362,5 +367,45 @@
   .recording .symbol {
     border-radius: 1px;
     background: #fff;
+  }
+
+  /* Everything has to fit into a window 1280 px wide, also while audio plays. */
+  @media (max-width: 1400px) {
+    header {
+      gap: 8px;
+      padding: 8px;
+    }
+
+    /* The page's title says it, too. */
+    strong {
+      display: none;
+    }
+
+    .tabs button {
+      padding: 0 5px;
+    }
+
+    .volume {
+      width: 80px;
+    }
+
+    form,
+    .group,
+    .audio {
+      gap: 4px;
+    }
+
+    #freq {
+      width: 116px;
+    }
+
+    header button:not([role="tab"]),
+    header select {
+      padding: 0 6px;
+    }
+
+    .record {
+      gap: 5px;
+    }
   }
 </style>

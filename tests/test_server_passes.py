@@ -1,4 +1,4 @@
-"""Orbit data, pass prediction, Doppler correction and automatic recording (no network)."""
+"""Orbit data, paths, passes, Doppler correction and automatic recording (no network)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("fastapi", reason="needs the 'ui' extra")
 pytest.importorskip("skyfield", reason="needs the 'ui' extra")
 
-from radiokit.server import orbit as orbit_module
+from radiokit.config.satellites import load_satellites
 from radiokit.server.config import Location, SourceConfig, SstvSettings
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.gallery import Gallery
@@ -27,9 +27,11 @@ from radiokit.server.orbit import (
     Observer,
     Orbit,
     OrbitCache,
+    OrbitStore,
     Pass,
     Predictor,
     fetch,
+    orbit_url,
 )
 from radiokit.server.passes import PassService
 from radiokit.server.receiver import ReceiverSettings
@@ -45,13 +47,26 @@ from test_server_web import port, request, static, until, ws
 __all__ = ["port", "static"]  # fixtures
 
 #: As sent by CelesTrak on 2026-12-24.
-CSV = (
+HEAD = (
     "OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,"
     "ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,"
     "ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT\r\n"
+)
+CSV = HEAD + (
     "ISS (ZARYA),1998-067A,2026-12-23T15:20:44.780352,15.49966089,.0006743,51.6328,82.4039,"
     "159.3593,200.7669,0,U,25544,999,60112,.84233E-4,.4349E-4,0\r\n"
 )
+METEOR_3 = HEAD + (
+    "METEOR-M2 3,2023-091A,2026-12-24T18:56:50.678016,14.24059011,.000358,98.5839,"
+    "49.6075,352.4995,7.6130,0,U,57166,999,18164,.19342E-4,.1E-7,0\r\n"
+)
+METEOR_4 = HEAD + (
+    "METEOR-M2 4,2024-039A,2026-12-23T04:35:17.387808,14.22446726,.00069363,"
+    "98.7301,314.3654,352.2989,7.8081,0,U,59051,999,14613,.5305294E-5,-.32E-6,0\r\n"
+)
+#: By catalog number.
+ANSWERS = {25544: CSV, 57166: METEOR_3, 59051: METEOR_4}
+SATELLITES = load_satellites()
 GREENWICH = Location(latitude=51.4779, longitude=0.0, altitude_m=46)
 OBSERVER = Observer(51.4779, 0.0, 46)
 START = dt.datetime(2026, 12, 24, 1, 30, tzinfo=dt.UTC)
@@ -68,17 +83,29 @@ class Clock:
 
 
 class Server:
-    """Stands in for CelesTrak."""
+    """Stands in for CelesTrak. ``answer`` is for the space station, ``others`` for the rest."""
 
     def __init__(self) -> None:
-        self.requests = 0
+        self.asked: list[int] = []  # catalog numbers
         self.answer: str | Exception = CSV
+        self.others: dict[int, str | Exception] = {}
 
-    def __call__(self) -> str:
-        self.requests += 1
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
+    @property
+    def requests(self) -> int:
+        return len(self.asked)
+
+    def __call__(self, url: str) -> str:
+        number = int(url.split("CATNR=")[1].split("&")[0])
+        assert url == orbit_url(number)
+        self.asked.append(number)
+        answer = self.answer if number == 25544 else self.others.get(number, ANSWERS[number])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def iss_cache(folder: Path, server: Server, clock: Clock | None = None) -> OrbitCache:
+    return OrbitCache(SATELLITES["iss"], folder, server, clock or Clock())
 
 
 @pytest.fixture
@@ -95,7 +122,7 @@ def server() -> Server:
 def test_data_is_kept_and_not_downloaded_again_too_soon(
     tmp_path: Path, clock: Clock, server: Server
 ) -> None:
-    cache = OrbitCache(tmp_path, server, clock)
+    cache = iss_cache(tmp_path, server, clock)
     assert cache.orbit is None
     assert cache.due()
     assert cache.update()
@@ -103,7 +130,7 @@ def test_data_is_kept_and_not_downloaded_again_too_soon(
     clock.now += 1.9 * HOUR
     assert not cache.update()
     # A restart doesn't reset the clock, and works without a connection.
-    cache = OrbitCache(tmp_path, server, clock)
+    cache = iss_cache(tmp_path, server, clock)
     assert cache.orbit is not None
     assert not cache.update()
     assert server.requests == 1
@@ -120,14 +147,14 @@ def test_data_is_kept_and_not_downloaded_again_too_soon(
 def test_after_a_refusal_nothing_is_requested_unasked(
     tmp_path: Path, clock: Clock, server: Server, answer: str | Exception
 ) -> None:
-    cache = OrbitCache(tmp_path, server, clock)
+    cache = iss_cache(tmp_path, server, clock)
     cache.update()
     server.answer = answer
     clock.now += 13 * HOUR
     assert not cache.update()
     assert "did not send orbit data" in (cache.problem or "")
     assert cache.orbit is not None  # the old data stays in use
-    for restarted in (cache, OrbitCache(tmp_path, server, clock)):
+    for restarted in (cache, iss_cache(tmp_path, server, clock)):
         clock.now += 48 * HOUR
         assert not restarted.due()
     server.answer = CSV
@@ -139,7 +166,7 @@ def test_without_a_connection_it_tries_again_later(
     tmp_path: Path, clock: Clock, server: Server
 ) -> None:
     server.answer = OSError("no route")
-    cache = OrbitCache(tmp_path, server, clock)
+    cache = iss_cache(tmp_path, server, clock)
     assert not cache.update()
     assert "could not be reached" in (cache.problem or "")
     assert not cache.due()
@@ -150,7 +177,7 @@ def test_without_a_connection_it_tries_again_later(
 def test_a_folder_that_cannot_be_written_stops_downloads(tmp_path: Path, server: Server) -> None:
     """Attempts that can't be remembered could add up to too many."""
     (tmp_path / "file").write_text("")
-    cache = OrbitCache(tmp_path / "file", server)
+    cache = iss_cache(tmp_path / "file", server)
     assert not cache.update()
     assert server.requests == 0
 
@@ -158,7 +185,7 @@ def test_a_folder_that_cannot_be_written_stops_downloads(tmp_path: Path, server:
 def test_a_damaged_cache_is_ignored(tmp_path: Path, server: Server) -> None:
     for text in ("{", "[]", '{"text": 5}', '{"text": "x", "fetched": "yesterday"}'):
         (tmp_path / "iss-orbit.json").write_text(text)
-        assert OrbitCache(tmp_path, server).orbit is None
+        assert iss_cache(tmp_path, server).orbit is None
 
 
 def test_the_request_tells_nothing_about_the_user() -> None:
@@ -189,12 +216,12 @@ def test_the_request_tells_nothing_about_the_user() -> None:
         httpd.shutdown()
     names = {k.lower() for k in seen[0][1]}
     assert names <= {"host", "user-agent", "accept-encoding", "connection"}
-    assert orbit_module.ORBIT_URL.endswith("gp.php?CATNR=25544&FORMAT=csv")
+    assert orbit_url(25544).endswith("gp.php?CATNR=25544&FORMAT=csv")
 
 
 # -- prediction ----------------------------------------------------------------------------------
 def test_passes() -> None:
-    predictor = Predictor(Orbit.parse(CSV), OBSERVER)
+    predictor = Predictor(Orbit.parse(CSV, 25544), OBSERVER)
     passes = predictor.passes(START, 2)
     assert len(passes) >= 10
     for p in passes:
@@ -212,7 +239,7 @@ def test_passes() -> None:
 
 
 def test_speed_is_the_change_of_distance() -> None:
-    predictor = Predictor(Orbit.parse(CSV), OBSERVER)
+    predictor = Predictor(Orbit.parse(CSV, 25544), OBSERVER)
     when = predictor.passes(START, 1)[0].rise
     a, b = (predictor.position(when + s * SECOND).range_km for s in (-0.5, 0.5))
     # (km are rounded nowhere, so a one-second difference is precise)
@@ -220,7 +247,7 @@ def test_speed_is_the_change_of_distance() -> None:
 
 
 def test_a_pass_under_way_is_included() -> None:
-    predictor = Predictor(Orbit.parse(CSV), OBSERVER)
+    predictor = Predictor(Orbit.parse(CSV, 25544), OBSERVER)
     first = predictor.passes(START, 1)[0]
     now = predictor.passes(first.culmination, 1)[0]
     assert abs(now.rise - first.rise) < SECOND
@@ -232,10 +259,15 @@ class PassRecorder(SstvRecorder):
     def __init__(self) -> None:
         super().__init__()
         self.passes: list[dict[str, Any]] = []
+        self.satellites: list[dict[str, Any]] = []
 
     def on_passes(self, state: dict[str, Any]) -> None:
         json.dumps(state)
         self.passes.append(state)
+
+    def on_satellites(self, state: dict[str, Any]) -> None:
+        json.dumps(state, allow_nan=False)
+        self.satellites.append(state)
 
 
 def simulated(config: SourceConfig) -> SampleSource:
@@ -259,17 +291,21 @@ class Setup:
         self.engine = Engine(
             self.out, lambda c: self.source(c), self.config, self.receiver, self.library, self.sstv
         )
-        self.cache = OrbitCache(folder / "cache", server, clock)
+        self.orbits = OrbitStore(SATELLITES, folder / "cache", server, clock)
         self.file = folder / "config" / "station.json"
         self.service = self.new_service()
         self.engine.launch()
 
     def new_service(self) -> PassService:
-        return PassService(self.out, self.engine, self.sstv, self.cache, self.file, self.clock)
+        return PassService(self.out, self.engine, self.sstv, self.orbits, self.file, self.clock)
 
     @property
     def state(self) -> dict[str, Any]:
         return self.out.passes[-1]
+
+    @property
+    def sky(self) -> dict[str, Any]:
+        return self.out.satellites[-1]
 
     def at(self, when: dt.datetime) -> None:
         self.clock.now = when
@@ -277,9 +313,10 @@ class Setup:
 
     def locate(self) -> list[Pass]:
         self.service.set_location(GREENWICH)
-        wait_for(lambda: self.cache.orbit is not None)
+        wait_for(lambda: all(self.orbits[k].orbit for k in SATELLITES))
+        wait_for(lambda: not self.service._downloads()["updating"])
         self.service._tick()
-        return list(self.service._passes)
+        return list(self.service._skies["iss"].passes)
 
     def recordings(self) -> list[dict[str, Any]]:
         return self.library.list()
@@ -302,7 +339,7 @@ def test_nothing_is_downloaded_without_a_location(setup: Setup, server: Server) 
 
 def test_location_is_stored_here_and_only_here(setup: Setup) -> None:
     passes = setup.locate()
-    assert len(setup.state["passes"]) == len(passes) >= 10
+    assert len(setup.state["passes"]) == 12 <= len(passes)
     assert setup.state["location"]["latitude"] == 51.4779
     assert stat.S_IMODE(setup.file.stat().st_mode) == 0o600
     assert setup.new_service().settings.location == GREENWICH
@@ -323,7 +360,7 @@ def test_updating_too_soon_is_refused(setup: Setup, server: Server) -> None:
     setup.locate()
     with pytest.raises(ValueError, match="two hours"):
         setup.service.update_orbit()
-    assert server.requests == 1
+    assert server.requests == 3
 
 
 def test_position_is_reported_during_a_pass(setup: Setup) -> None:

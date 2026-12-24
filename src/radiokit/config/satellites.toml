@@ -1,0 +1,81 @@
+# Satellites for the Satellites tab of `radio ui`, in the order in which they are offered.
+#
+# Checked on 2026-12-24 against:
+#   catalog numbers      CelesTrak (gp.php?CATNR=...): 25544 "ISS (ZARYA)", 57166 "METEOR-M2 3",
+#                        59051 "METEOR-M2 4"
+#   ISS radio            https://www.ariss.org/current-status-of-iss-stations.html, "Status as of
+#                        December 22, 2026"
+#   other downlinks      https://db.satnogs.org (transmitters of each catalog number)
+#   Meteor-M modes       https://usradioguy.com/?p=5849. Its newest entry is from September 2025: no
+#                        later source was found that says whether LRPT is switched on
+#
+# These things change without notice. Whoever edits this file: check, and update the date and source.
+#
+# type: "sstv", "packet" or "lrpt". bandwidth_hz: what the signal occupies, without Doppler shift.
+# The first downlink of a satellite is used unless the user chooses another.
+
+[iss]
+name = "ISS"
+catalog_number = 25544
+notes = "Sends pictures only during occasional events, announced on ariss.org. Packet radio is often switched off."
+
+[[iss.downlinks]]
+id = "sstv"
+name = "SSTV pictures"
+type = "sstv"
+freq = 145.800e6
+bandwidth_hz = 20e3
+
+[[iss.downlinks]]
+# ARISS, 22 December 2026: "APRS is currently active on 437.825 MHz", while the radio is being tested.
+id = "packet-70cm"
+name = "Packet radio, 70 cm"
+type = "packet"
+freq = 437.825e6
+bandwidth_hz = 20e3
+
+[[iss.downlinks]]
+# The usual frequency for many years. AMSAT (1 March 2026) called 437.825 MHz temporary.
+id = "packet-2m"
+name = "Packet radio, 2 m"
+type = "packet"
+freq = 145.825e6
+bandwidth_hz = 20e3
+
+[meteor-m2-3]
+name = "Meteor-M N2-3"
+catalog_number = 57166
+notes = "Weather images (LRPT, 72 or 80 kbit/s)."
+
+[[meteor-m2-3.downlinks]]
+id = "lrpt-137.9"
+name = "Weather images"
+type = "lrpt"
+freq = 137.900e6
+bandwidth_hz = 150e3
+
+[[meteor-m2-3.downlinks]]
+id = "lrpt-137.1"
+name = "Weather images, alternate"
+type = "lrpt"
+freq = 137.100e6
+bandwidth_hz = 150e3
+
+[meteor-m2-4]
+name = "Meteor-M N2-4"
+catalog_number = 59051
+notes = "Weather images (LRPT, 72 or 80 kbit/s)."
+
+[[meteor-m2-4.downlinks]]
+id = "lrpt-137.9"
+name = "Weather images"
+type = "lrpt"
+freq = 137.900e6
+bandwidth_hz = 150e3
+
+[[meteor-m2-4.downlinks]]
+id = "lrpt-137.1"
+name = "Weather images, alternate"
+type = "lrpt"
+freq = 137.100e6
+bandwidth_hz = 150e3

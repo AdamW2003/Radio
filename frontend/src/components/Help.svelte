@@ -24,11 +24,16 @@
     ["S", "Start / stop the radio"],
     ["?", "Show this list"],
   ];
-  const AIRCRAFT_KEYS: [string, string][] = [
+  const MAP_KEYS: [string, string][] = [
     ["Scroll, + / −", "Zoom the map"],
     ["Drag, arrow keys", "Move the map (the keys, when it has the focus)"],
-    ["0", "Show all aircraft"],
-    ["Click", "Keep an aircraft highlighted; again to let go"],
+    ["0", "Show everything"],
+    ["Click", "Keep an aircraft, ship or pass highlighted; again to let go"],
+    ["Esc", "Let go of it"],
+    ["Space, M, R, ?", "As in the Receiver tab"],
+  ];
+  const SCANNER_KEYS: [string, string][] = [
+    ["Click", "Keep a frequency highlighted; again to let go"],
     ["Esc", "Let go of it"],
     ["Space, M, R, ?", "As in the Receiver tab"],
   ];
@@ -49,16 +54,51 @@
   <div class="columns">
     {@render list(KEYS)}
     <div>
-      <h3>Aircraft tab</h3>
-      {@render list(AIRCRAFT_KEYS)}
+      <h3>Aircraft, Ships and Satellites tabs</h3>
+      {@render list(MAP_KEYS)}
       <p>
-        <b>Start tracking</b> tunes the radio to 1090 MHz, where aircraft send their position.
-        <b>Stop tracking</b> goes back to what you were receiving. Changing tabs doesn't change what the
-        radio does.
+        <b>Start tracking</b> tunes the radio to 1090 MHz, where aircraft send their position, or to 162
+        MHz for ships. <b>Stop tracking</b> goes back to what you were receiving. Changing tabs doesn't
+        change what the radio does.
       </p>
       <p>
-        Nothing there? Put the antenna near a window or outside, upright, with each leg about 6.9 cm
-        long. Not every aircraft sends its position.
+        Nothing there? Put the antenna near a window or outside, upright. For aircraft, each leg is about
+        6.9 cm long; for ships about 44 cm, as high as possible and with a view of the water. Ships at
+        anchor report only every 3 minutes.
+      </p>
+      <p>
+        On the aircraft map, shapes are kinds of aircraft and colors are altitudes; <b>What the map shows</b>
+        below the list explains them. In the details, <b>Received</b> is what an aircraft sends.
+        <b>Inferred</b> is what radiokit makes of it, such as airline, airport and closest approach, and can be
+        wrong.
+      </p>
+      <p>
+        <b>Not for navigation.</b> Not every aircraft sends its position, and many boats send nothing. What
+        is missing here may still be there.
+      </p>
+    </div>
+    <div>
+      <h3>Satellites tab</h3>
+      <p>
+        Shows where satellites are and when they pass over you. This is <b>calculated</b> from orbit data, so it
+        works with the radio stopped, and it doesn't mean that anything is received.
+      </p>
+      <p>
+        On the map, dots show where a satellite goes during its next orbit. The line around it is the area in
+        which it is above the horizon: dashed, or solid while you are inside. In the round sky view the edge is
+        the horizon and the middle is overhead. Passes above 30° are the good ones.
+      </p>
+      <h3 class="next">Scanner tab</h3>
+      {@render list(SCANNER_KEYS)}
+      <p>
+        <b>Start scanning</b> tunes through a band, again and again, and lists the frequencies on which
+        something was heard. <b>Stop scanning</b> goes back to what you were receiving.
+        <b>Listen</b> tunes to a frequency in the list. Then <b>Resume scanning</b> goes on with the same
+        list.
+      </p>
+      <p>
+        Each look is short, so short transmissions are missed. A frequency that isn't listed may still be
+        in use.
       </p>
     </div>
   </div>
@@ -78,6 +118,10 @@
   h3 {
     margin: 4px 0;
     font-size: 13px;
+  }
+
+  h3.next {
+    margin-top: 16px;
   }
 
   p {

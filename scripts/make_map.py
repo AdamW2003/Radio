@@ -1,4 +1,4 @@
-"""Make the map for the Aircraft tab of `radio ui`: coastlines and country borders.
+"""Make the map for the tabs of `radio ui` that have one: coastlines and country borders.
 
     uv run python scripts/make_map.py
 
@@ -12,6 +12,8 @@ Lines are simplified (Douglas-Peucker), and the smallest islands left out. Coord
 as whole hundredths of a degree (about 1 km), each as the difference to the one before:
 
     {"source": ..., "scale": 100, "coast": [[lon, lat, dlon, dlat, ...], ...], "borders": [...]}
+
+A second file, for looking closely, has more points, thousandths of a degree and no Antarctica.
 """
 
 from __future__ import annotations
@@ -30,12 +32,19 @@ FILES = {
 }
 OUTPUT = Path(__file__).parents[1] / "frontend" / "src" / "assets" / "map.json"
 MAX_BYTES = 500_000
+FINE_OUTPUT = OUTPUT.with_name("map-fine.json")
+FINE_MAX_BYTES = 1_300_000
+FINE_SCALE = 1000
+FINE_TOLERANCE = 0.007
+FINE_MIN_ISLAND = 0.03
 SCALE = 100
 #: Largest error allowed, and smallest island shown, in degrees of latitude.
 TOLERANCE = {"coast": 0.022, "borders": 0.02}
 MIN_ISLAND = 0.05
-#: Antarctica takes much space and has little traffic.
-SOUTH_END = -60
+#: Antarctica takes much space and only satellites pass there, so south of this it is rougher.
+SOUTH = -60
+SOUTH_TOLERANCE = 0.12
+SOUTH_MIN_ISLAND = 0.8
 
 Point = tuple[float, float]
 
@@ -111,45 +120,66 @@ def extent(line: list[Point]) -> float:
     return max((max(lons) - min(lons)) * shrink, max(lats) - min(lats))
 
 
-def encode(line: list[Point]) -> list[int]:
-    """Whole steps of ``1 / SCALE`` degrees, as differences."""
+def is_shown(line: list[Point]) -> bool:
+    """Whether a coastline is large enough. Pieces of a longer one always are."""
+    smallest = MIN_ISLAND if line[0][1] > SOUTH else SOUTH_MIN_ISLAND
+    return line[0] != line[-1] or extent(line) >= smallest
+
+
+def encode(line: list[Point], scale: int = SCALE) -> list[int]:
+    """Whole steps of ``1 / scale`` degrees, as differences."""
     out: list[int] = []
     x = y = 0
     for i, (lon, lat) in enumerate(line):
-        nx, ny = round(lon * SCALE), round(lat * SCALE)
+        nx, ny = round(lon * scale), round(lat * scale)
         if i == 0 or (nx, ny) != (x, y):
             out += [nx - x, ny - y]
             x, y = nx, ny
     return out
 
 
+SOURCE = "Natural Earth 1:10m, v5.1.2, public domain; simplified by scripts/make_map.py"
+
+
+def write(output: Path, result: dict[str, object], max_bytes: int) -> None:
+    text = json.dumps(result, separators=(",", ":"))
+    if len(text) > max_bytes:
+        raise SystemExit(
+            f"{len(text)} bytes is too much: raise the tolerance or the smallest island"
+        )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text + "\n", "utf-8")
+    print(f"{output}: {len(text)} bytes")
+
+
+def make_fine(lines: dict[str, list[list[Point]]]) -> None:
+    def is_kept(line: list[Point]) -> bool:
+        return line[0][1] > SOUTH and (line[0] != line[-1] or extent(line) >= FINE_MIN_ISLAND)
+
+    coast = [x for x in lines["coast"] if is_kept(x)]
+    result: dict[str, object] = {"source": SOURCE, "scale": FINE_SCALE}
+    for kind, some in (("coast", coast), ("borders", join(lines["borders"]))):
+        encoded = [encode(simplify(x, FINE_TOLERANCE), FINE_SCALE) for x in some]
+        result[kind] = [x for x in encoded if len(x) >= 4]
+    write(FINE_OUTPUT, result, FINE_MAX_BYTES)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Make the map for the Aircraft tab.")
+    parser = argparse.ArgumentParser(description="Make the map for the browser interface.")
     parser.add_argument("--from", dest="folder", type=Path, help="folder with the GeoJSON files")
     folder = parser.parse_args().folder
-    result: dict[str, object] = {
-        "source": "Natural Earth 1:10m, v5.1.2, public domain; simplified by scripts/make_map.py",
-        "scale": SCALE,
-    }
-    for kind, name in FILES.items():
-        lines = load(name, folder)
-        if kind == "coast":
-            lines = [
-                x
-                for x in lines
-                if x[0][1] > SOUTH_END and (x[0] != x[-1] or extent(x) >= MIN_ISLAND)
-            ]
-        else:
-            lines = join(lines)
-        encoded = [encode(simplify(x, TOLERANCE[kind])) for x in lines]
+    loaded = {kind: load(name, folder) for kind, name in FILES.items()}
+    make_fine(loaded)
+    result: dict[str, object] = {"source": SOURCE, "scale": SCALE}
+    for kind, lines in loaded.items():
+        lines = [x for x in lines if is_shown(x)] if kind == "coast" else join(lines)
+        encoded = [
+            encode(simplify(x, TOLERANCE[kind] if x[0][1] > SOUTH else SOUTH_TOLERANCE))
+            for x in lines
+        ]
         result[kind] = [x for x in encoded if len(x) >= 4]
         print(f"{kind}: {len(encoded)} lines, {sum(len(x) for x in encoded) // 2} points")
-    text = json.dumps(result, separators=(",", ":"))
-    if len(text) > MAX_BYTES:
-        raise SystemExit(f"{len(text)} bytes is too much: raise TOLERANCE or MIN_ISLAND")
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(text + "\n", "utf-8")
-    print(f"{OUTPUT}: {len(text)} bytes")
+    write(OUTPUT, result, MAX_BYTES)
 
 
 if __name__ == "__main__":

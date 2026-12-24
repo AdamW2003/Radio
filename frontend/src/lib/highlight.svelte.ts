@@ -1,7 +1,7 @@
-/** Which aircraft is highlighted, shared by the map and the table. */
+/** Which aircraft, ship, satellite or channel is highlighted, shared by the map or graph and the table. */
 
-class Highlight {
-  /** Under the pointer, on the map or in the table. */
+export class Highlight {
+  /** Under the pointer, in either. */
   hovered = $state<string | null>(null);
   /** Has the keyboard focus in the table. */
   focused = $state<string | null>(null);
@@ -9,24 +9,24 @@ class Highlight {
   pinned = $state<string | null>(null);
 
   /**
-   * The one to highlight. Pointing takes precedence while it lasts. Aircraft that have left
-   * the list don't count: the pointer may still be where one was.
+   * The one to highlight. Pointing takes precedence while it lasts. What has left
+   * the list doesn't count: the pointer may still be where one was.
    */
-  among(present: { has(icao: string): boolean }): string | null {
+  among(present: { has(id: string): boolean }): string | null {
     const wanted = [this.hovered, this.focused, this.pinned];
-    return wanted.find((icao) => icao !== null && present.has(icao)) ?? null;
+    return wanted.find((id) => id !== null && present.has(id)) ?? null;
   }
 
-  enter(icao: string): void {
-    this.hovered = icao;
+  enter(id: string): void {
+    this.hovered = id;
   }
 
-  leave(icao: string): void {
-    if (this.hovered === icao) this.hovered = null;
+  leave(id: string): void {
+    if (this.hovered === id) this.hovered = null;
   }
 
-  toggle(icao: string): void {
-    this.pinned = this.pinned === icao ? null : icao;
+  toggle(id: string): void {
+    this.pinned = this.pinned === id ? null : id;
   }
 
   clear(): void {
@@ -34,4 +34,11 @@ class Highlight {
   }
 }
 
+/** Of an aircraft, by its address. */
 export const highlight = new Highlight();
+/** Of a ship, by its MMSI. */
+export const shipHighlight = new Highlight();
+/** Of a satellite, by its id, or of one of its passes. See `lib/satellites.ts`. */
+export const satelliteHighlight = new Highlight();
+/** Of a channel in the scanner, by its frequency. */
+export const channelHighlight = new Highlight();

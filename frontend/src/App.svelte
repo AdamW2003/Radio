@@ -6,13 +6,17 @@
   import Notices from "./components/Notices.svelte";
   import PlaybackBar from "./components/PlaybackBar.svelte";
   import RecordingBar from "./components/RecordingBar.svelte";
+  import ScannerTab from "./components/ScannerTab.svelte";
+  import ScanStrip from "./components/ScanStrip.svelte";
+  import SatellitesTab from "./components/SatellitesTab.svelte";
+  import ShipsTab from "./components/ShipsTab.svelte";
   import Recordings from "./components/Recordings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
-  import { highlight } from "./lib/highlight.svelte";
-  import { radio } from "./lib/radio.svelte";
+  import { channelHighlight, highlight, satelliteHighlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
+  import { radio, type Tab } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
   let panel = $state<WaterfallPanel>();
@@ -20,6 +24,8 @@
   let recordings = $state<Recordings>();
   let gallery = $state<Gallery>();
   let aircraft = $state<AircraftTab>();
+  let ships = $state<ShipsTab>();
+  let satellites = $state<SatellitesTab>();
 
   onMount(() => {
     radio.connect();
@@ -50,7 +56,7 @@
       r: () => void radio.toggleRecording(),
       "?": () => help?.open(),
     };
-    const receiver = {
+    const receiver: Record<string, () => void> = {
       ArrowLeft: () => (e.shiftKey ? panel?.pan(-0.1) : topBar?.step(-1)),
       ArrowRight: () => (e.shiftKey ? panel?.pan(0.1) : topBar?.step(1)),
       ArrowUp: () => radio.setVolume(radio.prefs.volume + 0.05),
@@ -64,18 +70,23 @@
       p: () => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen),
       s: toggleRadio,
     };
-    const map = {
-      "+": () => aircraft?.zoom(1.6),
-      "=": () => aircraft?.zoom(1.6),
-      "-": () => aircraft?.zoom(1 / 1.6),
-      "0": () => aircraft?.reset(),
+    const map = (tab: AircraftTab | ShipsTab | SatellitesTab | undefined, highlight: Highlight) => ({
+      "+": () => tab?.zoom(1.6),
+      "=": () => tab?.zoom(1.6),
+      "-": () => tab?.zoom(1 / 1.6),
+      "0": () => tab?.reset(),
       Escape: () => highlight.clear(),
-    };
+    });
+    const scanner = { Escape: () => channelHighlight.clear() };
     // Only what can be seen reacts.
-    const keys: Record<string, () => void> = {
-      ...common,
-      ...(radio.prefs.tab === "receiver" ? receiver : map),
+    const byTab: Record<Tab, Record<string, () => void>> = {
+      receiver,
+      aircraft: map(aircraft, highlight),
+      ships: map(ships, shipHighlight),
+      satellites: map(satellites, satelliteHighlight),
+      scanner,
     };
+    const keys: Record<string, () => void> = { ...common, ...byTab[radio.prefs.tab] };
     const action = keys[e.key];
     if (action) {
       e.preventDefault();
@@ -91,6 +102,7 @@
   <Notices />
   <RecordingBar />
   <PlaybackBar />
+  {#if radio.prefs.tab === "receiver"}<ScanStrip />{/if}
   <!-- Hidden, not removed: the waterfall goes on collecting rows. -->
   <div
     class="receiver"
@@ -112,6 +124,33 @@
   >
     {#if radio.prefs.tab === "aircraft"}<AircraftTab bind:this={aircraft} />{/if}
   </div>
+  <div
+    class="ships"
+    role="tabpanel"
+    id="view-ships"
+    aria-labelledby="tab-ships"
+    hidden={radio.prefs.tab !== "ships"}
+  >
+    {#if radio.prefs.tab === "ships"}<ShipsTab bind:this={ships} />{/if}
+  </div>
+  <div
+    class="satellites"
+    role="tabpanel"
+    id="view-satellites"
+    aria-labelledby="tab-satellites"
+    hidden={radio.prefs.tab !== "satellites"}
+  >
+    {#if radio.prefs.tab === "satellites"}<SatellitesTab bind:this={satellites} />{/if}
+  </div>
+  <div
+    class="scanner"
+    role="tabpanel"
+    id="view-scanner"
+    aria-labelledby="tab-scanner"
+    hidden={radio.prefs.tab !== "scanner"}
+  >
+    {#if radio.prefs.tab === "scanner"}<ScannerTab />{/if}
+  </div>
 </div>
 <Help bind:this={help} />
 <Recordings bind:this={recordings} onpictures={() => gallery?.open()} />
@@ -126,6 +165,9 @@
 
   .receiver,
   .aircraft,
+  .ships,
+  .satellites,
+  .scanner,
   .column {
     display: flex;
     flex: 1;
@@ -134,6 +176,9 @@
   }
 
   .aircraft,
+  .ships,
+  .satellites,
+  .scanner,
   .column {
     flex-direction: column;
   }

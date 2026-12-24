@@ -1,113 +1,87 @@
 <script lang="ts">
   /** Aircraft nearby, from what they send on 1090 MHz: a map and a table. */
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { ALTITUDE_BANDS, alertsOf, nameOf } from "../lib/aircraft";
+  import { loadAviation, type Aviation } from "../lib/aviation";
+  import type { Look } from "../lib/flight";
   import { highlight } from "../lib/highlight.svelte";
-  import { SOURCE_PROBLEMS } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
+  import AircraftDetails from "./AircraftDetails.svelte";
   import AircraftMap from "./AircraftMap.svelte";
+  import AircraftSymbol from "./AircraftSymbol.svelte";
   import AircraftTable from "./AircraftTable.svelte";
-  import LocationForm from "./LocationForm.svelte";
+  import TrackingTab from "./TrackingTab.svelte";
 
-  let map = $state<AircraftMap>();
-  let editing = $state(false);
-  let busy = $state(false);
+  let chart = $state<AircraftMap>();
+
+  // Without it, there are fewer things on the map and fewer guesses.
+  let aviation = $state.raw<Aviation | null>(null);
+  let failed = $state(false);
+  onMount(() => {
+    loadAviation().then(
+      (a) => (aviation = a),
+      () => (failed = true),
+    );
+  });
 
   // Nothing is pointed at in a view that is gone. What was clicked stays.
   onDestroy(() => (highlight.hovered = highlight.focused = null));
 
-  export const zoom = (factor: number) => map?.zoom(factor);
-  export const reset = () => map?.reset();
+  export const zoom = (factor: number) => chart?.zoom(factor);
+  export const reset = () => chart?.reset();
 
   const info = $derived(radio.aircraft);
-  const engine = $derived(radio.engine);
-  const ready = $derived(radio.link === "open" && info !== null && engine !== null && !busy);
   const aircraft = $derived(info?.aircraft ?? []);
   const live = $derived(radio.link === "open" && (info?.status === "live" || info?.status === "playback"));
   const home = $derived(radio.passes?.location ?? null);
   const highlighted = $derived(highlight.among(new Set(aircraft.map((a) => a.icao))));
-  const simulated = $derived.by(() => {
-    if (aircraft.length) return info?.source === "simulated" ? "Simulated aircraft" : null;
-    return engine?.source.kind === "simulated" ? "Simulated radio" : null;
-  });
+  const chosen = $derived(aircraft.find((a) => a.icao === highlighted) ?? null);
+  const alerts = $derived(alertsOf(aircraft));
+  const reach = $derived(info?.reach_km ?? null);
+
+  const LOOKS: [look: Look, meaning: string][] = [
+    ["airliner", "Airliner; larger if heavy"],
+    ["light", "Light or small aircraft"],
+    ["helicopter", "Helicopter"],
+    ["glider", "Glider"],
+    ["fast", "Fast and agile, such as a fighter"],
+    ["balloon", "Balloon or parachute"],
+    ["drone", "Drone"],
+    ["ground", "Vehicle on the ground"],
+    ["unknown", "Kind not sent"],
+  ];
 
   const count = $derived.by(() => {
+    if (!aircraft.length) return null;
     const positions = aircraft.filter((a) => a.latitude !== null).length;
     return `${aircraft.length} aircraft, ${positions} with a position`;
   });
-  const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
-
-  /** The one status: a word for it, and what else there is to say. */
-  const status = $derived.by((): { word: string; text: string; hint?: boolean } => {
-    const nothing = info?.messages ? "Nothing heard for a minute." : "Nothing heard yet.";
-    if (radio.link !== "open") return { word: "Not connected", text: "" };
-    switch (info?.status) {
-      case "live":
-        return aircraft.length
-          ? { word: "Tracking", text: `${count}.` }
-          : { word: "Tracking", text: nothing, hint: engine?.source.kind === "rtlsdr" };
-      case "playback":
-        return { word: "Playing a recording", text: aircraft.length ? `${count}.` : nothing };
-      case "paused":
-        return {
-          word: "Paused",
-          text: "The radio is recording a space station pass. Tracking goes on afterwards.",
-        };
-      case "stopped":
-        return {
-          word: engine?.error ? (SOURCE_PROBLEMS[engine.error.code] ?? "The radio stopped") : "Stopped",
-          text: "",
-        };
-      default:
-        return { word: "Connecting", text: "" };
-    }
-  });
-
-  async function run(command: () => Promise<unknown>) {
-    busy = true;
-    await command();
-    busy = false;
-  }
 </script>
 
-<div class="head">
-  <p data-testid="tracking-status">
-    <b role="status" class={{ on: live }}>{status.word}</b>
-    {status.text}
-    {#if !live && aircraft.length && info?.time}
-      Not live: this is what was received until {clock.format(info.time * 1000)}.
-    {/if}
-    {#if simulated}<span class="tag">{simulated}</span>{/if}
-  </p>
-  {#if status.hint}
-    <p class="muted" data-testid="hint">
-      Put the antenna near a window or outside, upright, with each leg about 6.9 cm long.
-    </p>
-  {/if}
-  <div class="action">
-    {#if info?.started_here}
-      <button disabled={!ready} onclick={() => run(() => radio.setTracking(false))}>Stop tracking</button>
-    {:else if info?.status === "live"}
-      <span class="muted" id="track-note">Tuned to 1090 MHz in the Receiver tab.</span>
-      <button disabled={!ready} aria-describedby="track-note" onclick={() => run(() => radio.stop())}>
-        Stop radio
-      </button>
-    {:else if info?.status !== "playback"}
-      <span class="muted" id="track-note">Retunes the radio to 1090 MHz.</span>
-      <button
-        class="primary"
-        disabled={!ready}
-        aria-describedby="track-note"
-        onclick={() => run(() => radio.setTracking(true))}>Start tracking</button
-      >
-    {/if}
-  </div>
-</div>
+<TrackingTab
+  what="aircraft"
+  {info}
+  {count}
+  frequency="1090 MHz"
+  startLabel="Start tracking"
+  silence="a minute"
+  hint="Put the antenna near a window or outside, upright, with each leg about 6.9 cm long."
+>
+  {#snippet map()}
+    <AircraftMap bind:this={chart} {aircraft} {home} {highlighted} {live} {aviation} {reach} />
+  {/snippet}
 
-<div class="body">
-  <AircraftMap bind:this={map} {aircraft} {home} {highlighted} {live} />
-  <aside aria-label="List of aircraft">
+  {#snippet list()}
+    {#if alerts.length}
+      <section class="alerts" role="alert" data-testid="alerts">
+        {#each alerts as { aircraft: a, text } (a.icao)}
+          <p><b>{nameOf(a)}</b> reports: {text}{a.squawk ? ` (squawk ${a.squawk})` : ""}</p>
+        {/each}
+      </section>
+    {/if}
     {#if aircraft.length}
       <AircraftTable {aircraft} {highlighted} />
+      <AircraftDetails {aircraft} {chosen} {home} {reach} {aviation} />
     {:else}
       <section class="empty">
         <p>
@@ -116,19 +90,9 @@
         </p>
       </section>
     {/if}
-    <section aria-labelledby="place-title">
-      <h2 id="place-title">Your location</h2>
-      {#if editing}
-        <LocationForm optional ondone={() => (editing = false)} />
-      {:else}
-        <div class="buttons">
-          <button disabled={!radio.passes} onclick={() => (editing = true)}>
-            {home ? "Change location" : "Enter location"}
-          </button>
-          {#if !home}<span class="muted">to see how far away the aircraft are</span>{/if}
-        </div>
-      {/if}
-    </section>
+  {/snippet}
+
+  {#snippet more(ready, run)}
     <section aria-labelledby="airband-title">
       <h2 id="airband-title">Voice</h2>
       <p>
@@ -141,79 +105,99 @@
           Listen to airband
         </button>
       </div>
+      {#if failed}<p class="bad" role="alert">Airports, cities and airlines could not be loaded.</p>{/if}
     </section>
-  </aside>
-</div>
+    <details>
+      <summary>What the map shows</summary>
+      <ul>
+        {#each LOOKS as [look, meaning] (look)}
+          <li>
+            <svg width="28" height="28" viewBox="-14 -14 28 28" aria-hidden="true">
+              <AircraftSymbol {look} angle={0} />
+            </svg>
+            {meaning}
+          </li>
+        {/each}
+        <li>
+          <svg width="28" height="28" viewBox="-14 -14 28 28" aria-hidden="true">
+            <AircraftSymbol look="unknown" />
+          </svg>
+          Direction not known
+        </li>
+        {#each ALTITUDE_BANDS as { color, label } (color)}
+          <li>
+            <svg width="28" height="28" viewBox="-14 -14 28 28" aria-hidden="true">
+              <path d="M-12 0H12" stroke={color} stroke-width="5" />
+            </svg>
+            {label}
+          </li>
+        {/each}
+      </ul>
+      <p>
+        <b>240 ↓</b> under a name: at 24 000 ft, descending. The line behind an aircraft is where it was in the
+        last four minutes, in the color of its altitude there.
+      </p>
+      <p>
+        <b>Dashed, ahead:</b> where it will be in one and two minutes if it goes straight on. This is calculated.
+        For the highlighted one it is five minutes, and shows where it is closest to you.
+      </p>
+      <p>
+        <b>Dotted, around you:</b> the farthest you have received in each direction since tracking began. Dents
+        are often buildings or hills in the way. <b>Purple:</b> airports and, closer up, runways.
+      </p>
+    </details>
+  {/snippet}
+</TrackingTab>
 
 <style>
-  .head {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-height: 44px;
-    padding: 6px 12px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line);
+  .alerts {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    background: var(--bad-bg);
+    border-left: 4px solid var(--bad);
+    color: var(--bad);
   }
 
-  .head p {
+  .alerts p {
     margin: 0;
+    color: var(--bad);
   }
 
-  .on {
-    color: var(--accent);
+  .bad {
+    color: var(--bad);
   }
 
-  .muted {
-    color: var(--muted);
-  }
-
-  .tag {
-    margin-left: 6px;
-    padding: 1px 6px;
-    border: 1px solid var(--line);
-    border-radius: 3px;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-
-  .action {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-left: auto;
-    white-space: nowrap;
-  }
-
-  .body {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-  }
-
-  aside {
-    display: flex;
+  details {
     flex: none;
-    flex-direction: column;
-    width: 480px;
-    background: var(--panel);
-    border-left: 1px solid var(--line);
-    overflow-y: auto;
-  }
-
-  aside section {
-    flex: none;
+    padding: 8px 12px;
     border-top: 1px solid var(--line);
   }
 
-  .empty {
-    margin-bottom: auto;
-    border-top: none;
+  summary {
+    cursor: pointer;
+    font-weight: 600;
   }
 
-  .buttons {
+  ul {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+  }
+
+  li svg {
+    flex: none;
+  }
+
+  li :global(.shape) {
+    fill: var(--trace);
   }
 </style>

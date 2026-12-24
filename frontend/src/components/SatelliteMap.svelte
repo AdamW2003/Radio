@@ -1,0 +1,138 @@
+<script lang="ts" module>
+  import type { Satellite } from "../lib/protocol";
+  import type { Fix } from "../lib/satellites";
+
+  /** A satellite whose place is known. */
+  export interface Placed {
+    satellite: Satellite;
+    fix: Fix;
+  }
+</script>
+
+<script lang="ts">
+  /** Satellites, the areas they cover and where they go next. */
+  import { distanceKm, HALF_WAY_KM, mapLine, type Position } from "../lib/geo";
+  import { satelliteHighlight } from "../lib/highlight.svelte";
+  import type { Location } from "../lib/protocol";
+  import { coverageOutline, pathAhead } from "../lib/satellites";
+  import TrackMap, { type MapItem } from "./TrackMap.svelte";
+
+  interface Props {
+    placed: Placed[];
+    home: Location;
+    /** Id of a satellite. */
+    highlighted: string | null;
+    /** Milliseconds. */
+    now: number;
+  }
+  let { placed, home, highlighted, now }: Props = $props();
+
+  let map = $state<TrackMap<MapItem>>();
+  export const zoom = (factor: number) => map?.zoom(factor);
+  export const reset = () => map?.reset();
+
+  const items = $derived(
+    placed.map(({ satellite, fix }): MapItem => {
+      const up = fix.elevation > 0 ? `${fix.elevation.toFixed(0)}° above your horizon` : "below your horizon";
+      return {
+        id: satellite.id,
+        name: satellite.name,
+        position: fix.position,
+        direction: null,
+        trail: [],
+        stale: false,
+        distance_km: distanceKm([home.latitude, home.longitude], fix.position),
+        more: `${fix.altitude_km.toFixed(0)} km high, ${up}`,
+      };
+    }),
+  );
+
+  // It hardly changes, so not with every step. (The line begins under the symbol.)
+  const since = $derived(Math.floor(now / 4000) * 4);
+  const paths = $derived(
+    placed.flatMap(({ satellite: s }) => (s.track ? [{ id: s.id, points: pathAhead(s.track, since) }] : [])),
+  );
+</script>
+
+{#snippet symbol()}
+  <path class="shape" d="M-11-4H-5V-1.2H-3V-4H3V-1.2H5V-4H11V4H5V1.2H3V4H-3V1.2H-5V4H-11Z" />
+{/snippet}
+
+{#snippet under(origin: Position)}
+  {#each paths as { id, points } (id)}
+    <path
+      class={["path", { chosen: id === highlighted }]}
+      d={mapLine(points, origin, HALF_WAY_KM)}
+      data-path={id}
+    />
+  {/each}
+  {#each placed as { satellite: { id }, fix } (id)}
+    <path
+      class={["coverage", { visible: fix.elevation > 0, chosen: id === highlighted }]}
+      d={mapLine(coverageOutline(fix), origin, HALF_WAY_KM)}
+      data-coverage={id}
+    />
+  {/each}
+{/snippet}
+
+<TrackMap
+  bind:this={map}
+  {items}
+  {home}
+  highlight={satelliteHighlight}
+  {highlighted}
+  live
+  {symbol}
+  {under}
+  noun="satellites"
+  mark="satellite"
+  attribute="data-satellite"
+  maxKm={HALF_WAY_KM}
+  follow={false}
+  minKm={10_000}
+  emptyKm={10_000}
+  faintTrail={0}
+/>
+
+<style>
+  path {
+    vector-effect: non-scaling-stroke;
+    stroke-linejoin: round;
+  }
+
+  .path,
+  .coverage {
+    fill: none;
+    stroke: var(--trace);
+  }
+
+  .path {
+    stroke-width: 1.2;
+    stroke-dasharray: 2 5;
+    stroke-linecap: round;
+    opacity: 0.6;
+  }
+
+  .coverage {
+    stroke-width: 1;
+    stroke-dasharray: 8 5;
+    opacity: 0.55;
+  }
+
+  /* You are inside. */
+  .coverage.visible {
+    stroke-width: 2;
+    stroke-dasharray: none;
+    opacity: 1;
+  }
+
+  .path.chosen,
+  .coverage.chosen {
+    stroke: var(--accent);
+    opacity: 1;
+  }
+
+  .path.chosen {
+    stroke-width: 2;
+  }
+</style>

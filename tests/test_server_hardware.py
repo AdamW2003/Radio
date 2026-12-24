@@ -19,9 +19,14 @@ from radiokit.server.config import SourceConfig
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
+from radiokit.server.scan import ScanService
+from radiokit.server.scanplan import BANDS
+from radiokit.server.ships import ShipService
 from radiokit.sources.file import read_recording_info
 from radiokit.sources.rtlsdr import RtlSdrSource
 from test_server_engine import Recorder, decode, wait_for
+from test_server_scan import ScanRecorder
+from test_server_ships import ShipRecorder
 
 pytestmark = pytest.mark.hardware
 
@@ -174,6 +179,50 @@ def test_a_refused_setting_does_not_stop_reception(engine: Engine, out: Recorder
         engine._submit(lambda: engine._adjust(impossible)).result(15)
     time.sleep(1)
     healthy(out)
+
+
+def test_scanning_and_back(tmp_path: Path) -> None:
+    out = ScanRecorder()
+    service = ScanService(out)
+    engine = Engine(out, library=RecordingLibrary(tmp_path / "recordings"), scanner=service)
+    engine.launch()
+    try:
+        engine.start(CONFIG, RECEIVER).result(15)
+        engine.start_scanning(BANDS["airband"], 10).result(15)
+        wait_for(lambda: service.state()["looks"] >= 5, 15)
+        state = service.state()
+        assert state["revisit_s"] < 2
+        assert state["problem"] is None
+        assert None not in state["spectrum"]["level"]
+        assert out.stats[-1]["dropped_samples"] == 0
+        assert out.states[-1]["tuner"]["bias_tee"] is False
+        engine.stop_scanning().result(15)
+        source = out.states[-1]["source"]
+        assert (source["center_freq"], source["gain"]) == (CONFIG.center_freq, CONFIG.gain)
+        wait_for(lambda: len(out.rows) > 5)
+        healthy(out)
+    finally:
+        engine.close()
+
+
+def test_tracking_ships_and_back(tmp_path: Path) -> None:
+    """Only that the dongle does what it is asked to. There may be no water nearby."""
+    out = ShipRecorder()
+    engine = Engine(out, library=RecordingLibrary(tmp_path / "recordings"), ships=ShipService(out))
+    engine.launch()
+    try:
+        engine.start(CONFIG, RECEIVER).result(15)
+        engine.start_tracking("ships").result(15)
+        wait_for(lambda: out.ships[-1]["status"] == "live")
+        source = out.states[-1]["source"]
+        assert (source["center_freq"], source["sample_rate"]) == (162e6, 288e3)
+        assert out.states[-1]["tuner"]["bias_tee"] is False
+        healthy(out)
+        engine.stop_tracking("ships").result(15)
+        assert out.states[-1]["source"]["center_freq"] == CONFIG.center_freq
+        healthy(out)
+    finally:
+        engine.close()
 
 
 def test_the_dongle_is_free_after_closing(out: Recorder, tmp_path: Path) -> None:
