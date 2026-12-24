@@ -166,6 +166,48 @@ export interface PassState {
   position: { elevation: number; azimuth: number; range_km: number; doppler_hz: number } | null;
 }
 
+/** One aircraft. null means unknown. */
+export interface Aircraft {
+  /** Address: six hex digits, after "~" if it wasn't assigned by a country. */
+  icao: string;
+  callsign: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  on_ground: boolean;
+  /** Barometric. */
+  altitude_ft: number | null;
+  speed_kt: number | null;
+  speed_type: "ground" | "true" | "indicated" | null;
+  /** Clockwise from north. */
+  track_deg: number | null;
+  /** Movement over the ground, or where the nose points. */
+  track_type: "track" | "heading" | null;
+  vertical_rate_fpm: number | null;
+  signal_db: number;
+  messages: number;
+  /** Seconds from the last message, and the last position, to the time of the picture. */
+  seen_s: number;
+  position_s: number | null;
+  stale: boolean;
+  distance_km: number | null;
+  bearing_deg: number | null;
+  /** Earlier positions, oldest first. */
+  trail: [number, number][];
+}
+
+export interface AircraftState {
+  type: "aircraft";
+  status: "live" | "paused" | "playback" | "stopped";
+  /** By the command to track, which can therefore be undone. */
+  started_here: boolean;
+  /** Where these aircraft were received. */
+  source: SourceKind | null;
+  messages: number;
+  /** When the picture was right, in seconds since 1970. */
+  time: number | null;
+  aircraft: Aircraft[];
+}
+
 /** A picture in the gallery, from GET /api/sstv. */
 export interface Picture {
   id: string;
@@ -274,7 +316,15 @@ export interface Reply {
   error?: Problem;
 }
 
-export type ServerMessage = Hello | EngineState | SstvState | PassState | Stats | Meter | Reply;
+export type ServerMessage =
+  | Hello
+  | EngineState
+  | SstvState
+  | PassState
+  | AircraftState
+  | Stats
+  | Meter
+  | Reply;
 
 export type Request =
   | { cmd: "start"; source: SourceConfig; receiver?: ReceiverSettings }
@@ -288,6 +338,7 @@ export type Request =
   | { cmd: "record"; iq: boolean; audio: boolean }
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
+  | { cmd: "track"; on: boolean }
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
   | { cmd: "sstv_cancel" }

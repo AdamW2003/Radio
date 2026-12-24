@@ -7,6 +7,7 @@ import type { PlayerStats } from "./player.worklet";
 import {
   PROTOCOL_VERSION,
   SOURCE_PROBLEMS,
+  type AircraftState,
   type EngineState,
   type Gallery,
   type Hello,
@@ -42,8 +43,10 @@ export interface DisplayPrefs {
   record: RecordChoice;
   /** The SSTV panel is open. */
   sstvOpen: boolean;
+  tab: Tab;
 }
 
+export type Tab = "receiver" | "aircraft";
 export type RecordChoice = "both" | "iq" | "audio";
 
 const PREFS_KEY = "radiokit.display";
@@ -56,6 +59,7 @@ const DEFAULTS: DisplayPrefs = {
   volume: 0.6,
   record: "both",
   sstvOpen: false,
+  tab: "receiver",
 };
 
 function loadPrefs(): DisplayPrefs {
@@ -64,6 +68,7 @@ function loadPrefs(): DisplayPrefs {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<DisplayPrefs>;
     if (COLORMAPS.some((c) => c.name === saved.colormap)) prefs.colormap = saved.colormap!;
     if (["both", "iq", "audio"].includes(saved.record!)) prefs.record = saved.record!;
+    if (["receiver", "aircraft"].includes(saved.tab!)) prefs.tab = saved.tab!;
     if (typeof saved.autoRange === "boolean") prefs.autoRange = saved.autoRange;
     if (typeof saved.sstvOpen === "boolean") prefs.sstvOpen = saved.sstvOpen;
     for (const key of ["floor", "ceiling", "averaging", "volume"] as const) {
@@ -135,6 +140,7 @@ class Radio {
   recordingsError = $state<string | null>(null);
   sstv = $state.raw<SstvState | null>(null);
   passes = $state.raw<PassState | null>(null);
+  aircraft = $state.raw<AircraftState | null>(null);
   /** Received pictures, or why they can't be shown. */
   gallery = $state.raw<Gallery | null>(null);
   galleryError = $state<string | null>(null);
@@ -193,10 +199,12 @@ class Radio {
           if (changed) void this.loadGallery();
         } else if (m.type === "passes") {
           this.passes = m;
+        } else if (m.type === "aircraft") {
+          this.aircraft = m;
         } else if (m.type === "meter") {
           this.meter = m;
           if (m.clipped > CLIP_WARNING) this.showClipping();
-        } else {
+        } else if (m.type === "stats") {
           this.stats = m;
           if (m.position_s !== null) this.position = m.position_s;
         }
@@ -292,6 +300,21 @@ class Radio {
 
   updateOrbit(): Promise<boolean> {
     return this.send({ cmd: "update_orbit" });
+  }
+
+  /** Start tracking aircraft, which retunes the radio, or go back to what it received before. */
+  setTracking(on: boolean): Promise<boolean> {
+    return this.send({ cmd: "track", on });
+  }
+
+  /** The preset for aircraft voice, unless the user has replaced it with something unusable. */
+  get airband(): Preset | null {
+    return this.hello?.presets.find((p) => p.name === "airband") ?? null;
+  }
+
+  /** Use the radio for voice. That it is wanted elsewhere is what ends tracking. */
+  async listenToAirband(): Promise<void> {
+    if (this.airband && (await this.applyPreset(this.airband))) this.prefs.tab = "receiver";
   }
 
   /** Look for SSTV pictures in a recording, in the background. */

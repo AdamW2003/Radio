@@ -1,8 +1,9 @@
 <script lang="ts">
   /** When the space station can be heard. Not when it sends pictures: that is announced. */
   import { onMount } from "svelte";
-  import { compass, formatCountdown, parseDegrees } from "../lib/format";
+  import { compass, formatCountdown } from "../lib/format";
   import { radio } from "../lib/radio.svelte";
+  import LocationForm from "./LocationForm.svelte";
 
   const ELEVATIONS = [0, 10, 20, 30, 45, 60];
 
@@ -21,38 +22,6 @@
   const inProgress = $derived(next !== null && Date.parse(next.rise) <= now);
 
   let editing = $state(false);
-  let latitude = $state("");
-  let longitude = $state("");
-  let altitude = $state("0");
-  let invalid = $state<string | null>(null);
-
-  function edit() {
-    const l = info?.location;
-    latitude = l ? String(l.latitude) : "";
-    longitude = l ? String(l.longitude) : "";
-    altitude = l ? String(l.altitude_m) : "0";
-    invalid = null;
-    editing = true;
-  }
-
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
-    const lat = parseDegrees(latitude, 90);
-    const lon = parseDegrees(longitude, 180);
-    const alt = Number(altitude.trim().replace(",", ".") || "0");
-    if (lat === null) invalid = "Latitude goes from -90 to 90 degrees, for example 51.5 or 51.5 N.";
-    else if (lon === null) invalid = "Longitude goes from -180 to 180 degrees, for example -0.13 or 0.13 W.";
-    else if (!(alt >= -500 && alt <= 9000)) invalid = "Altitude goes from -500 to 9000 meters.";
-    else {
-      invalid = null;
-      const done = await radio.setLocation({ latitude: lat, longitude: lon, altitude_m: alt });
-      if (done) editing = false;
-    }
-  }
-
-  async function forget() {
-    if (await radio.setLocation(null)) editing = false;
-  }
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
   const day = new Intl.DateTimeFormat(undefined, { weekday: "short" });
@@ -70,32 +39,7 @@
 <section aria-labelledby="passes-title" data-testid="passes">
   <h2 id="passes-title">Space station passes</h2>
   {#if info && (editing || !info.location)}
-    <form onsubmit={save}>
-      <label>
-        Latitude
-        <input class="num" type="text" bind:value={latitude} placeholder="51.5" disabled={!ready} />
-      </label>
-      <label>
-        Longitude
-        <input class="num" type="text" bind:value={longitude} placeholder="-0.13" disabled={!ready} />
-      </label>
-      <label>
-        Altitude (m)
-        <input class="num" type="text" bind:value={altitude} disabled={!ready} />
-      </label>
-      {#if invalid}<p class="bad" role="alert">{invalid}</p>{/if}
-      <p>
-        Your location is stored only on the computer running radiokit and never sent anywhere. Saving it
-        downloads the station's orbit from CelesTrak.
-      </p>
-      <div class="buttons">
-        <button type="submit" disabled={!ready}>Save location</button>
-        {#if info.location}
-          <button type="button" onclick={() => (editing = false)}>Cancel</button>
-          <button type="button" onclick={forget}>Forget it</button>
-        {/if}
-      </div>
-    </form>
+    <LocationForm ondone={() => (editing = false)} />
   {:else if info}
     {#if info.notice}<p class="bad" role="alert">{info.notice}</p>{/if}
     {#if next}
@@ -184,25 +128,13 @@
           title="At most every two hours, as CelesTrak asks"
           onclick={() => radio.updateOrbit()}>Update orbit</button
         >
-        <button onclick={edit}>Change location</button>
+        <button onclick={() => (editing = true)}>Change location</button>
       </div>
     {/if}
   {/if}
 </section>
 
 <style>
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-  }
-
-  form input {
-    width: 100%;
-    min-width: 0;
-    text-align: right;
-  }
-
   .buttons {
     display: flex;
     flex-wrap: wrap;

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import uvicorn
 
+from radiokit.server.aircraft import AircraftService
 from radiokit.server.app import create_app
 from radiokit.server.config import SourceConfig, SstvSettings
 from radiokit.server.engine import Engine
@@ -70,11 +71,15 @@ def make_server(
     hub = Hub()
     library = RecordingLibrary(recordings)
     sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
-    engine = Engine(hub, config=config, receiver=receiver, library=library, sstv=sstv)
+    aircraft = AircraftService(hub)
+    engine = Engine(
+        hub, config=config, receiver=receiver, library=library, sstv=sstv, aircraft=aircraft
+    )
     if config is not None and preset_decoder == "sstv" and receiver is not None:
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))
 
     passes = PassService(hub, engine, sstv)
+    aircraft.location = lambda: passes.settings.location
 
     def ready() -> None:
         if autostart and config is not None:

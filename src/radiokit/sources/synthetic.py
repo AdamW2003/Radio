@@ -27,10 +27,12 @@ from radiokit.dsp.types import ComplexArray, Float64Array
 from radiokit.sources.base import SampleSource, SourceInfo
 
 __all__ = [
+    "AdsbTraffic",
     "AmTone",
     "Emitter",
     "FmTone",
     "OokPwm",
+    "SimulatedAircraft",
     "SstvStation",
     "SyntheticSource",
     "Tone",
@@ -369,6 +371,152 @@ class SstvStation(Emitter):
         return np.asarray(np.exp(1j * _TWO_PI * phase))
 
 
+@dataclass(frozen=True)
+class SimulatedAircraft:
+    """An aircraft that flies in a circle at constant speed, climbing and descending in turn.
+
+    Attributes:
+        icao: 24-bit address.
+        callsign: Up to eight capital letters and digits.
+        latitude, longitude: Middle of the circle, degrees.
+        radius_km: Radius of the circle.
+        speed_kt: Ground speed.
+        start_deg: Direction from the middle to the aircraft at time 0.
+        clockwise: Which way it flies.
+        altitude_ft: Mean altitude.
+        climb_ft: How far it climbs above and descends below that.
+        climb_s: Time for climbing and descending once.
+        relative_db: Strength relative to the emitter's ``power_dbfs``.
+        offset_hz: Error of its transmitter's frequency.
+        sends_position: Some aircraft only send who they are and how fast.
+        sends_airspeed: Send airspeed and heading instead of ground speed and track.
+    """
+
+    icao: int
+    callsign: str
+    latitude: float
+    longitude: float
+    radius_km: float
+    speed_kt: float
+    start_deg: float = 0.0
+    clockwise: bool = True
+    altitude_ft: float = 30_000.0
+    climb_ft: float = 0.0
+    climb_s: float = 900.0
+    relative_db: float = 0.0
+    offset_hz: float = 0.0
+    sends_position: bool = True
+    sends_airspeed: bool = False
+
+    def position(self, t: float) -> tuple[float, float]:
+        """Latitude and longitude at time ``t``."""
+        a = math.radians(self._bearing(t))
+        lat = self.latitude + self.radius_km * math.cos(a) / _KM_PER_DEG
+        east = self.radius_km * math.sin(a) / _KM_PER_DEG
+        return lat, self.longitude + east / math.cos(math.radians(lat))
+
+    def track_deg(self, t: float) -> float:
+        """Direction of flight at time ``t``."""
+        return (self._bearing(t) + (90 if self.clockwise else -90)) % 360
+
+    def altitude(self, t: float) -> float:
+        """Altitude in feet at time ``t``."""
+        return self.altitude_ft + self.climb_ft * math.sin(_TWO_PI * t / self.climb_s)
+
+    def vertical_rate_fpm(self, t: float) -> float:
+        """Climb rate in feet per minute at time ``t``."""
+        w = _TWO_PI / self.climb_s
+        return 60 * self.climb_ft * w * math.cos(w * t)
+
+    def _bearing(self, t: float) -> float:
+        turned = math.degrees(self.speed_kt * _KM_PER_S_PER_KT * t / self.radius_km)
+        return self.start_deg + (turned if self.clockwise else -turned)
+
+    def messages(self, second: int) -> Iterator[tuple[float, bytes]]:
+        """``(time, message)`` for everything sent from ``second`` until the next one.
+
+        As in reality, position and velocity are sent twice a second and the callsign every five
+        seconds, at slightly irregular times.
+        """
+        from radiokit.adsb import encoder
+
+        def at(slot: int) -> float:
+            # A fixed function of the time, so that it doesn't matter who asks, or when.
+            wobble = math.sin(12.9898 * (6 * second + slot) + self.icao % 977) * 43758.5453
+            return second + slot / 6 + 0.1 * (wobble % 1)
+
+        for half in (0, 1):
+            t = at(3 * half)
+            if self.sends_position:
+                lat, lon = self.position(t)
+                lon = (lon + 180) % 360 - 180
+                odd = half == 1
+                yield t, encoder.position_message(self.icao, lat, lon, self.altitude(t), odd)
+            t = at(3 * half + 1)
+            make = encoder.airspeed_message if self.sends_airspeed else encoder.velocity_message
+            yield (
+                t,
+                make(self.icao, self.speed_kt, self.track_deg(t), self.vertical_rate_fpm(t)),
+            )
+        if (second + self.icao) % 5 == 0:
+            yield at(2), encoder.identification_message(self.icao, self.callsign)
+
+
+_KM_PER_DEG = 111.195
+_KM_PER_S_PER_KT = 1.852 / 3600
+
+
+@dataclass
+class AdsbTraffic(Emitter):
+    """Aircraft that send ADS-B messages (see :mod:`radiokit.adsb`)."""
+
+    aircraft: Sequence[SimulatedAircraft]
+    freq: float = 1090e6
+    power_dbfs: float = -14.0
+
+    _DURATION = 120e-6
+
+    def __post_init__(self) -> None:
+        self.bandwidth = 2e6
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        from radiokit.adsb.encoder import half_bits
+
+        out = np.zeros(t.size, dtype=np.complex128)
+        if t.size == 0:
+            return out
+        begin, end = float(t[0]) - self._DURATION, float(t[-1])
+        for second in range(max(0, math.floor(begin)), math.floor(end) + 1):
+            for plane in self.aircraft:
+                for start, message in plane.messages(second):
+                    if not begin < start <= end:
+                        continue
+                    i, j = np.searchsorted(t, (start, start + self._DURATION))
+                    at = t[i:j]
+                    half = np.minimum(((at - start) / 0.5e-6).astype(np.int64), 239)
+                    carrier = np.exp(1j * _TWO_PI * plane.offset_hz * at)
+                    out[i:j] += _amp(plane.relative_db) * half_bits(message)[half] * carrier
+        return out
+
+
+def _aircraft() -> list[SimulatedAircraft]:
+    """Invented traffic near the Channel. The addresses are in a block no country uses."""
+    return [
+        SimulatedAircraft(0xF00001, "TEST1", 51.6, 2.6, 70, 450, 300, altitude_ft=36_000),
+        SimulatedAircraft(0xF00002, "DEMO22", 50.8, 1.6, 45, 380, 80, clockwise=False,
+                          altitude_ft=24_000, climb_ft=5_000, relative_db=-4, offset_hz=30e3),
+        SimulatedAircraft(0xF00003, "FAKE333", 51.1, 3.6, 30, 260, 190,
+                          altitude_ft=9_000, climb_ft=4_000, climb_s=720, relative_db=-6,
+                          offset_hz=-50e3),
+        SimulatedAircraft(0xF00004, "MOCK4", 52.2, 1.4, 25, 110, 20, clockwise=False,
+                          altitude_ft=2_500, relative_db=-9, offset_hz=80e3),
+        SimulatedAircraft(0xF00005, "SIM55", 51.9, 4.2, 55, 420, 240, altitude_ft=31_000,
+                          relative_db=-12, sends_airspeed=True),
+        SimulatedAircraft(0xF00006, "NOPOS6", 51.4, 2.2, 40, 300, 0, altitude_ft=18_000,
+                          relative_db=-8, sends_position=False),
+    ]  # fmt: skip
+
+
 def default_scene() -> list[Emitter]:
     """A small virtual RF environment used by ``--simulate`` in the CLI.
 
@@ -377,6 +525,7 @@ def default_scene() -> list[Emitter]:
     * an SSTV station at 145.8 MHz that repeats a test card in PD120,
     * an NBFM carrier at 146.52 MHz,
     * an OOK/PWM ISM sensor at 433.92 MHz,
+    * six invented aircraft sending ADS-B at 1090 MHz, one of them without its position,
     * a CW carrier at 7.1 MHz (HF, for direct-sampling presets).
     """
     return [
@@ -389,6 +538,7 @@ def default_scene() -> list[Emitter]:
         SstvStation(145.8e6, power_dbfs=-30),
         FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
+        AdsbTraffic(_aircraft()),
         Tone(7.1e6, power_dbfs=-30),
     ]
 

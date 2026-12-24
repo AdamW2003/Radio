@@ -64,6 +64,9 @@ Rules that make a decoder behave the same on live and recorded data:
    class docstring shows in `radio decoders`. CLI `-O key=value` values are parsed as
    bool/None/int/frequency (`200k`)/str before reaching the constructor.
 
+7. **If losing samples would confuse it**, implement `skip(samples)`. It is called with the number of samples that are
+   missing before the next block, as `AdsbDecoder` needs for not joining the halves of two messages.
+
 ### Registering it
 
 **In your own script** the `@register_decoder` decorator is enough: importing the module
@@ -83,7 +86,7 @@ it on first use of the registry. A plugin that fails to import produces a warnin
 skipped; it doesn't break the CLI.
 
 **Inside radiokit**, put the module in `src/radiokit/decoders/` and import it in
-`available_decoders()`, as is done for `ook` and `sstv`.
+`available_decoders()`, as is done for `ook`, `sstv` and `adsb`.
 
 **Decoders that work on demodulated audio** can also accept WAV files: implement the class method
 `for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` does. `radio decode mything
@@ -103,7 +106,7 @@ iq = src.capture(200_000)
 dets = MyDecoder(1.024e6).process(iq) + ...
 ```
 
-For whole transmissions there are ready-made emitters, such as `SstvStation`.
+For whole transmissions there are ready-made emitters, such as `SstvStation` and `AdsbTraffic`.
 
 To create a small committed fixture, follow `scripts/make_fixtures.py`. Use a low sample
 rate (250 kS/s) and cu8 so it stays well under a few hundred KB, and run `make fixtures`.

@@ -2,7 +2,29 @@
 
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
-``state`` (on every change), ``stats`` (twice a second) and ``meter`` (ten times a second).
+``state``, ``sstv`` and ``passes`` (on every change), ``stats`` (twice a second), ``meter`` (ten
+times a second) and ``aircraft`` (at most once a second, when it has changed).
+
+The ``aircraft`` message is the whole picture of the traffic, not a change to the last one. Unknown
+values are ``null``, never 0::
+
+    status        "live": receiving at 1090 MHz; "paused": a space station pass has the radio;
+                  "playback": the signal comes from a recording; "stopped"
+    started_here  tracking was started by the ``track`` command, which can also end it
+    source        "rtlsdr", "simulated" or "recording": where these aircraft were received
+    messages      ADS-B messages received since the stream began
+    time          when the picture was right, in seconds since 1970; it stands still unless
+                  the status is "live" or "playback"
+    aircraft      a list of
+      icao                  address, six hex digits ("~" in front: not assigned by a country)
+      callsign, latitude, longitude, altitude_ft (barometric), on_ground
+      speed_kt, speed_type  "ground", or "true" or "indicated" airspeed
+      track_deg, track_type "track" over the ground, or "heading" of the nose
+      vertical_rate_fpm, signal_db (dBFS), messages
+      seen_s, position_s    seconds from the last message and position to ``time``
+      stale                 nothing heard for 15 s; after 60 s it leaves the list
+      distance_km, bearing_deg   from the stored location
+      trail                 up to 60 earlier positions, [latitude, longitude], oldest first
 
 **Binary frames** from the server start with a type byte. Everything is little-endian.
 
@@ -96,6 +118,7 @@ __all__ = [
     "StartRecording",
     "Stop",
     "StopRecording",
+    "Track",
     "UpdateOrbit",
     "encode_audio",
     "encode_row",
@@ -254,6 +277,13 @@ class Playback(_Request):
     position_s: float | None = Field(default=None, ge=0)
 
 
+class Track(_Request):
+    """Start tracking aircraft, which retunes the radio, or stop and go back."""
+
+    cmd: Literal["track"]
+    on: bool
+
+
 class SetSstv(_Request):
     """Switch SSTV decoding on or off, or change its frequency or mode."""
 
@@ -300,6 +330,7 @@ EngineCommand = (
     | StartRecording
     | StopRecording
     | Playback
+    | Track
 )
 
 

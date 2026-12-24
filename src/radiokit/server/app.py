@@ -54,6 +54,7 @@ from radiokit.server.protocol import (
     StartRecording,
     Stop,
     StopRecording,
+    Track,
     UpdateOrbit,
     parse_command,
 )
@@ -141,6 +142,8 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
             return engine.stop_recording()
         case Playback():
             return engine.set_playback(cmd.paused, cmd.position_s)
+        case Track():
+            return engine.start_tracking() if cmd.on else engine.stop_tracking()
 
 
 def _add_recordings_api(app: FastAPI, engine: Engine) -> None:

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatFreqInput, formatKHz, parseFreq } from "../lib/format";
   import type { Mode } from "../lib/protocol";
-  import { radio, type RecordChoice } from "../lib/radio.svelte";
+  import { radio, type RecordChoice, type Tab } from "../lib/radio.svelte";
   import { stepFrom } from "../lib/view";
 
   let { onhelp, onrecordings }: { onhelp: () => void; onrecordings: () => void } = $props();
@@ -15,7 +15,12 @@
   };
   const STEPS = [10, 100, 1e3, 5e3, 6.25e3, 25e3 / 3, 10e3, 12.5e3, 25e3, 50e3, 100e3, 200e3, 1e6];
 
-  let input: HTMLInputElement;
+  const TABS: { id: Tab; label: string }[] = [
+    { id: "receiver", label: "Receiver" },
+    { id: "aircraft", label: "Aircraft" },
+  ];
+
+  let input = $state<HTMLInputElement>();
   let draft = $state<string | null>(null); // null = show the radio's frequency
   let invalid = $state(false);
 
@@ -23,8 +28,8 @@
   const ready = $derived(radio.link === "open" && radio.receiver !== null);
 
   export function focusFrequency() {
-    input.focus();
-    input.select();
+    input?.focus();
+    input?.select();
   }
 
   export function step(by: 1 | -1) {
@@ -47,6 +52,22 @@
     invalid = false;
   }
 
+  /** The arrow keys move between tabs, and must not also tune the radio. */
+  function onTabKey(e: KeyboardEvent & { currentTarget: HTMLElement }) {
+    const at = TABS.findIndex((t) => t.id === radio.prefs.tab);
+    const to = {
+      ArrowLeft: (at + TABS.length - 1) % TABS.length,
+      ArrowRight: (at + 1) % TABS.length,
+      Home: 0,
+      End: TABS.length - 1,
+    }[e.key];
+    if (to === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    radio.prefs.tab = TABS[to]!.id;
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[to]!.focus();
+  }
+
   const sound = $derived.by(() => {
     const p = radio.player;
     if (radio.audio !== "on" || !p) return "";
@@ -58,67 +79,82 @@
 <header>
   <strong>radiokit</strong>
 
-  <form onsubmit={submit}>
-    <label for="freq" class="hidden">Frequency</label>
-    <input
-      id="freq"
-      class="num"
-      type="text"
-      inputmode="decimal"
-      autocomplete="off"
-      spellcheck="false"
-      bind:this={input}
-      value={draft ?? current}
-      oninput={(e) => {
-        draft = e.currentTarget.value;
-        invalid = false;
-      }}
-      onkeydown={(e) => {
-        if (e.key === "Escape") {
-          reset();
-          input.blur();
-        }
-      }}
-      onblur={() => {
-        if (draft === current || draft === "") reset();
-      }}
-      disabled={!ready}
-      aria-invalid={invalid}
-      aria-describedby={invalid ? "freq-error" : undefined}
-    />
-    <span class="unit">MHz</span>
-    {#if invalid}
-      <span id="freq-error" class="bad" role="alert">Try 100.1 or 7100k</span>
-    {:else if draft !== null}
-      <button type="submit">Tune</button>
-    {/if}
-  </form>
-
-  <div class="group">
-    <button aria-label="One step down" disabled={!ready} onclick={() => step(-1)}>−</button>
-    <select
-      aria-label="Tuning step"
-      value={radio.step}
-      disabled={!ready}
-      onchange={(e) => (radio.chosenStep = Number(e.currentTarget.value))}
-    >
-      {#each STEPS as s (s)}
-        <option value={s}>{s < 1000 ? `${s} Hz` : formatKHz(s)}</option>
-      {/each}
-    </select>
-    <button aria-label="One step up" disabled={!ready} onclick={() => step(1)}>+</button>
+  <div class="tabs" role="tablist" aria-label="View" tabindex="-1" onkeydown={onTabKey}>
+    {#each TABS as t (t.id)}
+      <button
+        role="tab"
+        id="tab-{t.id}"
+        aria-controls="view-{t.id}"
+        aria-selected={radio.prefs.tab === t.id}
+        tabindex={radio.prefs.tab === t.id ? 0 : -1}
+        onclick={() => (radio.prefs.tab = t.id)}>{t.label}</button
+      >
+    {/each}
   </div>
 
-  <select
-    aria-label="Mode"
-    value={radio.receiver?.mode}
-    disabled={!ready}
-    onchange={(e) => radio.receive({ mode: e.currentTarget.value as Mode })}
-  >
-    {#each radio.hello?.modes ?? [] as m (m.name)}
-      <option value={m.name}>{MODE_NAMES[m.name]}</option>
-    {/each}
-  </select>
+  {#if radio.prefs.tab === "receiver"}
+    <form onsubmit={submit}>
+      <label for="freq" class="hidden">Frequency</label>
+      <input
+        id="freq"
+        class="num"
+        type="text"
+        inputmode="decimal"
+        autocomplete="off"
+        spellcheck="false"
+        bind:this={input}
+        value={draft ?? current}
+        oninput={(e) => {
+          draft = e.currentTarget.value;
+          invalid = false;
+        }}
+        onkeydown={(e) => {
+          if (e.key === "Escape") {
+            reset();
+            e.currentTarget.blur();
+          }
+        }}
+        onblur={() => {
+          if (draft === current || draft === "") reset();
+        }}
+        disabled={!ready}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? "freq-error" : undefined}
+      />
+      <span class="unit">MHz</span>
+      {#if invalid}
+        <span id="freq-error" class="below bad" role="alert">Try 100.1 or 7100k</span>
+      {:else if draft !== null}
+        <button type="submit" class="below">Tune</button>
+      {/if}
+    </form>
+
+    <div class="group">
+      <button aria-label="One step down" disabled={!ready} onclick={() => step(-1)}>−</button>
+      <select
+        aria-label="Tuning step"
+        value={radio.step}
+        disabled={!ready}
+        onchange={(e) => (radio.chosenStep = Number(e.currentTarget.value))}
+      >
+        {#each STEPS as s (s)}
+          <option value={s}>{s < 1000 ? `${s} Hz` : formatKHz(s)}</option>
+        {/each}
+      </select>
+      <button aria-label="One step up" disabled={!ready} onclick={() => step(1)}>+</button>
+    </div>
+
+    <select
+      aria-label="Mode"
+      value={radio.receiver?.mode}
+      disabled={!ready}
+      onchange={(e) => radio.receive({ mode: e.currentTarget.value as Mode })}
+    >
+      {#each radio.hello?.modes ?? [] as m (m.name)}
+        <option value={m.name}>{MODE_NAMES[m.name]}</option>
+      {/each}
+    </select>
+  {/if}
 
   <div class="audio">
     {#if radio.audio === "off"}
@@ -129,16 +165,18 @@
     <button aria-pressed={radio.muted} onclick={() => radio.toggleMute()}>
       {radio.muted ? "Unmute" : "Mute"}
     </button>
-    <input
-      type="range"
-      aria-label="Volume"
-      min="0"
-      max="1"
-      step="0.01"
-      value={radio.muted ? 0 : radio.prefs.volume}
-      oninput={(e) => radio.setVolume(Number(e.currentTarget.value))}
-    />
-    <span class="num sound" data-testid="audio-status">{sound}</span>
+    <div class="volume">
+      <input
+        type="range"
+        aria-label="Volume"
+        min="0"
+        max="1"
+        step="0.01"
+        value={radio.muted ? 0 : radio.prefs.volume}
+        oninput={(e) => radio.setVolume(Number(e.currentTarget.value))}
+      />
+      <span class="num sound" data-testid="audio-status">{sound}</span>
+    </div>
   </div>
 
   <div class="group end">
@@ -163,18 +201,20 @@
       {radio.engine?.recording ? "Stop recording" : "Record"}
     </button>
     <button onclick={onrecordings}>Recordings</button>
-    <button
-      aria-pressed={radio.prefs.sstvOpen}
-      title="Pictures from the space station"
-      onclick={() => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen)}>SSTV</button
-    >
+    {#if radio.prefs.tab === "receiver"}
+      <button
+        aria-pressed={radio.prefs.sstvOpen}
+        title="Pictures from the space station"
+        onclick={() => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen)}>SSTV</button
+      >
+    {/if}
     <button aria-label="Shortcuts" title="Shortcuts" onclick={onhelp}>?</button>
   </div>
 </header>
 
 <style>
   header {
-    grid-area: top;
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -186,6 +226,32 @@
 
   strong {
     font-size: 15px;
+  }
+
+  .tabs {
+    display: flex;
+    align-self: stretch;
+    margin: -8px 0;
+  }
+
+  .tabs button {
+    height: auto;
+    padding: 0 9px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    color: var(--muted);
+  }
+
+  .tabs button[aria-selected="true"] {
+    border-bottom-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .tabs button:focus-visible {
+    outline-offset: -3px;
   }
 
   form,
@@ -210,10 +276,13 @@
   }
 
   /* Below the field, where it doesn't push the other controls out of the window. */
-  #freq-error {
+  .below {
     position: absolute;
     z-index: 2;
     top: calc(100% + 4px);
+  }
+
+  #freq-error {
     padding: 4px 8px;
     background: var(--bad-bg);
     border: 1px solid var(--bad);
@@ -235,12 +304,26 @@
     border-color: var(--bad);
   }
 
-  .audio input {
-    width: 80px;
+  .volume {
+    display: flex;
+    flex-direction: column;
+    width: 88px;
+  }
+
+  .volume input {
+    width: 100%;
+    height: 15px;
+    margin: 0;
   }
 
   .sound {
-    min-width: 12ch;
+    height: 13px;
+    font-size: 11px;
+    line-height: 13px;
+  }
+
+  .sound:empty {
+    display: none;
   }
 
   button[aria-pressed="true"] {

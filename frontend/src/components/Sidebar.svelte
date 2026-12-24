@@ -284,7 +284,8 @@
 
 <style>
   aside {
-    grid-area: side;
+    flex: none;
+    width: 264px;
     background: var(--panel);
     border-left: 1px solid var(--line);
     overflow-y: auto;

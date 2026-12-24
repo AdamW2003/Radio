@@ -270,6 +270,7 @@
         frames = 0;
         marked = now;
       }
+      if (!panel.clientWidth) return; // another tab is shown; rows are still collected
       fit(traceCanvas);
       fit(waterfallCanvas);
       const { floor, ceiling } = radio.prefs;

@@ -124,6 +124,29 @@ direction it moves in and the Doppler shift. **A pass doesn't mean pictures**; s
   dongle, and afterwards goes back to what you were receiving. It never interrupts a recording of
   yours. `radio ui` has to be running and the computer awake; the page may be closed.
 
+### Aircraft
+
+The **Aircraft** tab decodes ADS-B on 1090 MHz: messages in which aircraft send their address, callsign, position,
+altitude and speed. Changing tabs never changes what the radio does.
+
+- **Start tracking** retunes the radio (2 MS/s, gain 49.6 dB). **Stop tracking** goes back to the source,
+  frequency, mode and gain from before. Using the radio for something else, such as a preset, also ends tracking. Neither works
+  while IQ is recorded.
+- One dongle does one thing at a time. **Listen to airband** therefore ends tracking and opens the receiver; the map then
+  shows the last picture, marked *Not live*. During an automatically recorded pass tracking is *Paused*.
+- Voice carries neither a position nor an identity, so nothing connects a transmission with an aircraft on the map.
+- **Positions** need two messages, or one if an earlier position is known, so an aircraft is often listed before it is on the
+  map. Some never send one: they are marked *no position*. Positions on the ground need your location.
+- **The table** is sorted by distance and stays in order while you point at it. Altitude is barometric. Speed is over
+  the ground, unless marked *air*.
+- An aircraft fades 15 seconds after its last message and disappears after 60.
+- **The map** is centered on your location, and on the aircraft if you haven't entered one or if they are far from it, as the
+  simulated ones may be. If a highlighted aircraft is outside the view, an arrow at the edge points to it.
+- **Nothing is looked up online.** Coastlines and borders come with radiokit and are rough. Your location is only used
+  on this computer.
+- An IQ recording made at 1090 MHz with exactly 2 MS/s shows its aircraft when it is played.
+- On the command line: `radio decode adsb --preset adsb_1090`, with `--json` for all fields.
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
@@ -149,6 +172,8 @@ flowchart LR
     AUD -->|"bounded queue"| REC
     ENG -->|"bounded queue (3.5 s)"| TV["SSTV thread<br/>FM → lines → PNG"]
     TV --> HUB
+    ENG -->|"bounded queue"| AIR["Aircraft thread<br/>PPM → messages → tracks"]
+    AIR --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
     SPEC --> HUB["Hub"]
     AUD --> HUB
@@ -166,6 +191,8 @@ flowchart LR
   queue and is the only thread that writes to disk, so a slow disk delays nothing else.
 - **SSTV lines keep their place.** If samples are lost, the decoder is given silence of the same
   length, so a gap costs the lines it falls in and nothing after them.
+- **Aircraft messages must be right.** Only messages whose 24-bit checksum fits are used; none are repaired. A
+  position that would need an impossible speed is dropped. At most 300 aircraft are kept, and browsers get one picture per second.
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the
@@ -192,3 +219,6 @@ uv run radio ui --simulate --no-open    # terminal 1
 cd frontend && npm install && npm run dev   # terminal 2: hot reload, forwards /ws and /api
 make check-ui                           # type check, unit tests, browser smoke test
 ```
+
+`frontend/src/assets/map.json` is made by `scripts/make_map.py` from [Natural Earth](https://www.naturalearthdata.com)
+data, which is in the public domain. The page loads it when the Aircraft tab is first opened.

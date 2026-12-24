@@ -24,21 +24,67 @@
     ["S", "Start / stop the radio"],
     ["?", "Show this list"],
   ];
+  const AIRCRAFT_KEYS: [string, string][] = [
+    ["Scroll, + / −", "Zoom the map"],
+    ["Drag, arrow keys", "Move the map (the keys, when it has the focus)"],
+    ["0", "Show all aircraft"],
+    ["Click", "Keep an aircraft highlighted; again to let go"],
+    ["Esc", "Let go of it"],
+    ["Space, M, R, ?", "As in the Receiver tab"],
+  ];
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="help-title">
-  <h2 id="help-title">Shortcuts</h2>
+{#snippet list(keys: [string, string][])}
   <table>
     <tbody>
-      {#each KEYS as [key, action] (key)}
+      {#each keys as [key, action] (key)}
         <tr><th scope="row"><kbd>{key}</kbd></th><td>{action}</td></tr>
       {/each}
     </tbody>
   </table>
+{/snippet}
+
+<dialog bind:this={dialog} aria-labelledby="help-title">
+  <h2 id="help-title">Shortcuts</h2>
+  <div class="columns">
+    {@render list(KEYS)}
+    <div>
+      <h3>Aircraft tab</h3>
+      {@render list(AIRCRAFT_KEYS)}
+      <p>
+        <b>Start tracking</b> tunes the radio to 1090 MHz, where aircraft send their position.
+        <b>Stop tracking</b> goes back to what you were receiving. Changing tabs doesn't change what the
+        radio does.
+      </p>
+      <p>
+        Nothing there? Put the antenna near a window or outside, upright, with each leg about 6.9 cm
+        long. Not every aircraft sends its position.
+      </p>
+    </div>
+  </div>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 
 <style>
+  .columns {
+    display: flex;
+    gap: 36px;
+  }
+
+  .columns > div {
+    max-width: 44ch;
+  }
+
+  h3 {
+    margin: 4px 0;
+    font-size: 13px;
+  }
+
+  p {
+    margin: 10px 0 0;
+    color: var(--muted);
+  }
+
   th {
     text-align: left;
     padding: 4px 20px 4px 0;
@@ -46,6 +92,7 @@
   }
 
   kbd {
+    white-space: nowrap;
     font-family: var(--mono);
     color: var(--accent);
   }

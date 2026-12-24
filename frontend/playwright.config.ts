@@ -2,11 +2,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
-const port = 8074;
-const recordings = "out/e2e-recordings"; // git-ignored; the tests delete what they record
+// To run test files at the same time, start Playwright for each with an E2E_PORT of its own.
+const port = Number(process.env.E2E_PORT ?? 8074);
+const own = process.env.E2E_PORT ? `-${port}` : "";
+const recordings = `out/e2e-recordings${own}`; // git-ignored; the tests delete what they record
 
 // Settings of their own, and orbit data that is new enough for radiokit not to download any.
-const home = fileURLToPath(new URL("../out/e2e-home", import.meta.url));
+const home = fileURLToPath(new URL(`../out/e2e-home${own}`, import.meta.url));
 const now = new Date().toISOString();
 const orbit = [
   "OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE," +
@@ -23,7 +25,7 @@ writeFileSync(
 
 export default defineConfig({
   testDir: "e2e",
-  outputDir: "../out/playwright",
+  outputDir: `../out/playwright${own}`,
   workers: 1, // the tests share one radio
   forbidOnly: !!process.env.CI,
   use: {

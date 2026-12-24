@@ -113,6 +113,12 @@ class Decoder(ABC):
         """End of stream: return any detection still being assembled."""
         return []
 
+    def skip(self, samples: int) -> None:  # noqa: B027 - optional hook
+        """This many samples were lost before the next block.
+
+        Decoders that override this forget what they had received of a message, and keep time.
+        """
+
     def reset(self) -> None:  # noqa: B027 - optional hook
         """Forget all state (start of a new, unrelated stream)."""
 
@@ -166,6 +172,7 @@ def _load_entry_points() -> None:
 
 def available_decoders() -> dict[str, type[Decoder]]:
     """All registered decoders: built-ins plus entry-point plugins."""
+    import radiokit.decoders.adsb
     import radiokit.decoders.ook
     import radiokit.decoders.sstv  # noqa: F401 - registers the built-in decoders
 

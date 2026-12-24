@@ -19,13 +19,18 @@ import time
 from collections import deque
 from collections.abc import Callable, Generator
 from concurrent.futures import Future
+from dataclasses import replace
 from typing import Any, Literal, Protocol
 
 import numpy as np
 
+from radiokit.adsb.demod import FREQ_HZ as ADSB_HZ
+from radiokit.adsb.demod import SAMPLE_RATE as ADSB_RATE
 from radiokit.device import TUNER_FREQ_RANGE, LibrtlsdrUnavailableError
 from radiokit.dsp.types import ComplexArray
+from radiokit.server.aircraft import AircraftService, Tracking, is_adsb
 from radiokit.server.config import (
+    ADSB_GAIN_DB,
     BLOCK_S,
     SourceConfig,
     SourceKind,
@@ -120,6 +125,7 @@ class Engine:
         receiver: Initial receiver settings.
         library: The recordings folder.
         sstv: Decodes pictures from the same blocks, if given.
+        aircraft: Decodes ADS-B from the same blocks, if given.
     """
 
     def __init__(
@@ -130,10 +136,12 @@ class Engine:
         receiver: ReceiverSettings | None = None,
         library: RecordingLibrary | None = None,
         sstv: SstvService | None = None,
+        aircraft: AircraftService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
         self.sstv = sstv
+        self.aircraft = aircraft
         self._factory = source_factory
         self._commands: queue.Queue[tuple[Callable[[], None], Future[None]]] = queue.Queue(
             _MAX_COMMANDS
@@ -166,6 +174,8 @@ class Engine:
         self._recordings_rev = 0  # tells browsers when to fetch the list again
         # The recording of a pass, the settings it was made with, and those from before it.
         self._pass: tuple[Recording | None, SourceConfig, _Before] | None = None
+        # While tracking aircraft, also while a pass interrupts it: what to go back to.
+        self._tracking: _Before | None = None
         # What to go back to after playing a recording.
         self._live = (self._config, self._receiver.settings)
 
@@ -176,6 +186,8 @@ class Engine:
         self._audio.start()
         if self.sstv is not None:
             self.sstv.launch()
+        if self.aircraft is not None:
+            self.aircraft.launch()
         self._thread.start()
 
     def close(self, timeout: float = 8.0) -> None:
@@ -195,6 +207,8 @@ class Engine:
         self._spectrum.stop()
         if self.sstv is not None:
             self.sstv.close()
+        if self.aircraft is not None:
+            self.aircraft.close()
 
     # -- commands (any thread) -----------------------------------------------------------------
     def _submit(self, fn: Callable[[], None]) -> Future[None]:
@@ -269,6 +283,17 @@ class Engine:
         """End the recording of :meth:`begin_pass` and go back to what was received before."""
         return self._submit(self._end_pass)
 
+    def start_tracking(self) -> Future[None]:
+        """Tune to 1090 MHz to track aircraft, until :meth:`stop_tracking`.
+
+        Uses the source that is chosen. Refused during a recording, or the playback of one.
+        """
+        return self._submit(self._start_tracking)
+
+    def stop_tracking(self) -> Future[None]:
+        """Go back to what was received before :meth:`start_tracking`."""
+        return self._submit(self._stop_tracking)
+
     @property
     def receiving(self) -> SourceKind | None:
         """What kind of source is running."""
@@ -330,8 +355,7 @@ class Engine:
             if isinstance(source, FileSource):
                 self._stream = None  # paused at the end
                 self._end_recording()
-                if self.sstv is not None:
-                    self.sstv.end()
+                self._announce_end()
                 self._publish_state()
                 return
             # A dongle whose USB read ends without an error was unplugged; live sources never
@@ -356,6 +380,8 @@ class Engine:
         self._audio.offer(block)
         if self.sstv is not None:
             self.sstv.offer(block)
+        if self.aircraft is not None:
+            self.aircraft.offer(block)
         self._spectrum.offer(block)
         now = time.monotonic()
         if now >= self._next_stats:
@@ -370,6 +396,12 @@ class Engine:
 
     def _start(self, config: SourceConfig, receiver: ReceiverSettings | None) -> None:
         self._check_unlocked("The radio")
+        if config.kind == "recording":
+            self._abandon_tracking()  # "Back to the dongle" then leads to what was there before
+        elif config.kind != self._config.kind or not is_adsb(
+            config.center_freq, config.sample_rate
+        ):
+            self._tracking = None
         self._open(config, receiver)
 
     def _find_recording(
@@ -451,7 +483,10 @@ class Engine:
         return block_size_for(rate)
 
     def _announce_origin(self, source: SampleSource) -> None:
-        """Tell the SSTV decoder that an unrelated stream begins, and when it was received."""
+        """Tell the decoders that an unrelated stream begins, and when it was received."""
+        if self.aircraft is not None:
+            adsb = is_adsb(source.center_freq, source.sample_rate)
+            self.aircraft.begin(self._config.kind, adsb)
         if self.sstv is None:
             return
         name: str = self._config.kind
@@ -461,6 +496,13 @@ class Engine:
             started = self.library.started(name) + dt.timedelta(seconds=source.position_s)
         index = source.stats.samples_delivered + source.stats.dropped_samples
         self.sstv.begin(StreamOrigin(name, index, started))
+
+    def _announce_end(self) -> None:
+        """Tell the decoders that nothing more follows."""
+        if self.sstv is not None:
+            self.sstv.end()
+        if self.aircraft is not None:
+            self.aircraft.end()
 
     def _begin_stream(self, source: SampleSource) -> None:
         self._stream = source.stream(self._block_size)
@@ -475,6 +517,7 @@ class Engine:
         self._release()
         self._bias_tee = False
         self._error = None
+        self._abandon_tracking()
         self._publish_state()
 
     @staticmethod
@@ -514,6 +557,8 @@ class Engine:
 
         self._adjust(move)
         self._config = self._config.model_copy(update={"center_freq": center_freq})
+        if not is_adsb(center_freq, self._config.sample_rate):
+            self._tracking = None
 
     def _set_receiver(self, settings: ReceiverSettings) -> None:
         config = self._config
@@ -637,7 +682,69 @@ class Engine:
         # Leave the radio alone if someone has used it for something else meanwhile.
         if self._source is not None and self._config == config and self._recording is None:
             self._restore(before)
+        elif not self._receives_adsb:
+            self._tracking = None
         self._publish_state()
+
+    @property
+    def _receives_adsb(self) -> bool:
+        return self._stream is not None and is_adsb(
+            self._config.center_freq, self._config.sample_rate
+        )
+
+    def _start_tracking(self) -> None:
+        if self.aircraft is None:
+            raise EngineError("invalid", "Tracking aircraft is not available.")
+        if self._recording is not None:
+            message = "A recording is running. Stop it first: tracking aircraft retunes the radio."
+            if self._pass is not None:
+                message = "A space station pass is being recorded. Start tracking when it is over."
+            raise EngineError("locked", message)
+        if self._source is not None and self._config.kind == "recording":
+            raise EngineError(
+                "invalid", "A recording is being played. Go back to the radio to track aircraft."
+            )
+        if self._tracking is not None or self._receives_adsb:
+            return
+        running = self._source is not None
+        before = (self._config, self._receiver.settings, running)
+        config = self._live[0] if self._config.kind == "recording" else self._config
+        config = config.model_copy(
+            update={
+                "center_freq": ADSB_HZ,
+                "sample_rate": ADSB_RATE,
+                "gain": ADSB_GAIN_DB,
+                "direct_sampling": 0,
+            }
+        )
+        self._tracking = before
+        # There is nothing to listen to, but without a receiver on this frequency the old one
+        # would stay, and the hardware would be moved to where that is.
+        self._open(config, ReceiverSettings(freq=ADSB_HZ, mode="am"))
+
+    def _stop_tracking(self) -> None:
+        if self._tracking is None:
+            return
+        before = self._tracking
+        if self._pass is not None:  # the pass goes on, and then the radio goes back
+            recording, config, _ = self._pass
+            self._pass = (recording, config, before)
+            self._tracking = None
+        else:
+            self._check_unlocked("The radio")
+            self._tracking = None
+            self._restore(before)
+        self._publish_state()
+
+    def _abandon_tracking(self) -> None:
+        """The radio stops or is wanted elsewhere: put the old settings back, without using them."""
+        if self._tracking is not None:
+            (self._config, self._receiver.settings, _), self._tracking = self._tracking, None
+
+    def _tracking_status(self) -> Tracking:
+        if self._receives_adsb:
+            return "playback" if self._config.kind == "recording" else "live"
+        return "stopped" if self._tracking is None else "paused"
 
     def _restore(self, before: _Before) -> None:
         config, receiver, running = before
@@ -699,12 +806,13 @@ class Engine:
         self._release()
         self._bias_tee = False
         self._error = error
+        self._abandon_tracking()
         self._publish_state()
 
     def _release(self) -> None:
         """Close stream and source. Never raises."""
-        if self._source is not None and self.sstv is not None:
-            self.sstv.end()
+        if self._source is not None:
+            self._announce_end()
         stream, self._stream = self._stream, None
         source, self._source = self._source, None
         for closeable in (stream, source):
@@ -721,6 +829,9 @@ class Engine:
 
     def _make_audio(self, block: IqBlock) -> None:  # audio thread
         chunk = self._receiver.process(block)
+        if self._tracking is not None and is_adsb(block.center_freq, block.sample_rate):
+            # Nobody chose to listen to this, and it is only noise.
+            chunk = replace(chunk, samples=np.zeros_like(chunk.samples))
         if chunk.samples.size:
             recording = self._recording
             if recording is not None:
@@ -745,6 +856,8 @@ class Engine:
 
     def _publish_state(self) -> None:
         source, recording = self._source, self._recording
+        if self.aircraft is not None:
+            self.aircraft.set_status(self._tracking_status(), self._tracking is not None)
         self._listener.on_state(
             {
                 "type": "state",

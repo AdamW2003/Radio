@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import AircraftTab from "./components/AircraftTab.svelte";
   import Gallery from "./components/Gallery.svelte";
   import Help from "./components/Help.svelte";
   import Notices from "./components/Notices.svelte";
@@ -10,6 +11,7 @@
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
+  import { highlight } from "./lib/highlight.svelte";
   import { radio } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
@@ -17,6 +19,7 @@
   let help = $state<Help>();
   let recordings = $state<Recordings>();
   let gallery = $state<Gallery>();
+  let aircraft = $state<AircraftTab>();
 
   onMount(() => {
     radio.connect();
@@ -41,24 +44,39 @@
     if (e.ctrlKey || e.metaKey || e.altKey || target.closest("input, select, textarea, audio")) {
       return;
     }
-    const action = {
+    const common = {
+      " ": () => void (radio.audio === "off" ? radio.play() : radio.silence()),
+      m: () => radio.toggleMute(),
+      r: () => void radio.toggleRecording(),
+      "?": () => help?.open(),
+    };
+    const receiver = {
       ArrowLeft: () => (e.shiftKey ? panel?.pan(-0.1) : topBar?.step(-1)),
       ArrowRight: () => (e.shiftKey ? panel?.pan(0.1) : topBar?.step(1)),
       ArrowUp: () => radio.setVolume(radio.prefs.volume + 0.05),
       ArrowDown: () => radio.setVolume(radio.prefs.volume - 0.05),
-      " ": () => void (radio.audio === "off" ? radio.play() : radio.silence()),
-      m: () => radio.toggleMute(),
       "+": () => panel?.zoom(0.6),
       "=": () => panel?.zoom(0.6),
       "-": () => panel?.zoom(1 / 0.6),
       "0": () => panel?.showAll(),
       a: () => (radio.prefs.autoRange = !radio.prefs.autoRange),
       f: () => topBar?.focusFrequency(),
-      r: () => void radio.toggleRecording(),
       p: () => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen),
       s: toggleRadio,
-      "?": () => help?.open(),
-    }[e.key];
+    };
+    const map = {
+      "+": () => aircraft?.zoom(1.6),
+      "=": () => aircraft?.zoom(1.6),
+      "-": () => aircraft?.zoom(1 / 1.6),
+      "0": () => aircraft?.reset(),
+      Escape: () => highlight.clear(),
+    };
+    // Only what can be seen reacts.
+    const keys: Record<string, () => void> = {
+      ...common,
+      ...(radio.prefs.tab === "receiver" ? receiver : map),
+    };
+    const action = keys[e.key];
     if (action) {
       e.preventDefault();
       action();
@@ -70,16 +88,30 @@
 
 <div class="app">
   <TopBar bind:this={topBar} onhelp={() => help?.open()} onrecordings={() => recordings?.open()} />
-  <main>
-    <Notices />
-    <RecordingBar />
-    <PlaybackBar />
-    <div class="middle">
-      <div class="column"><WaterfallPanel bind:this={panel} /></div>
-      {#if radio.prefs.sstvOpen}<SstvPanel ongallery={() => gallery?.open()} />{/if}
-    </div>
-  </main>
-  <Sidebar />
+  <Notices />
+  <RecordingBar />
+  <PlaybackBar />
+  <!-- Hidden, not removed: the waterfall goes on collecting rows. -->
+  <div
+    class="receiver"
+    role="tabpanel"
+    id="view-receiver"
+    aria-labelledby="tab-receiver"
+    hidden={radio.prefs.tab !== "receiver"}
+  >
+    <div class="column"><WaterfallPanel bind:this={panel} /></div>
+    {#if radio.prefs.sstvOpen}<SstvPanel ongallery={() => gallery?.open()} />{/if}
+    <Sidebar />
+  </div>
+  <div
+    class="aircraft"
+    role="tabpanel"
+    id="view-aircraft"
+    aria-labelledby="tab-aircraft"
+    hidden={radio.prefs.tab !== "aircraft"}
+  >
+    {#if radio.prefs.tab === "aircraft"}<AircraftTab bind:this={aircraft} />{/if}
+  </div>
 </div>
 <Help bind:this={help} />
 <Recordings bind:this={recordings} onpictures={() => gallery?.open()} />
@@ -87,28 +119,26 @@
 
 <style>
   .app {
-    display: grid;
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 264px;
-    grid-template-areas: "top top" "main side";
+    display: flex;
+    flex-direction: column;
     height: 100vh;
   }
 
-  main {
-    grid-area: main;
-  }
-
-  main,
+  .receiver,
+  .aircraft,
   .column {
     display: flex;
     flex: 1;
-    flex-direction: column;
     min-width: 0;
     min-height: 0;
   }
 
-  .middle {
-    display: flex;
-    flex: 1;
-    min-height: 0;
+  .aircraft,
+  .column {
+    flex-direction: column;
+  }
+
+  [hidden] {
+    display: none;
   }
 </style>

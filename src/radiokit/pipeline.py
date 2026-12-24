@@ -183,6 +183,9 @@ class DecoderSink(Sink[ComplexArray]):
     def write(self, block: ComplexArray) -> None:
         self._emit(self.decoder.process(block))
 
+    def on_dropped(self, sample_index: int, dropped_samples: int) -> None:
+        self.decoder.skip(dropped_samples)
+
     def close(self) -> None:
         if self._is_open:
             self._emit(self.decoder.flush())

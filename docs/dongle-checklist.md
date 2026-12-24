@@ -153,7 +153,23 @@ Without an event, SSTV can still be tried with real radio hardware: play
 `data/samples/sstv_robot36_wikipedia.wav` into a licensed amateur's or PMR radio's microphone where that is
 allowed, tune the panel to its frequency, and look for the picture. Transmitting may need a license.
 
-## 8. When everything is ticked
+## 8. Aircraft
+
+Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee isn't needed.
+
+- [ ] **Command line:** `uv run radio decode adsb --preset adsb_1090 -t 30s` lists messages with callsigns and positions.
+- [ ] **Tab:** *Aircraft → Start tracking* shows aircraft within a minute. *Dropped samples* (Receiver tab) stays at 0.
+- [ ] **Positions are right (person):** compare a few with a public flight tracking site, by callsign. They should agree within
+  a few kilometers, as those sites lag behind. The symbols point where the aircraft are going.
+- [ ] **Location (person):** with it entered, an aircraft you can see from the window is in the right direction and at a
+  plausible distance.
+- [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **Airband (person):** *Listen to airband*, then your local tower or approach frequency: voices are understandable.
+- [ ] **Range:** note the farthest distance, and try *Gain* one or two steps lower: near an airport or a mast, less may receive more.
+- [ ] **Half an hour:** tracking goes on, the list doesn't keep old aircraft, and the page stays fast.
+- [ ] **Unplugged while tracking:** the tab says so, and *Start tracking* works again after plugging in.
+
+## 9. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).

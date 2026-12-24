@@ -27,6 +27,7 @@ from radiokit.server.receiver import ReceiverSettings, place_center
 from radiokit.sources.base import SampleSource
 
 __all__ = [
+    "ADSB_GAIN_DB",
     "BLOCK_S",
     "FFT_SIZES",
     "ISS_SSTV_HZ",
@@ -54,6 +55,9 @@ SAMPLE_RATES = (250e3, 1.024e6, 1.4e6, 1.8e6, 2.048e6, 2.4e6, 2.8e6, 3.2e6)
 FFT_SIZES = (512, 1024, 2048, 4096, 8192, 16384)
 MIN_ROWS_PER_S = 5.0
 MAX_ROWS_PER_S = 100.0
+
+#: Gain for tracking aircraft: all the tuner has, as in the ``adsb_1090`` preset.
+ADSB_GAIN_DB = 49.6
 
 #: Downlink used by the ISS for SSTV.
 ISS_SSTV_HZ = 145.8e6

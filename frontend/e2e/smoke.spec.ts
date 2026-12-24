@@ -398,7 +398,8 @@ test("draws an SSTV picture while it is being received", async ({ page }) => {
 });
 
 test("finds a picture in a recording and shows it in the gallery", async ({ page }) => {
-  const folder = "../out/e2e-recordings";
+  const own = process.env.E2E_PORT ? `-${process.env.E2E_PORT}` : "";
+  const folder = `../out/e2e-recordings${own}`;
   await page.evaluate(async () => {
     const { pictures } = await (await fetch("/api/sstv")).json();
     for (const { id } of pictures) await fetch(`/api/sstv/pictures/${id}`, { method: "DELETE" });
