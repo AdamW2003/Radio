@@ -17,6 +17,7 @@
   const TABS: { id: Tab; label: string }[] = [
     { id: "receiver", label: "Receiver" },
     { id: "aircraft", label: "Aircraft" },
+    { id: "ships", label: "Ships" },
     { id: "scanner", label: "Scanner" },
   ];
 
@@ -373,7 +374,11 @@
     }
 
     .tabs button {
-      padding: 0 7px;
+      padding: 0 5px;
+    }
+
+    .volume {
+      width: 80px;
     }
 
     form,

@@ -27,6 +27,7 @@ import {
   type ScanChannel,
   type ScanRange,
   type ScanState,
+  type ShipState,
   type SourceConfig,
   type SpectrumSettings,
   type SstvSettings,
@@ -56,7 +57,7 @@ export interface DisplayPrefs {
   scanThreshold: number | null;
 }
 
-export const TABS = ["receiver", "aircraft", "scanner"] as const;
+export const TABS = ["receiver", "aircraft", "ships", "scanner"] as const;
 export type Tab = (typeof TABS)[number];
 export type RecordChoice = "both" | "iq" | "audio";
 
@@ -167,6 +168,7 @@ class Radio {
   sstv = $state.raw<SstvState | null>(null);
   passes = $state.raw<PassState | null>(null);
   aircraft = $state.raw<AircraftState | null>(null);
+  ships = $state.raw<ShipState | null>(null);
   scan = $state.raw<ScanState | null>(null);
   /** Channels that the scanner doesn't show, by frequency. Forgotten when the page is closed. */
   ignored = $state.raw<readonly number[]>([]);
@@ -230,6 +232,8 @@ class Radio {
           this.passes = m;
         } else if (m.type === "aircraft") {
           this.aircraft = m;
+        } else if (m.type === "ships") {
+          this.ships = m;
         } else if (m.type === "scan") {
           this.scan = m;
         } else if (m.type === "meter") {
@@ -333,9 +337,17 @@ class Radio {
     return this.send({ cmd: "update_orbit" });
   }
 
-  /** Start tracking aircraft, which retunes the radio, or go back to what it received before. */
-  setTracking(on: boolean): Promise<boolean> {
-    return this.send({ cmd: "track", on });
+  /** Start tracking, which retunes the radio, or go back to what it received before. */
+  setTracking(what: "aircraft" | "ships", on: boolean): Promise<boolean> {
+    return this.send({ cmd: "track", on, what });
+  }
+
+  /** What else that the radio was asked to do ends if it is asked for `next`. */
+  endedBy(next: "aircraft" | "ships" | "scanning"): string {
+    if (next !== "aircraft" && this.aircraft?.started_here) return " and ends aircraft tracking";
+    if (next !== "ships" && this.ships?.started_here) return " and ends ship tracking";
+    if (next === "ships" && this.scan && this.scan.status !== "stopped") return " and ends scanning";
+    return "";
   }
 
   /** The preset for aircraft voice, unless the user has replaced it with something unusable. */

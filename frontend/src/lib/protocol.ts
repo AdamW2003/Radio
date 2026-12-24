@@ -195,17 +195,73 @@ export interface Aircraft {
   trail: [number, number][];
 }
 
-export interface AircraftState {
-  type: "aircraft";
+/** What tracking aircraft and tracking ships have in common. */
+export interface TrackingState {
   status: "live" | "paused" | "playback" | "stopped";
   /** By the command to track, which can therefore be undone. */
   started_here: boolean;
-  /** Where these aircraft were received. */
+  /** Where what is in the list was received. */
   source: SourceKind | null;
   messages: number;
   /** When the picture was right, in seconds since 1970. */
   time: number | null;
+}
+
+export interface AircraftState extends TrackingState {
+  type: "aircraft";
   aircraft: Aircraft[];
+}
+
+/**
+ * A ship or another sender of AIS messages. null means unknown. All of it is what the sender
+ * claims, and texts can contain anything.
+ */
+export interface Ship {
+  /** Nine digits. */
+  mmsi: string;
+  kind: "ship" | "base" | "aid" | "sar" | "beacon";
+  /** Class of its equipment. */
+  station: "A" | "B" | null;
+  name: string | null;
+  callsign: string | null;
+  imo: number | null;
+  /** In words, also of an aid to navigation. */
+  ship_type: string | null;
+  length_m: number | null;
+  beam_m: number | null;
+  draught_m: number | null;
+  destination: string | null;
+  /** UTC, e.g. "12-31 23:59" or a part of it. */
+  eta: string | null;
+  /** Only of an aid to navigation: it exists only as a message; it has drifted away. */
+  virtual: boolean | null;
+  off_position: boolean | null;
+  latitude: number | null;
+  longitude: number | null;
+  /** Over ground. */
+  speed_kn: number | null;
+  course: number | null;
+  /** Where the bow points. */
+  heading: number | null;
+  turning: "left" | "right" | null;
+  /** In words. */
+  status: string | null;
+  altitude_m: number | null;
+  signal_db: number;
+  messages: number;
+  seen_s: number;
+  position_s: number | null;
+  stale: boolean;
+  distance_km: number | null;
+  bearing_deg: number | null;
+  trail: [number, number][];
+}
+
+export interface ShipState extends TrackingState {
+  type: "ships";
+  /** How many messages of each type were received. */
+  types: Record<string, number>;
+  ships: Ship[];
 }
 
 export type ScanMode = "am" | "nbfm" | "wbfm";
@@ -404,6 +460,7 @@ export type ServerMessage =
   | SstvState
   | PassState
   | AircraftState
+  | ShipState
   | ScanState
   | Stats
   | Meter
@@ -421,7 +478,7 @@ export type Request =
   | { cmd: "record"; iq: boolean; audio: boolean }
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
-  | { cmd: "track"; on: boolean }
+  | { cmd: "track"; on: boolean; what: "aircraft" | "ships" }
   | { cmd: "scan"; on: true; band: string | ScanRange; threshold_db: number }
   | { cmd: "scan"; on: false }
   | { cmd: "scan_clear" }

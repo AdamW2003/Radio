@@ -169,7 +169,26 @@ Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee 
 - [ ] **Half an hour:** tracking goes on, the list doesn't keep old aircraft, and the page stays fast.
 - [ ] **Unplugged while tracking:** the tab says so, and *Start tracking* works again after plugging in.
 
-## 9. Scanner
+## 9. Ships
+
+Set each leg to about 44 cm, antenna upright, as high as possible, with a view of the water. The bias tee isn't needed. Without water
+within about 40 km, hearing nothing proves nothing: come back to this near a coast, a port or a busy river.
+
+- [ ] **Command line:** `uv run radio decode ais -t 5m` lists messages with plausible positions, from both channels (see `channel` with `--json`).
+- [ ] **Another program:** record IQ at 162 MHz and 288 kS/s, and decode it with radiokit (`--file REC --nmea`) and another AIS decoder: the
+  sentences are the same, and neither has many that the other lacks.
+- [ ] **Tab:** *Ships → Start tracking ships* shows ships within a few minutes. *Dropped samples* (Receiver tab) stays at 0.
+- [ ] **Positions are right (person):** compare a few with what you can see, or with a public ship tracking site, by name.
+- [ ] **Names (person):** within 10 minutes most ships near you have one. They are spelled as on such a site.
+- [ ] **Anchored ships** stay in the list between their reports, which are 3 minutes apart, and don't fade.
+- [ ] **Frequency error:** `offset_hz` with `--json` stays within ±2000 for most ships. If all are off by the same amount, enter a *Correction*.
+- [ ] **Gain:** try one or two steps more and less than 40 dB, for a few minutes each, and compare the number of messages. If another gain is
+  clearly better, change `AIS_GAIN_DB` in `src/radiokit/server/config.py` and the preset `ais`.
+- [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before, and it is heard again.
+- [ ] **An hour:** tracking goes on, ships that have left disappear, and the page stays fast.
+- [ ] **Unplugged while tracking:** the tab says so, and *Start tracking ships* works again after plugging in.
+
+## 10. Scanner
 
 The bias tee isn't needed. Set the legs for the band: about 71 cm for FM broadcast, 57 cm for the airband, 16 cm for PMR446.
 
@@ -189,7 +208,7 @@ The bias tee isn't needed. Set the legs for the band: about 71 cm for FM broadca
 
 If signals appear on several frequencies at once or in the wrong slice, look at `SETTLE_S` in `src/radiokit/server/scanplan.py`.
 
-## 10. When everything is ticked
+## 11. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).

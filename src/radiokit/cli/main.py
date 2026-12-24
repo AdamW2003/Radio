@@ -716,8 +716,11 @@ def decoders() -> None:
     console.print(table)
 
 
-def _show_detection(d: "Detection", json_out: bool) -> None:
-    if json_out:
+def _show_detection(d: "Detection", json_out: bool, nmea: bool = False) -> None:
+    if nmea:
+        for sentence in d.fields.get("nmea", ()):
+            print(sentence, flush=True)
+    elif json_out:
         print(json.dumps(d.to_dict()), flush=True)
     else:
         console.print(f"[bold]{d.time_s:9.4f}s[/] {d.summary}", soft_wrap=True, highlight=False)
@@ -772,6 +775,9 @@ def decode(
         typer.Option("--option", "-O", help="Decoder option key=value (repeatable)."),
     ] = None,
     json_out: Annotated[bool, typer.Option("--json", help="One JSON object per line.")] = False,
+    nmea: Annotated[
+        bool, typer.Option("--nmea", help="AIVDM sentences for other programs (ais only).")
+    ] = False,
     ppm: PpmOpt = None,
     bias_tee: BiasOpt = None,
     lo_offset: LoOffsetOpt = None,
@@ -788,6 +794,10 @@ def decode(
         cls = get_decoder(decoder)
     except KeyError as exc:
         fail(str(exc).strip('"'))
+    if nmea and json_out:
+        fail("choose either --json or --nmea")
+    if nmea and not cls.nmea:
+        fail(f"decoder {decoder!r} has no sentences for --nmea")
     options: dict[str, object] = {}
     source: SampleSource
     if file is not None and file.suffix.lower() == ".wav":
@@ -806,6 +816,8 @@ def decode(
         source = live_source(rs, simulate, realtime=True)
     if p is not None and p.decoder in (None, decoder):
         options.update(p.decoder_options)
+    if source.center_freq and "center_freq" in cls.option_help():
+        options["center_freq"] = source.center_freq
     options.update(_parse_options(option))
     try:
         dec = cls(source.sample_rate, **options)
@@ -815,9 +827,10 @@ def decode(
         open_source_or_fail(source)
 
     def show(d: Detection) -> None:
-        _show_detection(d, json_out)
+        _show_detection(d, json_out, nmea)
 
-    if not json_out:
+    quiet = json_out or nmea
+    if not quiet:
         where = str(file) if file else format_freq(source.center_freq)
         console.print(f"Decoding [bold]{decoder}[/] from {where}  (Ctrl+C to stop)")
     sink = DecoderSink(dec, show)
@@ -825,7 +838,7 @@ def decode(
         res = run_pipeline(source, [sink], duration_s=duration_opt(duration), block_size=65_536)
     finally:
         source.close()
-    if not json_out:
+    if not quiet:
         console.print(
             f"{len(sink.detections)} detection(s) in "
             f"{format_duration(res.samples / source.sample_rate)} of signal"

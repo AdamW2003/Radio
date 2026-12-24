@@ -24,11 +24,11 @@
     ["S", "Start / stop the radio"],
     ["?", "Show this list"],
   ];
-  const AIRCRAFT_KEYS: [string, string][] = [
+  const MAP_KEYS: [string, string][] = [
     ["Scroll, + / −", "Zoom the map"],
     ["Drag, arrow keys", "Move the map (the keys, when it has the focus)"],
-    ["0", "Show all aircraft"],
-    ["Click", "Keep an aircraft highlighted; again to let go"],
+    ["0", "Show everything"],
+    ["Click", "Keep an aircraft or ship highlighted; again to let go"],
     ["Esc", "Let go of it"],
     ["Space, M, R, ?", "As in the Receiver tab"],
   ];
@@ -54,16 +54,21 @@
   <div class="columns">
     {@render list(KEYS)}
     <div>
-      <h3>Aircraft tab</h3>
-      {@render list(AIRCRAFT_KEYS)}
+      <h3>Aircraft and Ships tabs</h3>
+      {@render list(MAP_KEYS)}
       <p>
-        <b>Start tracking</b> tunes the radio to 1090 MHz, where aircraft send their position.
-        <b>Stop tracking</b> goes back to what you were receiving. Changing tabs doesn't change what the
-        radio does.
+        <b>Start tracking</b> tunes the radio to 1090 MHz, where aircraft send their position, or to 162
+        MHz for ships. <b>Stop tracking</b> goes back to what you were receiving. Changing tabs doesn't
+        change what the radio does.
       </p>
       <p>
-        Nothing there? Put the antenna near a window or outside, upright, with each leg about 6.9 cm
-        long. Not every aircraft sends its position.
+        Nothing there? Put the antenna near a window or outside, upright. For aircraft, each leg is about
+        6.9 cm long; for ships about 44 cm, as high as possible and with a view of the water. Ships at
+        anchor report only every 3 minutes.
+      </p>
+      <p>
+        <b>Not for navigation.</b> Not every aircraft sends its position, and many boats send nothing. What
+        is missing here may still be there.
       </p>
     </div>
     <div>
