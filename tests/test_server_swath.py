@@ -285,3 +285,12 @@ def test_clouds_alone_are_not_mistaken_for_coasts(coast: Any) -> None:
 def test_at_sea_nothing_can_be_compared(coast: Any) -> None:
     s = swath(when(-45, -120), 60)
     assert compare_with_coast(meteor_scene.render(s), s, coast) is None
+
+
+def test_leaving_out_what_is_far_away_changes_nothing() -> None:
+    lines, pixels = np.meshgrid(np.arange(-50, 850, 37.0), np.arange(-40, 1610, 97.0))
+    s = swath(0)
+    near = to_space(*s.ground(pixels, lines))
+    near = near[np.isfinite(near).all(axis=-1)]
+    for points in (near, -near, near[0], near[:0]):
+        np.testing.assert_array_equal(s.find(points), s._find(points))

@@ -269,6 +269,19 @@ class Swath:
 
         NaN if they aren't in it. This is :meth:`ground` the other way round.
         """
+        from scipy.spatial import cKDTree
+
+        # Most coasts of the world were never above the horizon: leave them out first.
+        path = self._states.place
+        horizon = float(np.sqrt(np.max(_dot(path, path)) - _B**2))
+        between = float(np.max(np.linalg.norm(np.diff(path, axis=0), axis=1)))
+        nearest = cKDTree(path).query(points, distance_upper_bound=horizon + between)[0]
+        far = np.asarray(nearest == np.inf)
+        x, line = np.full(far.shape, np.nan), np.full(far.shape, np.nan)
+        x[~far], line[~far] = self._find(points[~far])
+        return x, line
+
+    def _find(self, points: Floats) -> tuple[Floats, Floats]:
         line = np.full(points.shape[:-1], self.lines / 2)
         for _ in range(8):
             f = self._frames(line)
