@@ -841,6 +841,8 @@ class Engine:
         if self._task is not None:  # it is a property of the dongle, so it stays afterwards
             config, receiver, running = self._task.before
             self._task.before = (config.model_copy(update={"ppm": ppm}), receiver, running)
+        if self.echoes is not None:
+            self.echoes.recalibrate()
         self._publish_state()
 
     def _set_bias_tee(self, on: bool, confirmed: bool) -> None:
@@ -1029,11 +1031,13 @@ class Engine:
         self._check_center(
             config.model_copy(update={"direct_sampling": 0}), listening_center(target.freq)
         )
+        # (Going from one transmitter to another keeps the gain that was set meanwhile.)
+        gain = self._config.gain if self._doing("echoes") else config.gain
         config = config.model_copy(
             update={
                 "center_freq": listening_center(target.freq),
                 "sample_rate": LISTEN_RATE,
-                "gain": ECHO_GAIN_DB if config.gain == "auto" else config.gain,
+                "gain": ECHO_GAIN_DB if gain == "auto" else gain,
                 "direct_sampling": 0,
             }
         )

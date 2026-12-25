@@ -67,6 +67,17 @@ describe("rows of the spectrum", () => {
     expect(s.rows.length).toBeLessThan(70);
   });
 
+  it("begin again when the clock is set back", () => {
+    const s = new EchoSpectrum(100);
+    for (const t of [1000, 1001, 1002]) s.add(row(t, [0]));
+    s.add(row(400, [0]));
+    s.add(row(401, [0]));
+    expect(s.rows.map((r) => r.time)).toEqual([400, 401]);
+    // The same in what the server has from before.
+    s.addEarlier([row(999, [0]), row(1000, [0]), row(398, [0]), row(399, [0]), row(400, [0])]);
+    expect(s.rows.map((r) => r.time)).toEqual([398, 399, 400, 401]);
+  });
+
   it("are drawn with time to the right and high frequencies on top, and gaps stay clear", () => {
     const s = new EchoSpectrum(100);
     const table = Uint8Array.from({ length: 1024 }, (_, i) => (i % 4 === 3 ? 255 : i >> 2));

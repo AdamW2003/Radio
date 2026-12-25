@@ -147,12 +147,15 @@ def _transmitter(cmd: ListenForMeteors) -> Transmitter:
     if cmd.freq is not None:
         name = f"{cmd.freq / 1e6:.3f} MHz"
         return Transmitter(id="own", name=name, freq=cmd.freq, kind=cmd.kind)
+    problem = "There is no such transmitter."
     try:
-        return load_transmitters()[cmd.transmitter or ""]
-    except KeyError:
-        raise EngineError("invalid", "There is no such transmitter.") from None
-    except ValueError as exc:
-        raise EngineError("invalid", str(exc)) from exc
+        known = load_transmitters()
+    except ValueError as exc:  # a mistake in the user's own list doesn't matter for the others
+        problem = str(exc)
+        known = load_transmitters(own=False)
+    if cmd.transmitter not in known:
+        raise EngineError("invalid", problem)
+    return known[cmd.transmitter]
 
 
 def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:

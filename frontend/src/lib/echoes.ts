@@ -112,6 +112,9 @@ export function quietChannels(scan: ScanState | null, count = 5): number[] {
   return chosen.sort((a, b) => a - b);
 }
 
+/** A row that is so much older than the one before it, in seconds, means that the clock was set back. */
+const SET_BACK_S = 5;
+
 /** The last minutes of the spectrum, for drawing. Rows are kept in order of time. */
 export class EchoSpectrum {
   rows: EchoRow[] = [];
@@ -119,7 +122,11 @@ export class EchoSpectrum {
   constructor(private readonly seconds: number) {}
 
   add(row: EchoRow): void {
-    const last = this.rows.at(-1);
+    let last = this.rows.at(-1);
+    if (last && row.time < last.time - SET_BACK_S) {
+      this.rows = [];
+      last = undefined;
+    }
     if (last && row.time <= last.time) return; // already here from catching up
     if (last && row.bins.length !== last.bins.length) this.rows = [];
     this.rows.push(row);
@@ -132,7 +139,9 @@ export class EchoSpectrum {
   /** Put rows from before in front of those that came in meanwhile. */
   addEarlier(rows: EchoRow[]): void {
     const first = this.rows[0];
-    this.rows = [...rows.filter((r) => !first || r.time < first.time), ...this.rows];
+    const setBack = rows.findLastIndex((r, i) => i > 0 && r.time < rows[i - 1]!.time - SET_BACK_S);
+    const usable = rows.slice(Math.max(0, setBack));
+    this.rows = [...usable.filter((r) => !first || r.time < first.time), ...this.rows];
   }
 
   /**

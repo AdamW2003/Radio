@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import time
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 from rich.console import Console
@@ -105,9 +105,13 @@ class EchoPrinter(Sink[ComplexArray]):
         self._judge = Judge(transmitter.freq, transmitter.kind)
         self._clock: StreamClock | None = StreamClock()
         self._started = 0.0
+        #: Where samples are missing in a recording, and how many.
+        self._gaps: deque[tuple[int, int]] = deque()
+        self._position = 0
         if isinstance(source, FileSource):
             self._clock = None
             self._started = _started(source)
+            self._gaps.extend(_gaps(source))
         self._warned = False
         self._counts: Counter[EchoKind] = Counter()
         #: Also gets the narrow band.
@@ -118,6 +122,18 @@ class EchoPrinter(Sink[ComplexArray]):
             self.on_narrow.write(narrow)
 
     def write(self, block: ComplexArray) -> None:
+        while self._gaps and self._gaps[0][0] < self._position + block.size:
+            at, lost = self._gaps.popleft()
+            before = max(0, at - self._position)
+            if before:
+                self._listen(block[:before])
+            self.on_dropped(at, lost)
+            self._position += before
+            block = block[before:]
+        self._listen(block)
+        self._position += block.size
+
+    def _listen(self, block: ComplexArray) -> None:
         echoes = self._listener.process(block)
         if self._clock is not None:
             self._clock.arrived(self._listener.received_s, time.time())
@@ -204,6 +220,16 @@ def stored_place() -> tuple[float, float] | None:
     except (OSError, ValueError):
         return None
     return (location.latitude, location.longitude) if location else None
+
+
+def _gaps(source: FileSource) -> list[tuple[int, int]]:
+    """Where samples were lost while recording, as our recorder notes it."""
+    found = []
+    for note in source.recording.annotations:
+        lost = note.get("radiokit:dropped_samples")
+        if lost:
+            found.append((int(note.get("core:sample_start", 0)), int(lost)))
+    return sorted(found)
 
 
 def _started(source: FileSource) -> float:

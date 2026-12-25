@@ -7,6 +7,7 @@ import datetime as dt
 import io
 import json
 import re
+import sqlite3
 import threading
 import urllib.request
 import wave
@@ -20,11 +21,13 @@ import pytest
 pytest.importorskip("fastapi", reason="needs the 'ui' extra")
 
 from radiokit.meteors.channel import LISTEN_RATE, listening_center
-from radiokit.meteors.history import history_path
+from radiokit.meteors.classify import Judge
+from radiokit.meteors.echo import Echo
+from radiokit.meteors.history import Entry, History, history_path
 from radiokit.meteors.simulation import EchoTraffic, SimulatedEcho
-from radiokit.meteors.transmitters import Transmitter, load_transmitters
+from radiokit.meteors.transmitters import Transmitter, load_transmitters, user_transmitters_path
 from radiokit.server.config import Location, SourceConfig, build_source
-from radiokit.server.echoclips import ClipSettings
+from radiokit.server.echoclips import ClipSettings, EchoClips
 from radiokit.server.echoes import ECHO_GAIN_DB, ECHO_ROW_HEADER, EchoService
 from radiokit.server.engine import Engine, EngineError, PassTarget
 from radiokit.server.orbit import Observer, Orbit, Predictor
@@ -255,6 +258,51 @@ def test_a_sleeping_computer_did_not_listen(bench: Bench) -> None:
     assert bench.state["echoes"][0]["time"] == pytest.approx(bench.now - 18, abs=0.2)
 
 
+def test_listening_is_recorded_although_the_file_was_locked_at_first(bench: Bench) -> None:
+    bench.begin()
+    bench.send(1)
+    lock = sqlite3.connect(history_path(), isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")
+    bench.send(5)  # the noise becomes known, and that can't be written
+    assert "locked" in bench.state["history_problem"]
+    lock.execute("ROLLBACK")
+    lock.close()
+    bench.send(24)
+    assert bench.state["history_problem"] is None
+    bench.service.set_status("stopped")
+    bench.settle()
+    history = bench.service.history("rtlsdr", GRAVES.freq, 1)
+    assert sum(p[1] for p in history["pieces"]) == pytest.approx(26, abs=3)
+
+
+def test_the_last_hour_counts_more_than_what_is_listed(bench: Bench) -> None:
+    store = History(history_path())
+    one = Echo(0, 0.4, 20, shift_hz=0)
+    verdict = Judge(GRAVES.freq).judge(one)
+    store.add_many(GRAVES.freq, [Entry.of(one, verdict, T0 - 3000 + 10 * k) for k in range(300)])
+    store.close()
+    bench.begin()
+    bench.send(1)
+    assert len(bench.state["echoes"]) == 150
+    assert bench.state["last_hour"]["probable"] == 300
+
+
+def test_what_simulated_echoes_taught_does_not_count_for_real_ones(bench: Bench) -> None:
+    trails = tuple(SimulatedEcho("short", 5.0 + 2 * k, 0.4, 24.0, 5.0) for k in range(9))
+    bench.begin(source="simulated")
+    bench.send(25, trails)
+    assert bench.state["usual_shift_hz"] == pytest.approx(5, abs=5)
+    bench.begin(source="rtlsdr")  # a dongle that is 2 ppm off
+    off = SimulatedEcho("short", 6.0, 0.4, 24.0, 290.0)
+    bench.send(10, (off,))
+    assert [e["type"] for e in bench.state["echoes"]] == ["short"]
+    # The same after another correction.
+    bench.send(25, trails)
+    bench.service.recalibrate()
+    bench.send(10, (off,))
+    assert bench.state["echoes"][-1]["type"] == "short"
+
+
 def test_transmitters_are_kept_apart(bench: Bench) -> None:
     bench.begin()
     bench.send(12, (SHORT,))
@@ -387,9 +435,13 @@ def test_listening_takes_the_radio_and_gives_it_back(radio: Radio) -> None:
 
 def test_another_transmitter_keeps_the_way_back(radio: Radio) -> None:
     radio.engine.start_echoes(GRAVES).result(5)
+    # As if the user had set another gain meanwhile, which needs a dongle.
+    config = radio.engine._config.model_copy(update={"gain": 25.4})
+    radio.engine._submit(lambda: setattr(radio.engine, "_config", config)).result(5)
     own = Transmitter(id="own", name="76.500 MHz", freq=76.5e6, kind="fm")
     radio.engine.start_echoes(own).result(5)
     assert radio.tuned[1] == listening_center(own.freq)
+    assert radio.out.states[-1]["source"]["gain"] == 25.4
     assert radio.out.states[-1]["receiver"]["mode"] == "wbfm"
     radio.engine.stop_echoes().result(5)
     assert radio.tuned == BEFORE
@@ -476,6 +528,17 @@ def test_showers_for_a_place_and_without_one(port: int) -> None:
     assert geminids["best"][0] < geminids["best"][1]
 
 
+def test_a_mistake_in_the_users_list_does_not_matter_for_the_others(port: int) -> None:
+    path = user_transmitters_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[mine]\nfreq = nonsense\n")
+    with ws(port) as conn:
+        assert request(conn, cmd="echoes", on=True, transmitter="graves")["ok"]
+        reply = request(conn, cmd="echoes", on=True, transmitter="mine")
+        assert "meteors.toml" in reply["error"]["message"]
+        assert request(conn, cmd="echoes", on=False)["ok"]
+
+
 def test_transmitters_are_ranked_only_with_a_location(port: int) -> None:
     listed = fetch(port, "transmitters")
     assert listed["problem"] is None
@@ -556,6 +619,20 @@ def test_clips_of_probable_meteors_are_saved_up_to_the_limit(clips: tuple[Bench,
     assert len(list(folder.iterdir())) == 2
     bench.service.set_clips(ClipSettings(on=True, limit_mb=20))
     assert bench.state["clips"]["problem"] is None
+
+
+def test_a_saved_clip_is_found_whatever_the_time_is_rounded_to(tmp_path: Path) -> None:
+    clips = EchoClips(tmp_path)
+    clips.configure(ClipSettings(on=True))
+    echo = Echo(0, 0.4, 20, shift_hz=0)
+    for k in range(200):
+        entry = Entry.of(echo, Judge(GRAVES.freq).judge(echo), T0 + k + k / 2000)
+        clips.keep(k, "rtlsdr", entry.time, GRAVES.freq, b"x", True)
+    clips.forget()
+    again = EchoClips(tmp_path)
+    for k in range(200):
+        time = Entry.of(echo, Judge(GRAVES.freq).judge(echo), T0 + k + k / 2000).time
+        assert again.has(k, "rtlsdr", time, GRAVES.freq)
 
 
 def test_the_choice_and_saved_clips_survive_a_restart(tmp_path: Path) -> None:

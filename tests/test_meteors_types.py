@@ -122,6 +122,29 @@ def test_learns_how_wrong_the_frequency_is() -> None:
     assert judge.judge(Echo(0, 0.4, 20, shift_hz=10)).kind == "unclear"
 
 
+def test_notices_when_the_frequency_was_corrected() -> None:
+    judge = Judge(GRAVES_HZ)
+    for _ in range(50):
+        judge.judge(Echo(0, 0.4, 20, shift_hz=290))
+    now = [judge.judge(Echo(0, 0.4, 20, shift_hz=s)).kind for s in (0, 5, -8, 2, 9, 0, -3, 4, 1)]
+    assert now == ["unclear"] * 7 + ["short"] * 2
+    assert judge.usual_shift_hz == pytest.approx(1, abs=3)
+
+
+def test_other_signals_do_not_move_the_usual_frequency() -> None:
+    judge = Judge(GRAVES_HZ)
+    for _ in range(50):
+        judge.judge(Echo(0, 0.4, 20, shift_hz=0))
+    for k in range(40):  # scattered, or further away than the receiver can be wrong
+        judge.judge(Echo(0, 0.4, 20, shift_hz=(-400, 200, 400)[k % 3]))
+        judge.judge(Echo(0, 0.4, 20, shift_hz=900))
+    for _ in range(7):  # and seven at one place aren't enough while there are trails
+        judge.judge(Echo(0, 0.4, 20, shift_hz=300))
+    judge.judge(Echo(0, 0.4, 20, shift_hz=0))
+    judge.judge(Echo(0, 0.4, 20, shift_hz=300))
+    assert judge.usual_shift_hz == 0
+
+
 @pytest.mark.parametrize(
     ("echo", "kind", "reason"),
     [

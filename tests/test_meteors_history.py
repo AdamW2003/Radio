@@ -79,14 +79,19 @@ def test_it_is_kept_over_a_restart(history: History) -> None:
     again.close()
 
 
-def test_a_crash_loses_only_the_last_seconds(history: History) -> None:
+def test_everything_is_written_at_once_so_that_another_radiokit_can_write_too(
+    history: History,
+) -> None:
     listen(history, NOON, NOON + 100)
-    history.commit()
-    history.add(FREQ, entry(NOON))  # not written yet
+    history.add(FREQ, entry(NOON))
     assert history.path is not None
     other = History(history.path)  # what is on the disk
     assert len(other.pieces(FREQ, NOON, NOON + HOUR)) == 1
-    assert other.latest(FREQ, 5) == []
+    assert other.latest(FREQ, 5) == [(1, entry(NOON))]
+    assert other.add(FREQ, entry(NOON + 1)) == 2
+    assert history.add(FREQ, entry(NOON + 2)) == 3
+    assert history.since(FREQ, NOON) == [(NOON + 1, True), (NOON + 2, True)]
+    other.close()
 
 
 def test_frequencies_are_kept_apart(history: History) -> None:

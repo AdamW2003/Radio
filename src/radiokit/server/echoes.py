@@ -72,7 +72,7 @@ _SHOWN = 150
 #: Echoes whose details are kept in memory.
 _DETAILED = 400
 #: Listening is written down this often. A pause in the samples longer than the other is a gap.
-_NOTE_S = 5.0
+_NOTE_S = 10.0
 _GAP_S = 5.0
 #: Rows of the live spectrum for browsers that connect later: ten minutes.
 _ROWS = round(600 / ROW_S)
@@ -220,8 +220,9 @@ class _Run:
     expected: int = 0
     #: Seconds of the stream up to which listening was reported.
     counted_s: float = 0.0
-    #: When the last block came, and the entry in the history while someone listens.
+    #: When the last block came, since when someone listens, and the entry for it in the history.
     heard_at: float = 0.0
+    since: float | None = None
     listening: int | None = None
     noted_at: float = 0.0
 
@@ -275,7 +276,7 @@ class EchoService:
         # Only touched by the worker's thread.
         self._worker = BlockWorker("echoes", self._listen, _QUEUE)
         self._run: _Run | None = None
-        self._judge: tuple[Transmitter, Judge] | None = None
+        self._judge: tuple[Transmitter, SourceKind, Judge] | None = None
         self._next_source: SourceKind = "rtlsdr"
         self._row_number = 0
 
@@ -338,6 +339,16 @@ class EchoService:
     def end(self) -> None:
         """The stream has ended."""
         self._worker.call(self._end_run)
+
+    def recalibrate(self) -> None:
+        """The receiver's frequency was corrected, so trails are somewhere else from now on."""
+
+        def change() -> None:
+            if self._judge is not None:
+                target, source, _ = self._judge
+                self._judge = (target, source, Judge(target.freq, target.kind))
+
+        self._worker.call(change)
 
     def set_status(self, status: Listening) -> None:
         """What the radio is doing."""
@@ -405,8 +416,8 @@ class EchoService:
         source = self._next_source
         run = _Run(target, source, block.epoch, listener, tape)
         self._run = run
-        if self._judge is None or self._judge[0] != target:
-            self._judge = (target, Judge(target.freq, target.kind))
+        if self._judge is None or self._judge[:2] != (target, source):
+            self._judge = (target, source, Judge(target.freq, target.kind))
         # What the simulated radio sends must never mix with what was really received, and echoes
         # of different transmitters can't be compared.
         if (self._source, self._freq) != (source, target.freq):
@@ -421,6 +432,7 @@ class EchoService:
         now = self._clock()
         heard: list[Heard] = []
         listened: list[tuple[float, float]] = []
+        recent: list[tuple[float, bool]] = []
         try:
             history = self._histories.get(source)
             if source == "simulated":
@@ -429,13 +441,14 @@ class EchoService:
             else:  # (what is invented has a place in the history, but not in the list)
                 latest = history.latest(target.freq, _SHOWN)
                 heard = [Heard(i, e, target.freq) for i, e in latest]
+                recent = history.since(target.freq, now - _HOUR_S)
                 listened = history.listened(target.freq, now - _HOUR_S, now)
         except sqlite3.Error as exc:
             self._histories.fail(exc)
         with self._lock:
             self._source, self._freq = source, target.freq
             self._heard = deque(heard, maxlen=_DETAILED)
-            self._recent = deque((h.entry.time, h.entry.probable) for h in heard)
+            self._recent = deque(recent)
             self._listened = deque([begin, end] for begin, end in listened)
             self._usual_shift = None
             self._rows.clear()
@@ -445,13 +458,13 @@ class EchoService:
         if run is None:
             return
         self._take(run, run.listener.flush())
-        self._write(run, run.heard_at, commit=True)
+        self._write(run, run.heard_at)
         self._dirty.set()
 
     def _take(self, run: _Run, echoes: list[Echo]) -> None:
         if not echoes or self._judge is None:
             return
-        judge = self._judge[1]
+        judge = self._judge[2]
         for echo in echoes:
             when = run.clock.time_of(echo.start_s)
             entry = Entry.of(echo, judge.judge(echo), when)
@@ -462,24 +475,25 @@ class EchoService:
                 self._histories.fail(exc)
                 number = next(self._ids)
             sound = as_wav(run.tape.cut(echo.start_s, echo.end_s))
-            self._clips.keep(number, run.source, when, run.target.freq, sound, entry.probable)
+            self._clips.keep(number, run.source, entry.time, run.target.freq, sound, entry.probable)
             with self._lock:
                 self._heard.append(Heard(number, entry, run.target.freq, echo, satellite))
                 self._recent.append((when, entry.probable))
                 self._usual_shift = judge.usual_shift_hz
         self._dirty.set()
 
-    def _write(self, run: _Run, until: float, commit: bool = False) -> None:
+    def _write(self, run: _Run, until: float) -> None:
         """Note in the history that someone listened until then."""
         run.noted_at = until
+        if run.since is None:
+            return
+        target = run.target
         try:
             history = self._histories.get(run.source)
-            if run.listening is not None:
-                history.extend(run.listening, until)
-            if commit:
-                history.commit()
-            else:
-                self._histories.worked()
+            if run.listening is None:  # also if that failed the last time
+                run.listening = history.begin(target.freq, target.kind, target.name, run.since)
+            history.extend(run.listening, until)
+            self._histories.worked()
         except sqlite3.Error as exc:
             self._histories.fail(exc)
 
@@ -533,7 +547,7 @@ class EchoService:
             if not detector.ready:
                 return
             lost = position - run.counted_s > 1.5
-            new = run.listening is None or lost
+            new = run.since is None or lost
             if new:
                 self._listened.append([now, now])
             self._ready = True
@@ -541,17 +555,10 @@ class EchoService:
             while self._listened and self._listened[0][1] < now - _HOUR_S:
                 self._listened.popleft()
         if new:
-            if run.listening is not None:
+            if run.since is not None:
                 self._write(run, max(run.noted_at, now - (position - run.counted_s)))
-            target = run.target
-            try:
-                run.listening = self._histories.get(run.source).begin(
-                    target.freq, target.kind, target.name, now
-                )
-            except sqlite3.Error as exc:
-                self._histories.fail(exc)
-                run.listening = -1  # don't try with every block
-            run.noted_at = now
+            run.since, run.listening = now, None
+            self._write(run, now)
         elif now - run.noted_at > _NOTE_S:
             self._write(run, now)
         run.counted_s = position
@@ -603,7 +610,7 @@ class EchoService:
                     "probable": probable,
                     "others": len(self._recent) - probable,
                     # In steps, so that nothing is sent only because time goes by.
-                    "listened_s": 10 * round(listened / 10),
+                    "listened_s": min(10 * round(listened / 10), 3600),
                 },
                 "clips": self._clips.state(self._source or "rtlsdr"),
                 "echoes": [

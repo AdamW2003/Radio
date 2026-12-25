@@ -15,7 +15,6 @@ import datetime as dt
 import os
 import sqlite3
 import threading
-import time
 from collections.abc import Iterable, Iterator
 from dataclasses import astuple, dataclass, fields
 from io import StringIO
@@ -31,8 +30,6 @@ __all__ = ["PIECE_S", "Channel", "Entry", "History", "Piece", "history_path"]
 #: them away from UTC, so that local hours can be made of them.
 PIECE_S = 900
 _VERSION = 1
-#: How often what was added is written to the disk. This much is lost if the power fails.
-_COMMIT_S = 10.0
 
 _SCHEMA = """
 CREATE TABLE listening (
@@ -153,7 +150,6 @@ class History:
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path or ":memory:", check_same_thread=False, timeout=2)
-        self._committed = time.monotonic()
         try:
             version = self._db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
@@ -165,9 +161,11 @@ class History:
             raise
 
     # -- writing ---------------------------------------------------------------------------------
+    # (Each is on the disk when it returns, so that the file is never locked for long. Another
+    # radiokit may be using it.)
     def begin(self, freq: float, kind: TransmitterKind, transmitter: str, when: float) -> int:
         """Someone listens from ``when`` on. Returns a number for :meth:`extend`."""
-        with self._lock:
+        with self._lock, self._db:
             row = self._db.execute(
                 "INSERT INTO listening (start, stop, freq, kind, transmitter) VALUES (?,?,?,?,?)",
                 (when, when, freq, kind, transmitter),
@@ -176,37 +174,26 @@ class History:
 
     def extend(self, listening: int, until: float) -> None:
         """They still listened at ``until``."""
-        with self._lock:
+        with self._lock, self._db:
             self._db.execute(
                 "UPDATE listening SET stop = max(stop, ?) WHERE id = ?", (until, listening)
             )
-            if time.monotonic() - self._committed > _COMMIT_S:
-                self.commit()
 
     def add(self, freq: float, entry: Entry) -> int:
         """Store an echo. Returns its number."""
-        with self._lock:
+        with self._lock, self._db:
             row = self._db.execute(_INSERT, (freq, *astuple(entry)))
             return int(row.lastrowid or 0)
 
     def add_many(self, freq: float, entries: Iterable[Entry]) -> None:
         """Store many at once."""
-        with self._lock:
+        with self._lock, self._db:
             self._db.executemany(_INSERT, ((freq, *astuple(e)) for e in entries))
 
-    def commit(self) -> None:
-        """Write everything to the disk."""
-        with self._lock:
-            self._db.commit()
-            self._committed = time.monotonic()
-
     def close(self) -> None:
-        """Write everything, and let go of the file."""
+        """Let go of the file."""
         with self._lock:
-            try:
-                self._db.commit()
-            finally:
-                self._db.close()
+            self._db.close()
 
     # -- reading ---------------------------------------------------------------------------------
     def channels(self) -> list[Channel]:
@@ -228,6 +215,15 @@ class History:
                 (freq, count),
             ).fetchall()
         return [(row[0], _entry(row[1:])) for row in reversed(rows)]
+
+    def since(self, freq: float, when: float) -> list[tuple[float, bool]]:
+        """Of all echoes after ``when``: their time, and whether each was probably a meteor."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT time, probable FROM echoes WHERE freq = ? AND time > ? ORDER BY time",
+                (freq, when),
+            ).fetchall()
+        return [(time, bool(probable)) for time, probable in rows]
 
     def listened(self, freq: float, since: float, until: float) -> list[tuple[float, float]]:
         """When someone listened, as beginnings and ends."""

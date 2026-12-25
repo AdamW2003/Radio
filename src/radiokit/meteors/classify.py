@@ -57,7 +57,8 @@ class Verdict:
 class Judge:
     """Infers causes of echoes of one transmitter.
 
-    It learns how wrong the receiver's frequency is from the echoes that are clearly trails.
+    It learns how wrong the receiver's frequency is from the echoes that are clearly trails. If
+    that changes, as with another correction, enough trails in a row at a new place show it.
     """
 
     #: From this many trails on, their usual shift counts.
@@ -68,6 +69,7 @@ class Judge:
         self._freq = freq
         self._kind = kind
         self._trails: deque[float] = deque(maxlen=50)
+        self._elsewhere: list[float] = []
 
     @property
     def usual_shift_hz(self) -> float | None:
@@ -81,7 +83,23 @@ class Judge:
         verdict = self._judge_broadcast(echo) if self._kind == "fm" else self._judge(echo)
         if verdict.kind in ("short", "long") and echo.shift_hz is not None:
             self._trails.append(echo.shift_hz)
+            self._elsewhere.clear()
+        elif self.usual_shift_hz is not None and self._moved(echo):
+            self._trails = deque(self._elsewhere, maxlen=self._trails.maxlen)
+            self._elsewhere.clear()
+            verdict = self._judge(echo)
         return verdict
+
+    def _moved(self, echo: Echo) -> bool:
+        """Whether trails are somewhere else now: this and the last ones agree about it."""
+        shift, beside = echo.shift_hz, _NEAR_M_S / self._metres
+        if shift is None or abs(shift) > _ERROR * self._freq + beside:
+            return False  # it wasn't a trail before enough had been heard, either
+        if self._disturbed(echo) or echo.sweep_hz or not _TOO_SHORT_S <= echo.length_s < LONG_S:
+            return False
+        self._elsewhere = [s for s in self._elsewhere if abs(s - shift) <= beside]
+        self._elsewhere.append(shift)
+        return len(self._elsewhere) >= self.ENOUGH
 
     def _disturbed(self, echo: Echo) -> Verdict | None:
         if echo.at_once >= 3:

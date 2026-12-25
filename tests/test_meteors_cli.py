@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from radiokit.config.models import RadioSettings
 from radiokit.meteors.simulation import echo_traffic
 from radiokit.meteors.transmitters import load_transmitters, user_transmitters_path
 from radiokit.sinks import SigMFRecorder
+from radiokit.sources.file import FileSource
 from radiokit.sources.synthetic import SyntheticSource, simulated_radio
 
 runner = CliRunner()
@@ -70,6 +72,33 @@ def test_prints_and_saves_echoes(tmp_path: Path) -> None:
     meta = json.loads(saved.with_suffix(".sigmf-meta").read_text())
     assert meta["global"]["core:sample_rate"] == 16e3
     assert "core:geolocation" not in json.dumps(meta)
+
+
+@pytest.mark.usefixtures("fast_radio")
+def test_a_recording_with_a_gap_has_the_right_times(tmp_path: Path) -> None:
+    whole, cut = tmp_path / "whole", tmp_path / "cut"
+    arguments = ["meteors", "-T", "graves"]
+    runner.invoke(app, [*arguments, "--simulate", "-t", "20s", "--save", str(whole)])
+    # The same without what came between 7 and 10 s.
+    recording = FileSource(whole)
+    samples = np.concatenate(list(recording.stream(16_000)))
+    begin = recording.recording.datetime
+    with SigMFRecorder(cut, 16e3, 143.05e6, datatype="ci16_le") as recorder:
+        recorder.write(samples[: 7 * 16_000])
+        recorder.on_dropped(recorder.samples_written, 3 * 16_000)
+        recorder.write(samples[10 * 16_000 :])
+    meta = json.loads(cut.with_suffix(".sigmf-meta").read_text())
+    meta["captures"][0]["core:datetime"] = begin
+    cut.with_suffix(".sigmf-meta").write_text(json.dumps(meta))
+
+    def times(path: Path) -> list[float]:
+        output = runner.invoke(app, [*arguments, "--file", str(path), "--json"]).output
+        echoes = [json.loads(line) for line in output.splitlines()]
+        return [dt.datetime.fromisoformat(e["time"]).timestamp() for e in echoes]
+
+    expected = times(whole)
+    assert len(expected) == 3
+    assert times(cut) == pytest.approx(expected, abs=0.05)
 
 
 @pytest.mark.usefixtures("fast_radio")

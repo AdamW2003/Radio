@@ -17,8 +17,9 @@
   const url = $derived(`/api/echoes/history?${query}&days=${days}`);
 
   // Again every minute, and when listening begins or ends.
+  const status = $derived(radio.echoes?.status);
   $effect(() => {
-    void radio.echoes?.status;
+    void status;
     const wanted = url;
     const load = () =>
       getJson<EchoHistory>(wanted).then(

@@ -84,11 +84,14 @@
   });
 
   // Another transmitter, or another source: what was there before is of no use.
-  const what = $derived(`${radio.echoes?.transmitter?.freq} ${radio.echoes?.source}`);
+  // (Until the first message comes, that isn't known.)
+  const what = $derived(radio.echoes && `${radio.echoes.transmitter?.freq} ${radio.echoes.source}`);
   let shown: string | null = null;
   $effect(() => {
-    if (shown !== null && what !== shown) spectrum.rows = [];
-    shown = what;
+    if (what !== null) {
+      if (shown !== null && what !== shown) spectrum.rows = [];
+      shown = what;
+    }
     redraw();
   });
 
