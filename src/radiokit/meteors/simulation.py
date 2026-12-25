@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -10,10 +11,11 @@ from typing import Literal
 import numpy as np
 
 from radiokit.dsp.types import Float64Array
-from radiokit.meteors.transmitters import TransmitterKind
+from radiokit.meteors.history import Entry, History
+from radiokit.meteors.transmitters import Transmitter, TransmitterKind
 from radiokit.sources.synthetic import Emitter
 
-__all__ = ["EchoTraffic", "SimulatedEcho", "amplitude_for", "echo_traffic"]
+__all__ = ["EchoTraffic", "SimulatedEcho", "amplitude_for", "echo_traffic", "simulated_past"]
 
 EchoShape = Literal["short", "long", "head", "aircraft", "satellite", "carrier", "lightning"]
 
@@ -154,3 +156,66 @@ def echo_traffic(freq: float, kind: TransmitterKind = "carrier") -> EchoTraffic:
     if kind == "fm":
         return EchoTraffic(freq, _BROADCAST, period_s=120.0, kind="fm", bandwidth=150e3)
     return EchoTraffic(freq, _TRAFFIC, period_s=120.0)
+
+
+#: Days of invented history, for trying out what takes weeks to receive.
+_PAST_DAYS = 45
+
+
+def simulated_past(history: History, target: Transmitter, now: float) -> None:
+    """Fill a history, which must be one in memory, with echoes that never were.
+
+    There are more in the morning than in the evening, there is one night with many, and there are
+    gaps of several lengths.
+    """
+    if history.path is not None:
+        raise ValueError("simulated echoes don't belong in the history of real ones")
+    rng = np.random.default_rng(5)
+    begin = (int(now) // 3600 - 24 * _PAST_DAYS) * 3600
+    entries: list[Entry] = []
+    listening: tuple[int, float] | None = None
+    for hour in range(24 * _PAST_DAYS + 1):
+        start = begin + 3600.0 * hour
+        day = hour // 24
+        # Switched off for two days, for some afternoons, and for part of an hour now and then.
+        local = dt.datetime.fromtimestamp(start).hour
+        off = day in (17, 18) or (day % 6 == 2 and 13 <= local < 19)
+        length = 3600.0 if hour % 31 else 1500.0
+        length = min(length, now - 120 - start)
+        if off or length <= 0:
+            listening = None
+            continue
+        if listening is None or abs(listening[1] - start) > 1:
+            number = history.begin(target.freq, target.kind, target.name, start)
+        else:
+            number = listening[0]
+        history.extend(number, start + length)
+        listening = (number, start + length)
+        rate = 13 + 9 * math.cos((local - 5.5) / 24 * 2 * math.pi)
+        rate += 34 * math.exp(-(((hour - 24 * (_PAST_DAYS - 11)) / 9) ** 2))
+        times = np.sort(rng.uniform(start, start + length, rng.poisson(rate * length / 3600)))
+        entries += [_invented(rng, float(t)) for t in times]
+    history.add_many(target.freq, entries)
+
+
+def _invented(rng: np.random.Generator, when: float) -> Entry:
+    kind, length, reason = "short", float(rng.uniform(0.1, 1.5)), "Simulated: a short trail."
+    draw = rng.random()
+    if draw > 0.93:
+        kind, length, reason = "moving", float(rng.uniform(5, 40)), "Simulated: an aircraft."
+    elif draw > 0.83:
+        kind, length, reason = "long", float(rng.uniform(2, 15)), "Simulated: a long trail."
+    return Entry(
+        time=round(when, 3),
+        length_s=round(length, 2),
+        peak_db=round(float(rng.exponential(6) + 10), 1),
+        shift_hz=round(float(rng.normal(5, 15)), 1),
+        drift_hz_s=None,
+        width_hz=None,
+        decay_db_s=None,
+        sweep_hz=None,
+        sweep_s=0.0,
+        type=kind,
+        reason=reason,
+        probable=kind != "moving",
+    )

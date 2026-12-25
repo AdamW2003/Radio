@@ -323,11 +323,15 @@ The **Meteors** tab listens for echoes of a distant transmitter from the trails 
 - **Sound.** An echo exactly on the transmitter's frequency is a tone of 1 kHz. Trails sound like short pings, and head echoes like a falling whistle.
 - **The spectrum** shows the last 2 or 10 minutes, each frequency compared with its own noise. Echoes are framed: solid for probable meteors,
   dashed for others, with the letter of the type. A click on a frame selects the echo in the list, and the other way around. **Esc** lets go.
-- **The list** has the latest 150 echoes. Clear *Only probable meteors* to see the rest.
+- **The list** has the latest 150 echoes. Those from before a restart have no spectrum anymore. Clear *Only probable meteors* to see the rest.
 - **The last hour** says how many minutes of it were listened to, if it wasn't all. The first seconds, in which the noise is measured, don't count,
   and neither does lost signal.
+- **History** has the echoes per hour of the last 24 hours, and a table of days by hours for 30 days, 90 days or a year. Striped fields are gaps, in which
+  nobody listened. A dashed line shows what is usual for the hour, once there are 7 earlier days with it. **Save as CSV** exports it without the
+  location. The file, its size and how rates are calculated are in [meteors.md](meteors.md#history).
 - **A known satellite** (space station, Meteor-M) is named as the cause if an echo moved in frequency as calculated from its orbit. This is only
   shown and never stored.
+- With the simulated radio, the history is invented, kept in memory only, and marked *Simulated*.
 - Listening goes on with the page closed. It ends if the radio is unplugged or the computer goes to sleep, and doesn't start again by itself.
 
 ### Status

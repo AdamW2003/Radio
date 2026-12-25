@@ -51,6 +51,7 @@ export default defineConfig({
     env: {
       XDG_CONFIG_HOME: `${home}/config`,
       XDG_CACHE_HOME: `${home}/cache`,
+      XDG_DATA_HOME: `${home}/data`,
       PATH: `${home}/bin:${process.env.PATH}`, // where weather.spec.ts puts its SatDump
     },
     url: `http://127.0.0.1:${port}/`,

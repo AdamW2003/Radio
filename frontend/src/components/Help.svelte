@@ -145,6 +145,10 @@
         side should face. Lay it level, outdoors or at a window, with a free view, and far from computers,
         chargers and LED lamps. This is calculated, so try other positions, too.
       </p>
+      <p>
+        <b>History</b> shows the echoes per hour. Striped hours are gaps in which nobody listened, not hours
+        without meteors. It is kept on this computer.
+      </p>
       <p><b>No echoes?</b></p>
       <ul>
         <li>In the evening there are few. Most come in the hours before dawn, all year.</li>

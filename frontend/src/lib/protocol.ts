@@ -540,6 +540,8 @@ export interface Echo {
   reason: string;
   /** Counts as a probable meteor. */
   probable: boolean;
+  /** Its spectrum and curve are still there. */
+  detailed: boolean;
 }
 
 export interface EchoDetails extends Echo {
@@ -567,6 +569,8 @@ export interface EchoState {
   status: "live" | "paused" | "stopped";
   /** Why listening ended by itself. */
   problem: string | null;
+  /** Why echoes aren't being saved. */
+  history_problem: string | null;
   transmitter: Pick<Transmitter, "id" | "name" | "freq" | "kind"> | null;
   source: SourceKind | null;
   /** The noise is known, and echoes are found. */
@@ -579,6 +583,28 @@ export interface EchoState {
   last_hour: { probable: number; others: number; listened_s: number };
   /** The latest, the oldest first. */
   echoes: Echo[];
+}
+
+/** What was heard in the last days, from `GET /api/echoes/history`. */
+export interface EchoHistory {
+  source: SourceKind;
+  /** Seconds since 1970, like all times. */
+  now: number;
+  piece_s: number;
+  days: number;
+  /** Transmitters that were listened to, the latest first. */
+  channels: {
+    freq: number;
+    kind: TransmitterKind;
+    transmitter: string;
+    first: number;
+    last: number;
+    listened_s: number;
+  }[];
+  /** The one that `pieces` is about. */
+  freq: number | null;
+  /** Start, seconds listened, probable meteors, others. When nobody listened is left out. */
+  pieces: [number, number, number, number][];
 }
 
 export interface Picture {

@@ -5,11 +5,13 @@
   } from "../lib/echoes"; // prettier-ignore
   import { SOURCE_PROBLEMS, type TransmitterList } from "../lib/protocol";
   import { getJson, radio, type EchoView } from "../lib/radio.svelte";
+  import EchoHistory from "./EchoHistory.svelte";
   import EchoList from "./EchoList.svelte";
   import EchoSetup from "./EchoSetup.svelte";
 
   const VIEWS: { id: EchoView; label: string }[] = [
     { id: "echoes", label: "Echoes" },
+    { id: "history", label: "History" },
     { id: "setup", label: "Setup" },
   ];
 
@@ -126,6 +128,10 @@
   </div>
 </div>
 
+{#if echoes?.history_problem}
+  <p class="problem bad" role="alert">{echoes.history_problem}</p>
+{/if}
+
 <div class="views" role="tablist" aria-label="Meteors view" tabindex="-1" onkeydown={onViewKey}>
   {#each VIEWS as v (v.id)}
     <button
@@ -142,6 +148,8 @@
 <div class="view" role="tabpanel" id="echo-view" aria-labelledby="echo-tab-{radio.prefs.echoView}">
   {#if radio.prefs.echoView === "echoes"}
     <EchoList {live} />
+  {:else if radio.prefs.echoView === "history"}
+    <EchoHistory />
   {:else if radio.prefs.echoView === "setup"}
     <EchoSetup {list} problem={listProblem} {target} {chosen} />
   {/if}
@@ -171,6 +179,12 @@
 
   .bad {
     color: var(--bad);
+  }
+
+  .problem {
+    margin: 0;
+    padding: 0 12px 6px;
+    background: var(--panel);
   }
 
   .tag {

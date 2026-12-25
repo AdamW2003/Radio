@@ -305,6 +305,9 @@ Nothing about real echoes has been confirmed yet: the detector was only tried wi
 - [ ] **Play** brings steady noise, and a ping when an echo is marked.
 - [ ] **Stop listening** goes back to the station from before.
 - [ ] After a night with the page closed, the list has the echoes of the morning, and the last hour was listened to completely.
+- [ ] **History** shows the night. Hours in which radiokit was stopped are striped. After restarting `radio ui`, it is still there.
+- [ ] After a week, the dashed line for what is usual appears, and mornings have more echoes than evenings. If all hours are alike, most of what is
+  counted isn't meteors.
 - [ ] A satellite pass recorded meanwhile pauses listening, which then goes on.
 
 If there are none: is the transmitter on the air? (GRAVES is sometimes off for a day or two.) Is the frequency right? Look at it with

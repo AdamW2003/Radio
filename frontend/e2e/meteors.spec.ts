@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 const frequency = (page: Page) => page.getByLabel("Frequency", { exact: true });
@@ -133,6 +134,36 @@ test("sorts transmitters by the location and shows where echoes can come from", 
   await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
   await expect(button(page, "Start listening")).toBeDisabled();
   await expect(page.getByText("less reliable")).toBeVisible();
+});
+
+test("shows a history with gaps, and saves it without the location", async ({ page }) => {
+  await setLocation(page, ["51.4779", "0"]);
+  await page.getByRole("radio", { name: /GRAVES/ }).check();
+  await button(page, "Start listening").click();
+  await expect(status(page)).toContainText("Listening to GRAVES");
+  await tab(page, "History").click();
+  await expect(page.getByText("Simulated: none of this was received")).toBeVisible();
+  const table = page.getByRole("table", { name: /by day and hour/ });
+  await expect.poll(() => table.locator("tbody tr").count()).toBeGreaterThanOrEqual(30);
+  // An hour without listening has no number, and says so.
+  await expect(table.getByText("not listened").first()).toBeAttached();
+  const yesterday = table.locator("tbody tr").nth(1);
+  await expect(yesterday.getByRole("cell")).toHaveCount(24);
+  await yesterday.getByRole("cell").nth(6).hover();
+  await expect(page.getByTestId("history-readout")).toContainText(/06:00 to 07:00: \d+ probable meteors? in/);
+  await expect(page.getByTestId("history-readout")).toContainText(/the median of \d+ earlier days/);
+  await expect(page.locator("[data-hour]")).toHaveCount(24);
+
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "per hour" }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("simulated-meteors-hours-143.050MHz.csv");
+  const text = await readFile(await file.path(), "utf8");
+  expect(text).toMatch(/^hour_utc,transmitter_hz,listened_s,probable_meteors,others,per_hour\n/);
+  expect(text.split("\n").length).toBeGreaterThan(900);
+  expect(text).not.toContain("51.4779");
+  await button(page, "Stop listening").click();
 });
 
 test("listens to an FM station on a frequency of one's own", async ({ page }) => {

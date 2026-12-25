@@ -11,10 +11,10 @@ import os
 from collections.abc import AsyncIterator, Callable, Iterable
 from concurrent.futures import Future
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.responses import Response
@@ -298,11 +298,36 @@ def _add_echo_api(app: FastAPI, echoes: EchoService) -> None:
         rows = await asyncio.to_thread(echoes.rows)
         return Response(rows, media_type="application/octet-stream", headers=fresh)
 
+    @app.get("/api/echoes/history")
+    async def history(
+        source: Literal["rtlsdr", "simulated"] = "rtlsdr",
+        freq: float | None = None,
+        days: Annotated[int, Query(ge=1, le=400)] = 35,
+    ) -> JSONResponse:
+        return JSONResponse(
+            await asyncio.to_thread(echoes.history, source, freq, days), headers=fresh
+        )
+
+    @app.get("/api/echoes/export/{what}.csv")
+    def export(
+        what: Literal["echoes", "hours"],
+        freq: float,
+        source: Literal["rtlsdr", "simulated"] = "rtlsdr",
+    ) -> StreamingResponse:
+        """Times and measurements. No location, and nothing that was calculated from it."""
+        simulated = "simulated-" if source == "simulated" else ""
+        name = f"{simulated}meteors-{what}-{freq / 1e6:.3f}MHz.csv"
+        return StreamingResponse(
+            echoes.export(what, source, freq),
+            media_type="text/csv; charset=utf-8",
+            headers=fresh | {"content-disposition": f'attachment; filename="{name}"'},
+        )
+
     @app.get("/api/echoes/{echo_id}")
     async def details(echo_id: int) -> JSONResponse:
         found = await asyncio.to_thread(echoes.details, echo_id)
         if found is None:
-            return JSONResponse({"message": "This echo is no longer kept."}, 404)
+            return JSONResponse({"message": "Its spectrum is no longer kept."}, 404)
         return JSONResponse(found, headers=fresh)
 
 

@@ -71,7 +71,7 @@ export interface DisplayPrefs {
   onlyMeteors: boolean;
 }
 
-export const ECHO_VIEWS = ["echoes", "setup"] as const;
+export const ECHO_VIEWS = ["echoes", "history", "setup"] as const;
 export type EchoView = (typeof ECHO_VIEWS)[number];
 /** The id of a transmitter, or a frequency of the user's. */
 export type EchoTarget = string | { freq: number; kind: TransmitterKind };

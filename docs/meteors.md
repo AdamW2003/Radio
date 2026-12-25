@@ -89,6 +89,26 @@ This is inferred, and comes with its reason. The rules (`src/radiokit/meteors/cl
 The first three count as **probable meteors**. The usual frequency is that of the transmitter, give or take 3 ppm. After eight trails it is their median, as a
 dongle's frequency is never quite right.
 
+## History
+
+Everything that is heard with a dongle is kept in `~/.local/share/radiokit/meteors.sqlite3`: of each echo the time, what was measured, the
+type and its reason, and separately when radiokit was listening. There are no pictures, no sound and no location in it. **Nothing is ever deleted.** To
+start again, move the file away while radiokit isn't running. Simulated echoes never get into it.
+
+It takes about 0.15 to 0.25 kB per echo: with 50 echoes per hour, day and night, **60 to 110 MB per year**. A few echoes per hour need less than 10 MB.
+
+- **An hour in which nobody listened is a gap, not a zero.** Starting, pauses for satellite passes, lost samples and a sleeping computer all count as
+  not listening. After a power failure, the last 10 seconds can be missing.
+- **Rates are corrected.** 5 echoes in 30 minutes are 10 per hour. With less than 15 minutes there is no rate.
+- **Usual** is the median of the same hour on up to 30 earlier days, of those with at least 30 minutes of listening. It appears from 7 such days on, and the
+  page says how many there are. It compares like with like, since morning and evening differ a lot.
+- Hours are those of the clock on the wall. In the night in which the clocks go back, one hour has twice the time, and its rate is right. When they go
+  forward, one is missing.
+- Each transmitter has a history of its own. Another antenna, place or gain changes the numbers as well, and radiokit can't know that: write it down.
+
+**CSV.** The *History* view saves two files: every echo with its measurements, and the hours with minutes listened, counts and rate. Times are in UTC. They
+contain the transmitter's frequency, but no location and no name. Keep in mind that a frequency tells the region of the world.
+
 Known limits:
 
 - GRAVES sweeps its beam, so one long trail can be counted several times, as it comes and goes every few seconds.

@@ -99,6 +99,7 @@ The ``echoes`` message is about listening for meteors (not for Meteor-M satellit
 
     status        "live"; "paused": a satellite pass has the radio; "stopped"
     problem       why listening ended by itself, or null
+    history_problem  why echoes aren't being saved, or null
     transmitter   the one listened to, or the last one, or null: id, name, freq, kind ("carrier" or
                   "fm")
     source        "rtlsdr" or "simulated": where the echoes were received
@@ -116,11 +117,14 @@ The ``echoes`` message is about listening for meteors (not for Meteor-M satellit
       type, reason          inferred: "short" or "long" trail, "head" echo, "moving" (aircraft or
                             satellite), "interference" or "unclear", and why
       probable              counts as a probable meteor
+      detailed              ``GET /api/echoes/{id}`` has more; not for those from before a restart
 
 One receiver can't tell where a meteor was, nor which shower it belongs to. Browsers must not imply
 that. What was measured of one echo, with a small spectrum, comes from ``GET /api/echoes/{id}``, and
 the transmitters, ranked for the stored location by calculation, from
-``GET /api/echoes/transmitters``.
+``GET /api/echoes/transmitters``. ``GET /api/echoes/history?source=&freq=&days=`` has what was heard
+in quarters of an hour, those in which nobody listened left out, and
+``GET /api/echoes/export/echoes.csv`` and ``hours.csv`` have the same for other programs.
 
 ``meter`` has ``snr_db`` during a satellite pass: how far the signal is above the noise.
 

@@ -5,6 +5,9 @@
 The engine tunes beside a transmitter's carrier (:meth:`Engine.start_echoes`) and offers the blocks
 here. A thread of its own looks for echoes, whether or not a browser is connected.
 
+What is received goes into the history (:mod:`radiokit.meteors.history`). Simulated echoes have one
+of their own, in memory.
+
 The user's location is used for two things: to rank the transmitters, and to find out whether a
 satellite explains an echo. Neither the location nor what follows from it is logged or stored.
 """
@@ -15,21 +18,25 @@ import base64
 import itertools
 import logging
 import math
+import sqlite3
 import struct
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from radiokit.meteors.channel import LISTEN_RATE, listening_center
-from radiokit.meteors.classify import EchoKind, Judge, Verdict
+from radiokit.meteors.classify import Judge
 from radiokit.meteors.clock import StreamClock
 from radiokit.meteors.detector import ROW_DB, ROW_FLOOR_DB, ROW_S, Row
 from radiokit.meteors.echo import Echo
 from radiokit.meteors.geometry import Prospect, dipole_leg_m, rank
+from radiokit.meteors.history import PIECE_S, Entry, History, history_path
 from radiokit.meteors.listener import OVERLOAD, Listener
+from radiokit.meteors.simulation import simulated_past
 from radiokit.meteors.transmitters import Transmitter, load_transmitters, user_transmitters_path
 from radiokit.server.config import Location, SourceKind
 from radiokit.server.orbit import Observer, Orbit
@@ -62,6 +69,9 @@ _PUBLISH_INTERVAL_S = 1.0
 _SHOWN = 150
 #: Echoes whose details are kept in memory.
 _DETAILED = 400
+#: Listening is written down this often. A pause in the samples longer than the other is a gap.
+_NOTE_S = 5.0
+_GAP_S = 5.0
 #: Rows of the live spectrum for browsers that connect later: ten minutes.
 _ROWS = round(600 / ROW_S)
 _HOUR_S = 3600.0
@@ -92,41 +102,31 @@ def listening_receiver(target: Transmitter) -> ReceiverSettings:
 
 @dataclass(frozen=True)
 class Heard:
-    """An echo with the time it was heard and what it probably was."""
+    """An echo in the list."""
 
     id: int
-    time: float
-    echo: Echo
-    verdict: Verdict
+    entry: Entry
     freq: float
+    #: What was measured, while it is kept.
+    echo: Echo | None = None
     #: Name of the satellite that explains it, if one does. Only shown, never stored.
     satellite: str | None = None
 
     def summary(self) -> dict[str, Any]:
         """An entry of the list for browsers."""
-        e = self.echo
-        reason = self.verdict.reason
+        out = asdict(self.entry) | {"id": self.id, "detailed": self.echo is not None}
         if self.satellite is not None:
-            reason = f"Its frequency moved as calculated for {self.satellite} from orbit data."
-        return {
-            "id": self.id,
-            "time": round(self.time, 3),
-            "length_s": round(e.length_s, 3),
-            "peak_db": round(e.peak_db, 1),
-            "shift_hz": _rounded(e.shift_hz),
-            "drift_hz_s": _rounded(e.drift_hz_s),
-            "width_hz": _rounded(e.width_hz),
-            "decay_db_s": _rounded(e.decay_db_s),
-            "sweep_hz": _rounded(e.sweep_hz),
-            "sweep_s": round(e.sweep_s, 3),
-            "type": self.verdict.kind,
-            "reason": reason,
-            "probable": self.verdict.probable_meteor,
-        }
+            out["reason"] = (
+                f"Its frequency moved as calculated for {self.satellite} from orbit data."
+            )
+        return out
 
-    def details(self) -> dict[str, Any]:
+    def details(self) -> dict[str, Any] | None:
         """The same with everything else that was measured."""
-        e, p = self.echo, self.echo.picture
+        e = self.echo
+        if e is None:
+            return None
+        p = e.picture
         return self.summary() | {
             "freq": self.freq,
             "curve": {
@@ -153,6 +153,56 @@ def _rounded(value: float | None) -> float | None:
     return None if value is None else round(value, 1)
 
 
+class _Histories:
+    """The history of what was really received, and one of what was simulated."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+        self._open: dict[bool, History] = {}
+        self._unusable = False
+        #: Why echoes aren't stored.
+        self.problem: str | None = None
+
+    def get(self, source: SourceKind) -> History:
+        """Where echoes of this kind of source go. Without a usable file, that is only memory."""
+        real = source == "rtlsdr"
+        with self._lock:
+            if real not in self._open:
+                try:
+                    self._open[real] = History(self._path if real else None)
+                except (OSError, sqlite3.Error) as exc:
+                    self.fail(exc)
+                    self._unusable = True
+                    self._open[real] = History()
+            return self._open[real]
+
+    def find(self, source: SourceKind) -> History | None:
+        """The same, but nothing is created only to look."""
+        real = source == "rtlsdr"
+        if real not in self._open and not (real and self._path.is_file()):
+            return None
+        return self.get(source)
+
+    def fail(self, exc: Exception) -> None:
+        log.warning("the history of echoes can't be written: %s", exc)
+        self.problem = f"Echoes aren't being saved: {exc}. ({self._path})"
+
+    def worked(self) -> None:
+        """Something was written."""
+        if not self._unusable:
+            self.problem = None
+
+    def close(self) -> None:
+        with self._lock:
+            for history in self._open.values():
+                try:
+                    history.close()
+                except sqlite3.Error as exc:
+                    self.fail(exc)
+            self._open.clear()  # (closing twice is fine)
+
+
 @dataclass
 class _Run:
     """Listening without interruption, as far as the worker knows."""
@@ -162,11 +212,14 @@ class _Run:
     epoch: int
     listener: Listener
     clock: StreamClock = field(default_factory=StreamClock)
-    #: Index of the first sample, and of the next.
-    first: int = 0
+    #: Index of the next sample.
     expected: int = 0
     #: Seconds of the stream up to which listening was reported.
     counted_s: float = 0.0
+    #: When the last block came, and the entry in the history while someone listens.
+    heard_at: float = 0.0
+    listening: int | None = None
+    noted_at: float = 0.0
 
 
 class EchoService:
@@ -177,6 +230,7 @@ class EchoService:
         location: Where the antenna is, if known. Asked every time.
         orbits: Orbits of known satellites by name. Likewise.
         clock: Seconds since 1970 (a hook for tests).
+        history: The file for what is received.
     """
 
     def __init__(
@@ -185,19 +239,23 @@ class EchoService:
         location: Callable[[], Location | None] = lambda: None,
         orbits: Callable[[], Mapping[str, Orbit]] = dict,
         clock: Callable[[], float] = time.time,
+        history: Path | None = None,
     ) -> None:
         self.location = location
         self.orbits = orbits
         self._publish = publish
         self._clock = clock
+        self._histories = _Histories(history or history_path())
         self._lock = threading.Lock()  # guards everything up to the next comment
         self._target: Transmitter | None = None
         self._status: Listening = "stopped"
         self._problem: str | None = None
-        self._source: SourceKind | None = None  # of what is in the list
+        # Of what is in the list:
+        self._source: SourceKind | None = None
+        self._freq: float | None = None
         self._heard: deque[Heard] = deque(maxlen=_DETAILED)
         self._recent: deque[tuple[float, bool]] = deque()  # when, and whether probably a meteor
-        self._ids = itertools.count(1)
+        self._ids = itertools.count(-1, -1)  # for echoes that couldn't be stored
         #: When it was listening, as pairs of Unix times. The last one may be growing.
         self._listened: deque[list[float]] = deque()
         self._ready = False
@@ -234,6 +292,7 @@ class EchoService:
         self._dirty.set()
         if self._publisher.is_alive():
             self._publisher.join(5)
+        self._histories.close()
 
     @property
     def target(self) -> Transmitter | None:
@@ -297,62 +356,109 @@ class EchoService:
         target = self._target
         if target is None or not self.receives(block.center_freq, block.sample_rate):
             return
-        if run is None or run.epoch != block.epoch or run.target != target:
+        now = self._clock()
+        if (
+            run is None
+            or run.epoch != block.epoch
+            or run.target != target
+            or abs(now - run.heard_at) > _GAP_S  # the computer slept, or its clock was set
+        ):
             self._end_run()
             run = self._start_run(target, block)
         elif block.sample_index != run.expected:
             lost = max(0, block.sample_index - run.expected)
             self._take(run, run.listener.skip(lost))
+        run.heard_at = now
         run.expected = block.end_index
         echoes = run.listener.process(block.samples)
-        now = self._clock()
         run.clock.arrived(run.listener.received_s, now)
+        self._note(run, now)
         self._take(run, echoes)
         rows = run.listener.detector.rows
         while rows:
             self._send_row(run, rows.popleft())
-        self._note(run, now)
 
     def _start_run(self, target: Transmitter, block: IqBlock) -> _Run:
         listener = Listener(LISTEN_RATE, target.freq - block.center_freq, target.kind)
-        run = _Run(target, self._next_source, block.epoch, listener, first=block.sample_index)
+        source = self._next_source
+        run = _Run(target, source, block.epoch, listener)
         self._run = run
         if self._judge is None or self._judge[0] != target:
             self._judge = (target, Judge(target.freq, target.kind))
+        # What the simulated radio sends must never mix with what was really received, and echoes
+        # of different transmitters can't be compared.
+        if (self._source, self._freq) != (source, target.freq):
+            self._recall(target, source)
         with self._lock:
-            # What the simulated radio sends must never mix with what was really received.
-            if self._source != run.source:
-                self._heard.clear()
-                self._recent.clear()
-                self._listened.clear()
-                self._rows.clear()
-            self._source = run.source
             self._ready = False
         return run
 
+    def _recall(self, target: Transmitter, source: SourceKind) -> None:
+        """Begin the list with what the history has."""
+        now = self._clock()
+        heard: list[Heard] = []
+        listened: list[tuple[float, float]] = []
+        try:
+            history = self._histories.get(source)
+            if source == "simulated":
+                if not history.listened(target.freq, 0, now):
+                    simulated_past(history, target, now)
+            else:  # (what is invented has a place in the history, but not in the list)
+                latest = history.latest(target.freq, _SHOWN)
+                heard = [Heard(i, e, target.freq) for i, e in latest]
+                listened = history.listened(target.freq, now - _HOUR_S, now)
+        except sqlite3.Error as exc:
+            self._histories.fail(exc)
+        with self._lock:
+            self._source, self._freq = source, target.freq
+            self._heard = deque(heard, maxlen=_DETAILED)
+            self._recent = deque((h.entry.time, h.entry.probable) for h in heard)
+            self._listened = deque([begin, end] for begin, end in listened)
+            self._usual_shift = None
+            self._rows.clear()
+
     def _end_run(self) -> None:
         run, self._run = self._run, None
-        if run is not None:
-            self._take(run, run.listener.flush())
-            self._dirty.set()
+        if run is None:
+            return
+        self._take(run, run.listener.flush())
+        self._write(run, run.heard_at, commit=True)
+        self._dirty.set()
 
     def _take(self, run: _Run, echoes: list[Echo]) -> None:
         if not echoes or self._judge is None:
             return
         judge = self._judge[1]
         for echo in echoes:
-            verdict = judge.judge(echo)
             when = run.clock.time_of(echo.start_s)
-            satellite = self._satellite(run, echo, verdict.kind, when)
+            entry = Entry.of(echo, judge.judge(echo), when)
+            satellite = self._satellite(run, echo, entry.type, when)
+            try:
+                number = self._histories.get(run.source).add(run.target.freq, entry)
+            except sqlite3.Error as exc:
+                self._histories.fail(exc)
+                number = next(self._ids)
             with self._lock:
-                self._heard.append(
-                    Heard(next(self._ids), when, echo, verdict, run.target.freq, satellite)
-                )
-                self._recent.append((when, verdict.probable_meteor))
+                self._heard.append(Heard(number, entry, run.target.freq, echo, satellite))
+                self._recent.append((when, entry.probable))
                 self._usual_shift = judge.usual_shift_hz
         self._dirty.set()
 
-    def _satellite(self, run: _Run, echo: Echo, kind: EchoKind, when: float) -> str | None:
+    def _write(self, run: _Run, until: float, commit: bool = False) -> None:
+        """Note in the history that someone listened until then."""
+        run.noted_at = until
+        try:
+            history = self._histories.get(run.source)
+            if run.listening is not None:
+                history.extend(run.listening, until)
+            if commit:
+                history.commit()
+            else:
+                self._histories.worked()
+        except sqlite3.Error as exc:
+            self._histories.fail(exc)
+
+    def _satellite(self, run: _Run, echo: Echo, kind: str, when: float) -> str | None:
         """The known satellite that explains this echo, if there is one."""
         place, there = self.location(), run.target.position
         if kind != "moving" or place is None or there is None:
@@ -392,6 +498,7 @@ class EchoService:
     def _note(self, run: _Run, now: float) -> None:
         """Remember what the status says, and that it was listening."""
         detector = run.listener.detector
+        position = run.listener.received_s
         with self._lock:
             if run.listener.clipped > OVERLOAD:
                 self._overloaded_at = now
@@ -400,17 +507,29 @@ class EchoService:
             self._following = detector.following
             if not detector.ready:
                 return
-            position = run.listener.received_s
-            if not self._ready or not self._listened:
+            lost = position - run.counted_s > 1.5
+            new = run.listening is None or lost
+            if new:
                 self._listened.append([now, now])
-                self._ready = True
-            elif position - run.counted_s > 1.5:  # samples were lost, which is a gap
-                self._listened[-1][1] = now - (position - run.counted_s)
-                self._listened.append([now, now])
+            self._ready = True
             self._listened[-1][1] = now
-            run.counted_s = position
             while self._listened and self._listened[0][1] < now - _HOUR_S:
                 self._listened.popleft()
+        if new:
+            if run.listening is not None:
+                self._write(run, max(run.noted_at, now - (position - run.counted_s)))
+            target = run.target
+            try:
+                run.listening = self._histories.get(run.source).begin(
+                    target.freq, target.kind, target.name, now
+                )
+            except sqlite3.Error as exc:
+                self._histories.fail(exc)
+                run.listening = -1  # don't try with every block
+            run.noted_at = now
+        elif now - run.noted_at > _NOTE_S:
+            self._write(run, now)
+        run.counted_s = position
 
     # -- output ----------------------------------------------------------------------------------
     def _run_publisher(self) -> None:
@@ -441,6 +560,7 @@ class EchoService:
                 "type": "echoes",
                 "status": self._status,
                 "problem": self._problem,
+                "history_problem": self._histories.problem,
                 "transmitter": target
                 and {
                     "id": target.id,
@@ -464,9 +584,40 @@ class EchoService:
             }
 
     def details(self, echo_id: int) -> dict[str, Any] | None:
-        """Everything that is known about one echo."""
+        """Everything that was measured of one echo, while it is kept."""
         with self._lock:
             return next((h.details() for h in self._heard if h.id == echo_id), None)
+
+    def history(self, source: SourceKind, freq: float | None, days: int) -> dict[str, Any]:
+        """What was heard in the last days, in pieces that can be added up to hours.
+
+        Args:
+            freq: Of which transmitter, or ``None`` for the last one.
+        """
+        now = self._clock()
+        history = self._histories.find(source)
+        channels = history.channels() if history else []
+        chosen = next((c for c in channels if freq in (None, c.freq)), None)
+        since = now - days * 86400
+        pieces = history.pieces(chosen.freq, since, now) if history and chosen else []
+        return {
+            "source": source,
+            "now": now,
+            "piece_s": PIECE_S,
+            "days": days,
+            "channels": [asdict(c) for c in channels],
+            "freq": chosen and chosen.freq,
+            "pieces": [[p.start, p.listened_s, p.probable, p.others] for p in pieces],
+        }
+
+    def export(
+        self, what: Literal["echoes", "hours"], source: SourceKind, freq: float
+    ) -> Iterator[str]:
+        """CSV, in pieces. Contains neither the location nor the transmitter's name."""
+        history = self._histories.find(source)
+        if history is None:
+            return iter(())
+        return history.echoes_csv(freq) if what == "echoes" else history.hours_csv(freq)
 
     def rows(self) -> bytes:
         """The last minutes of the live spectrum, for browsers that connect later."""

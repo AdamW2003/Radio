@@ -17,6 +17,7 @@ import pytest
 pytest.importorskip("fastapi", reason="needs the 'ui' extra")
 
 from radiokit.meteors.channel import LISTEN_RATE, listening_center
+from radiokit.meteors.history import history_path
 from radiokit.meteors.simulation import EchoTraffic, SimulatedEcho
 from radiokit.meteors.transmitters import Transmitter, load_transmitters
 from radiokit.server.config import Location, SourceConfig, build_source
@@ -30,7 +31,7 @@ from radiokit.server.workers import IqBlock
 from radiokit.sources import SyntheticSource
 from test_server_engine import Recorder, wait_for
 from test_server_passes import CSV
-from test_server_web import port, request, static, until, ws
+from test_server_web import get, port, request, static, until, ws
 
 __all__ = ["port", "static"]  # fixtures
 
@@ -64,15 +65,15 @@ class EchoRecorder(Recorder):
 class Bench:
     """The service without an engine. Time goes by as fast as samples are given to it."""
 
-    def __init__(self) -> None:
+    def __init__(self, history: Path | None = None) -> None:
         self.now = T0
         self.out = EchoRecorder()
-        self.service = EchoService(self.out, clock=lambda: self.now)
+        self.service = EchoService(self.out, clock=lambda: self.now, history=history)
         self.service.launch()
         self.epoch = 0
         self.index = 0
 
-    def begin(self, target: Transmitter = GRAVES, source: str = "simulated") -> None:
+    def begin(self, target: Transmitter = GRAVES, source: str = "rtlsdr") -> None:
         self.service.aim(target)
         self.service.set_status("live")
         self.service.begin(source)  # type: ignore[arg-type]
@@ -192,12 +193,17 @@ def test_lost_samples_are_a_gap(bench: Bench) -> None:
 def test_simulated_and_real_echoes_never_mix(bench: Bench) -> None:
     bench.begin(source="simulated")
     bench.send(12, (SHORT,))
-    assert len(bench.state["echoes"]) == 1
+    assert len(bench.state["echoes"]) == 1  # without those of the invented past
     bench.begin(source="rtlsdr")
     bench.send(6)
     state = bench.state
     assert (state["source"], state["echoes"]) == ("rtlsdr", [])
     assert state["last_hour"]["probable"] == 0
+    real = bench.service.history("rtlsdr", None, 35)
+    assert sum(p[2] + p[3] for p in real["pieces"]) == 0
+    simulated = bench.service.history("simulated", None, 35)
+    assert len(simulated["pieces"]) > 2000
+    assert not list(history_path().parent.glob("*simul*"))
 
 
 def test_what_was_heard_stays_after_stopping(bench: Bench) -> None:
@@ -207,6 +213,92 @@ def test_what_was_heard_stays_after_stopping(bench: Bench) -> None:
     state = bench.state
     assert (state["status"], len(state["echoes"])) == ("stopped", 1)
     assert state["noise_db"] is None
+
+
+# -- history ---------------------------------------------------------------------------------------
+def test_after_a_restart_the_list_and_the_last_hour_go_on(bench: Bench) -> None:
+    bench.begin()
+    bench.send(24, (SHORT,))
+    bench.service.close()  # as when `radio ui` ends
+    bench.service.close()  # (it does so twice)
+    assert bench.service.state()["history_problem"] is None
+    later = Bench()
+    try:
+        assert later.state["echoes"] == []  # nobody listens yet
+        later.now = bench.now + 600
+        later.begin()
+        later.send(14)
+        state = later.state
+        (echo,) = state["echoes"]
+        assert (echo["type"], echo["time"]) == ("short", pytest.approx(T0 + 6, abs=0.1))
+        assert state["last_hour"] == {"probable": 1, "others": 0, "listened_s": 30}
+        assert not echo["detailed"]
+        assert later.service.details(echo["id"]) is None  # its picture isn't stored
+        history = later.service.history("rtlsdr", None, 1)
+        assert sum(p[1] for p in history["pieces"]) == pytest.approx(31, abs=3)
+        assert [c["transmitter"] for c in history["channels"]] == ["GRAVES"]
+    finally:
+        later.service.close()
+
+
+def test_a_sleeping_computer_did_not_listen(bench: Bench) -> None:
+    bench.begin()
+    bench.send(24)
+    bench.now += 3 * 3600  # and the samples go on as if nothing had happened
+    bench.send(24, (SHORT,))
+    history = bench.service.history("rtlsdr", GRAVES.freq, 1)
+    assert sum(p[1] for p in history["pieces"]) == pytest.approx(42, abs=4)
+    assert bench.state["echoes"][0]["time"] == pytest.approx(bench.now - 18, abs=0.2)
+
+
+def test_transmitters_are_kept_apart(bench: Bench) -> None:
+    bench.begin()
+    bench.send(12, (SHORT,))
+    other = GRAVES.model_copy(update={"id": "other", "name": "Other", "freq": GRAVES.freq + 500})
+    bench.service.aim(other)
+    bench.send(8)
+    # (The radio is still where it was, 500 Hz beside, so it doesn't receive the other one.)
+    assert len(bench.state["echoes"]) == 1
+    assert bench.service.history("rtlsdr", other.freq, 1)["freq"] is None
+
+
+def test_a_history_that_cannot_be_written_is_reported(tmp_path: Path) -> None:
+    file = tmp_path / "broken.sqlite3"
+    file.write_bytes(b"this is not a database, but it must not be overwritten" * 20)
+    before = file.read_bytes()
+    bench = Bench(file)
+    try:
+        bench.begin()
+        bench.send(12, (SHORT,))
+        state = bench.state
+        assert len(state["echoes"]) == 1  # it listens all the same
+        assert "aren't being saved" in state["history_problem"]
+        assert file.read_bytes() == before
+    finally:
+        bench.service.close()
+
+
+def test_history_and_csv_from_a_browser(port: int) -> None:
+    assert fetch(port, "history")["pieces"] == []
+    assert not history_path().exists()  # looking creates nothing
+    with ws(port) as conn:
+        assert request(conn, cmd="location", location=GREENWICH.model_dump())["ok"]
+        assert request(conn, cmd="echoes", on=True, transmitter="graves")["ok"]
+        while not until(conn, "echoes")["echoes"]:
+            pass
+    history = fetch(port, "history?source=simulated&days=40")
+    assert history["freq"] == GRAVES.freq
+    assert len(history["pieces"]) > 3000
+    for what in ("echoes", "hours"):
+        url = f"/api/echoes/export/{what}.csv?source=simulated&freq={GRAVES.freq}"
+        status, headers, text = get(port, url)
+        assert status == 200
+        assert f"simulated-meteors-{what}-143.050MHz.csv" in headers["content-disposition"]
+        assert text.count("\n") > 900
+        for private in ("51.4779", "GRAVES", "latitude", "distance", "satellite"):
+            assert private not in text
+    assert get(port, f"/api/echoes/export/echoes.csv?freq={GRAVES.freq}")[2] == ""
+    assert not history_path().exists()
 
 
 # -- satellites ------------------------------------------------------------------------------------

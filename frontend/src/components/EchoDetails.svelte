@@ -13,9 +13,11 @@
   let problem = $state<string | null>(null);
 
   const id = $derived(echo.id);
+  const kept = $derived(echo.detailed);
   $effect(() => {
     const wanted = id;
     problem = null;
+    if (!kept) return;
     getJson<EchoDetails>(`/api/echoes/${wanted}`).then(
       (d) => wanted === id && (details = d),
       (e: unknown) => wanted === id && (problem = e instanceof Error ? e.message : String(e)),
@@ -40,6 +42,8 @@
   <h3>Measured <Origin of="received" /></h3>
   {#if details?.id === echo.id}
     <EchoPlots echo={details} />
+  {:else if !kept}
+    <p>Its spectrum is only kept while radiokit runs.</p>
   {:else if problem}
     <p role="alert">{problem}</p>
   {:else}
