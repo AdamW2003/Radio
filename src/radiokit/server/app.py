@@ -30,22 +30,27 @@ from radiokit.server.config import (
     rate_options,
 )
 from radiokit.server.engine import Engine, EngineError
+from radiokit.server.filejob import JobError
 from radiokit.server.hub import ClientChannel, Hub
 from radiokit.server.meteor import MeteorError, MeteorService
+from radiokit.server.packets import PacketService
 from radiokit.server.passes import PassService
 from radiokit.server.protocol import (
     PROTOCOL_VERSION,
     Ack,
     CancelDecoding,
     CancelMeteor,
+    CancelPackets,
     Center,
     ClearScan,
     DecodeMeteor,
+    DecodePackets,
     DecodeRecording,
     EngineCommand,
     Listen,
     ListenTo,
     MeteorCommand,
+    PacketCommand,
     PassCommand,
     Playback,
     RecordPass,
@@ -354,6 +359,20 @@ def _run_sstv_command(sstv: SstvService | None, cmd: SstvCommand) -> None:
         raise EngineError("invalid", str(exc)) from exc
 
 
+def _run_packet_command(packets: PacketService | None, cmd: PacketCommand) -> None:
+    """Carry out a command about packets (reads files, so not on the event loop)."""
+    if packets is None:
+        raise EngineError("invalid", "Packet radio is not available")
+    try:
+        match cmd:
+            case DecodePackets():
+                packets.decode_file(cmd.recording)
+            case CancelPackets():
+                packets.cancel_file()
+    except JobError as exc:
+        raise EngineError("invalid", str(exc)) from exc
+
+
 def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
     """Carry out a command about passes (may write a file, so not on the event loop)."""
     if passes is None:
@@ -422,6 +441,9 @@ async def _answer(
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, MeteorCommand):
             work = asyncio.to_thread(_run_meteor_command, meteor, cmd)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        elif isinstance(cmd, PacketCommand):
+            work = asyncio.to_thread(_run_packet_command, engine.packets, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PassCommand):
             work = asyncio.to_thread(_run_pass_command, passes, cmd)

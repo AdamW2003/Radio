@@ -44,6 +44,7 @@ from radiokit.server.config import (
     build_source,
     check_center_freq,
 )
+from radiokit.server.packets import PacketService
 from radiokit.server.protocol import encode_audio
 from radiokit.server.receiver import (
     AUDIO_RATE,
@@ -225,6 +226,7 @@ class Engine:
         sstv: Decodes pictures from the same blocks, if given.
         aircraft: Decodes ADS-B from the same blocks, if given.
         ships: Decodes AIS from the same blocks, if given.
+        packets: Decodes packet radio from the same blocks, if given.
         scanner: Gets the blocks instead of all others while scanning, if given.
     """
 
@@ -239,10 +241,15 @@ class Engine:
         aircraft: AircraftService | None = None,
         scanner: ScanService | None = None,
         ships: ShipService | None = None,
+        packets: PacketService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
         self.sstv = sstv
+        self.packets = packets
+        self._readers: list[SstvService | PacketService] = [
+            service for service in (sstv, packets) if service is not None
+        ]
         self._trackers: dict[Tracked, Tracker[Any, Any]] = {
             service.kind: service for service in (aircraft, ships) if service is not None
         }
@@ -292,8 +299,8 @@ class Engine:
         """Start the engine's threads (idle until :meth:`start`)."""
         self._spectrum.start()
         self._audio.start()
-        if self.sstv is not None:
-            self.sstv.launch()
+        for reader in self._readers:
+            reader.launch()
         for tracker in self._trackers.values():
             tracker.launch()
         if self.scanner is not None:
@@ -315,8 +322,8 @@ class Engine:
                 log.error("the disk did not respond; a recording may be incomplete")
         self._audio.stop()
         self._spectrum.stop()
-        if self.sstv is not None:
-            self.sstv.close()
+        for reader in self._readers:
+            reader.close()
         for tracker in self._trackers.values():
             tracker.close()
         if self.scanner is not None:
@@ -530,8 +537,8 @@ class Engine:
         if self._recording is not None:
             self._recording.offer_iq(block)
         self._audio.offer(block)
-        if self.sstv is not None:
-            self.sstv.offer(block)
+        for reader in self._readers:
+            reader.offer(block)
         for tracker in self._trackers.values():
             tracker.offer(block)
         self._spectrum.offer(block)
@@ -664,20 +671,19 @@ class Engine:
         for tracker in self._trackers.values():
             receives = tracker.receives(source.center_freq, source.sample_rate)
             tracker.begin(self._config.kind, receives)
-        if self.sstv is None:
-            return
         name: str = self._config.kind
         started = None
         if isinstance(source, FileSource) and self._config.recording is not None:
             name = self._config.recording
             started = self.library.started(name) + dt.timedelta(seconds=source.position_s)
         index = source.stats.samples_delivered + source.stats.dropped_samples
-        self.sstv.begin(StreamOrigin(name, index, started))
+        for reader in self._readers:
+            reader.begin(StreamOrigin(name, index, started))
 
     def _announce_end(self) -> None:
         """Tell the decoders that nothing more follows."""
-        if self.sstv is not None:
-            self.sstv.end()
+        for reader in self._readers:
+            reader.end()
         for tracker in self._trackers.values():
             tracker.end()
 

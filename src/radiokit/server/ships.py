@@ -20,7 +20,7 @@ from radiokit.ais.demod import FREQ_HZ, SAMPLE_RATE, Frame, FrameFinder
 from radiokit.ais.message import AID_TYPES, STATUS_NAMES, Eta, Kind, Message, ship_type_name
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.config import Location
-from radiokit.server.tracking import Tracker
+from radiokit.server.tracking import Tracker, from_here
 
 __all__ = ["ShipListener", "ShipService", "is_ais"]
 
@@ -226,7 +226,7 @@ class ShipService(Tracker[_Ship, tuple[Frame, Message]]):
 
     def _describe(self, item: _Ship, place: Location | None) -> dict[str, Any]:
         s = item
-        distance, bearing = self._from_here(place, s.position)
+        distance, bearing = from_here(place, s.position)
         kind = None
         if s.kind == "aid":
             kind = None if s.aid_type is None else AID_TYPES[s.aid_type]

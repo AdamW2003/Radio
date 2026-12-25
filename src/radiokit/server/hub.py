@@ -221,6 +221,9 @@ class Hub:
     def on_meteor(self, state: dict[str, Any]) -> None:
         self._announce("meteor", state)
 
+    def on_packets(self, state: dict[str, Any]) -> None:
+        self._announce("packets", state)
+
     def on_scan(self, state: dict[str, Any]) -> None:
         self._announce("scan", state)
 

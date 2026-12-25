@@ -15,6 +15,7 @@ import {
   type Location,
   type MeteorGallery,
   type MeteorState,
+  type PacketState,
   type ModeInfo,
   type PassState,
   type Picture,
@@ -181,6 +182,7 @@ class Radio {
   gallery = $state.raw<Gallery | null>(null);
   galleryError = $state<string | null>(null);
   meteor = $state.raw<MeteorState | null>(null);
+  packets = $state.raw<PacketState | null>(null);
   /** Images of weather satellites, or why they can't be shown. */
   weather = $state.raw<MeteorGallery | null>(null);
   weatherError = $state<string | null>(null);
@@ -242,6 +244,8 @@ class Radio {
           const changed = this.meteor && m.gallery_rev !== this.meteor.gallery_rev;
           this.meteor = m;
           if (changed) void this.loadWeather();
+        } else if (m.type === "packets") {
+          this.packets = m;
         } else if (m.type === "passes") {
           this.passes = m;
         } else if (m.type === "satellites") {
@@ -472,6 +476,15 @@ class Radio {
 
   stopMakingImages(): Promise<boolean> {
     return this.send({ cmd: "meteor_cancel" });
+  }
+
+  /** Read the packets in a recording, in the background. */
+  readPackets(recording: string): Promise<boolean> {
+    return this.send({ cmd: "packets", recording });
+  }
+
+  stopReadingPackets(): Promise<boolean> {
+    return this.send({ cmd: "packets_cancel" });
   }
 
   /** Delete for good. Only call these after the user has confirmed it. They return any problem. */

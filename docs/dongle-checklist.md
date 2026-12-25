@@ -253,6 +253,20 @@ sky. The bias tee isn't needed; leave it off.
 If SatDump fails, start it by hand: `satdump meteor_m2-x_lrpt baseband FILE.sigmf-data out --samplerate 1024000 --baseband_format cu8
 --freq_shift 250000`. Version 2 needs `satdump pipeline` in front. The arguments are made by `command()` in `src/radiokit/server/satdump.py`.
 
+**Packet radio.** Try the decoder on the ground first, then the space station. Each leg about 16 cm for 437.825 MHz, 49 cm for 145.825 MHz. The bias
+tee stays off.
+
+- [ ] **On the ground:** where amateur radio stations use APRS (144.39 MHz in North America, 144.8 MHz in most of Europe),
+  `uv run radio decode packet -f 144.8M -t 10m` prints packets with sensible positions.
+- [ ] **Which frequency (person):** receive passes above 40° on 437.825 and on 145.825 MHz. Write down the date and where packets were heard: ____ .
+  Then update the order, comment and date in `src/radiokit/config/satellites.toml`. Check the [ARISS status](https://www.ariss.org/current-status-of-iss-stations.html) first: with the
+  radio switched off, silence says nothing about the decoder.
+- [ ] **From the space station:** packets went through a relay marked with *, such as RS0ISS or NA1SS.
+- [ ] **Doppler shift:** the measured offset of a packet, less the dongle's own error, agrees with the calculated Doppler shift to within 1 kHz. It
+  falls during the pass, from about +10 to −10 kHz at 437.825 MHz.
+- [ ] **On the map (person):** stations are within the area that the space station covered, and where their operators say (often on aprs.fi).
+- [ ] **Again from the recording:** *Read packets* finds at least as many packets as were read during the pass.
+
 ## 12. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).

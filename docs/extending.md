@@ -89,10 +89,10 @@ it on first use of the registry. A plugin that fails to import produces a warnin
 skipped; it doesn't break the CLI.
 
 **Inside radiokit**, put the module in `src/radiokit/decoders/` and import it in
-`available_decoders()`, as is done for `ook`, `sstv`, `adsb` and `ais`.
+`available_decoders()`, as is done for `ook`, `sstv`, `adsb`, `ais` and `packet`.
 
 **Decoders that work on demodulated audio** can also accept WAV files: implement the class method
-`for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` does. `radio decode mything
+`for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` and `PacketDecoder` do. `radio decode mything
 --file x.wav` then uses them.
 
 ### Testing it without hardware
@@ -109,7 +109,10 @@ iq = src.capture(200_000)
 dets = MyDecoder(1.024e6).process(iq) + ...
 ```
 
-For whole transmissions there are ready-made emitters, such as `SstvStation`, `AdsbTraffic` and `AisTraffic`.
+For whole transmissions there are ready-made emitters, such as `SstvStation`, `AdsbTraffic`, `AisTraffic` and `PacketTraffic`.
+
+If your signal has HDLC frames (flags, bit stuffing and a 16-bit checksum), [`radiokit/hdlc.py`](../src/radiokit/hdlc.py) reads and makes them.
+AIS and packet radio share it.
 
 To create a small committed fixture, follow `scripts/make_fixtures.py`. Use a low sample
 rate (250 kS/s) and cu8 so it stays well under a few hundred KB, and run `make fixtures`.

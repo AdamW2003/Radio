@@ -2,7 +2,8 @@
 
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
-``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``satellites`` (on every change,
+``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``packets`` (likewise, at most
+twice a second), ``satellites`` (on every change,
 and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and
 ``ships`` (at most once a second, when they have changed) and ``scan`` (at most twice a second,
 likewise).
@@ -146,6 +147,30 @@ The ``meteor`` message is about making weather images from recordings, on every 
       found                 id of the pass in the gallery, or null: there was no image in it
       problem               why it failed, or null. Finding nothing is not a failure
       snr_db                best signal while it was recorded, dB above the noise, or null
+
+The ``packets`` message is what was read of packet radio, during a pass or from a recording. A new
+one of these replaces what was there. All of it is what somebody sent, under any name; texts can
+contain any printable character::
+
+    receiving     frequency on which packets are being read, or null
+    from          null if nothing was read yet, else: recording (its id, or null), simulated, freq
+                  (null for a recording of audio), started
+    count         packets so far
+    packets       the latest 60, the newest first: id (counts up), time, source, destination, path
+                  (``*`` after the last station that relayed it)
+      report                "position", "object", "message", "status" or "other"
+      name, to              of an object that is reported on; whom a message is for
+      text                  comment, message or status, or all of it if it isn't understood
+      signal_db (dBFS), offset_hz   null for audio; the offset is measured, and includes both the
+                            Doppler shift and the dongle's error
+    stations      those heard, and objects they report on, at most 200, the latest first
+      id, name, reporter    id: letters, digits and a hyphen; reporter: null for a station itself
+      packets, time, relayed_by (a list)
+      latitude, longitude   as they claim, or null
+      within_km             it can be this far from there, or null: as exact as they come
+      symbol, course, speed_kn, altitude_m, text
+      distance_km, bearing_deg   from the stored location
+    job           the latest recording, or null: recording, running, progress, found, problem, freq
 
 Where a weather image is on the ground comes from ``GET /api/meteor/{pass}/{file}/map``, a grid of
 calculated places (:meth:`radiokit.server.swath.Swath.mesh`), and how far its coastlines are from
@@ -521,6 +546,19 @@ class CancelDecoding(_Request):
     cmd: Literal["sstv_cancel"]
 
 
+class DecodePackets(_Request):
+    """Read the packets in a recording, in the background."""
+
+    cmd: Literal["packets"]
+    recording: str = Field(max_length=255)
+
+
+class CancelPackets(_Request):
+    """Stop reading packets from a recording."""
+
+    cmd: Literal["packets_cancel"]
+
+
 class Listen(_Request):
     """Start or stop sending audio to this browser."""
 
@@ -607,22 +645,26 @@ PassCommand = (
 ScanCommand = ClearScan
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
 MeteorCommand = DecodeMeteor | CancelMeteor
-Command = Annotated[
-    EngineCommand | ScanCommand | SstvCommand | MeteorCommand | PassCommand | Listen | Ack,
-    Field(discriminator="cmd"),
-]
+PacketCommand = DecodePackets | CancelPackets
+AnyCommand = (
+    EngineCommand
+    | ScanCommand
+    | SstvCommand
+    | MeteorCommand
+    | PacketCommand
+    | PassCommand
+    | Listen
+    | Ack
+)
+Command = Annotated[AnyCommand, Field(discriminator="cmd")]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
 
 
-def parse_command(
-    text: str,
-) -> EngineCommand | ScanCommand | SstvCommand | MeteorCommand | PassCommand | Listen | Ack:
+def parse_command(text: str) -> AnyCommand:
     """Validate one incoming JSON message.
 
     Raises:
         pydantic.ValidationError: For anything that isn't exactly a known command.
     """
-    cmd: EngineCommand | ScanCommand | SstvCommand | MeteorCommand | PassCommand | Listen | Ack = (
-        _commands.validate_json(text)
-    )
+    cmd: AnyCommand = _commands.validate_json(text)
     return cmd

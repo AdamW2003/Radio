@@ -40,6 +40,7 @@ from radiokit.server.config import (
 )
 from radiokit.server.engine import PASS_BYTES_PER_S, Engine, EngineError, PassTarget
 from radiokit.server.orbit import Observer, OrbitStore, Pass, Predictor, coverage_km
+from radiokit.server.packets import PacketService
 from radiokit.server.passplan import Wish, choose
 from radiokit.server.recordings import PassInfo
 from radiokit.server.sstv import SstvService
@@ -173,11 +174,13 @@ class PassService:
         settings_file: Path | None = None,
         clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
         satellites: dict[str, Satellite] | None = None,
+        packets: PacketService | None = None,
     ) -> None:
         self._satellites = satellites or load_satellites()
         self._listener = listener
         self._engine = engine
         self._sstv = sstv
+        self._packets = packets
         self._orbits = orbits or OrbitStore(self._satellites)
         self._file = settings_file or config_dir() / "station.json"
         self._clock = clock
@@ -587,6 +590,8 @@ class PassService:
         )
         problem = self._command(lambda: self._engine.begin_pass(target))
         if problem is None:
+            if self._packets is not None and downlink.type == "packet":
+                self._packets.listen(downlink.freq)
             self._notice = None
             self._active = _Reception(pass_id, satellite, downlink, passing)
         else:
@@ -596,6 +601,8 @@ class PassService:
     def _end(self) -> None:
         active, self._active = self._active, None
         assert active is not None
+        if self._packets is not None:
+            self._packets.listen(None)
         problem = self._command(self._engine.end_pass)
         if problem is not None:
             self._notice = (active.satellite.id, f"The radio could not be put back. {problem}")

@@ -21,6 +21,7 @@ from radiokit.server.engine import Engine
 from radiokit.server.gallery import Gallery
 from radiokit.server.hub import Hub
 from radiokit.server.meteor import MeteorGallery, MeteorService
+from radiokit.server.packets import PacketService
 from radiokit.server.passes import PassService
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
@@ -75,6 +76,7 @@ def make_server(
     library = RecordingLibrary(recordings)
     sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
     aircraft, ships = AircraftService(hub), ShipService(hub)
+    packets = PacketService(hub, library)
     engine = Engine(
         hub,
         config=config,
@@ -84,13 +86,14 @@ def make_server(
         aircraft=aircraft,
         scanner=ScanService(hub),
         ships=ships,
+        packets=packets,
     )
     if config is not None and preset_decoder == "sstv" and receiver is not None:
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))
 
-    passes = PassService(hub, engine, sstv)
+    passes = PassService(hub, engine, sstv, packets=packets)
     meteor = MeteorService(hub, library, MeteorGallery(library.folder / "meteor"))
-    aircraft.location = ships.location = lambda: passes.settings.location
+    aircraft.location = ships.location = packets.location = lambda: passes.settings.location
 
     def ready() -> None:
         if autostart and config is not None:

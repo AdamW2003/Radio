@@ -14,6 +14,7 @@
   import MapTab from "./MapTab.svelte";
   import MeteorStatus from "./MeteorStatus.svelte";
   import OrbitData from "./OrbitData.svelte";
+  import PacketPanel from "./PacketPanel.svelte";
   import PassAction from "./PassAction.svelte";
   import PassTable from "./PassTable.svelte";
   import Reception from "./Reception.svelte";
@@ -66,8 +67,19 @@
   );
   const fixOf = (p: SatellitePass) => fixes.find((f) => f.satellite.id === p.satellite)?.fix ?? null;
 
-  const present = $derived(new Set([...byId.keys(), ...passes.map((p) => p.id)]));
-  const highlighted = $derived(highlightedPass(satelliteHighlight.among(present), passes));
+  const stations = $derived(radio.packets?.stations ?? []);
+  const stationIds = $derived(new Set(stations.map((s) => s.id)));
+  const present = $derived(new Set([...byId.keys(), ...passes.map((p) => p.id), ...stationIds]));
+  const chosen = $derived(satelliteHighlight.among(present));
+  /** Id of a station. */
+  const station = $derived(chosen !== null && stationIds.has(chosen) ? chosen : null);
+  const highlighted = $derived(highlightedPass(station ? null : chosen, passes));
+  /** Packets are, or can be, received. */
+  const packets = $derived(
+    radio.packets && (radio.packets.from || shown.some((s) => downlinkOf(s).type === "packet"))
+      ? radio.packets
+      : null,
+  );
   /** The one in the sky view: what is pointed at or was clicked, or else the next. */
   const selected = $derived(highlighted.pass ?? next);
   const selectedFix = $derived(selected && hasRisen(selected, now) ? fixOf(selected) : null);
@@ -120,7 +132,7 @@
         </p>
       {/if}
       <span class="tag" title="From orbit data. It doesn't mean that anything is received.">
-        Calculated, not received
+        {stations.some((s) => s.latitude !== null) ? "Satellites: calculated. ◇ Stations: received" : "Calculated, not received"}
       </span>
     {/snippet}
 
@@ -128,8 +140,9 @@
       <SatelliteMap
         bind:this={chart}
         placed={fixes}
+        {stations}
         {home}
-        highlighted={highlighted.satellite}
+        highlighted={station ?? highlighted.satellite}
         {now}
       />
     {/snippet}
@@ -197,6 +210,18 @@
             {/if}
           </div>
           <div class="action"><PassAction pass={selected} {info} nameOf={nameOfPass} /></div>
+        </section>
+      {/if}
+      {#if packets}
+        <section aria-labelledby="packets-title">
+          <h2 id="packets-title">Packet radio</h2>
+          {#if !packets.from}
+            <p class="muted">
+              Stations relayed by the space station appear here and on the map during its passes. If nothing is
+              heard in a high pass, choose its other frequency below: sources disagree on which one is used.
+            </p>
+          {/if}
+          <PacketPanel info={packets} highlighted={station} />
         </section>
       {/if}
       {#if radio.meteor && radio.weather}

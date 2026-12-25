@@ -16,7 +16,7 @@ from radiokit.decoders.adsb import AdsbDecoder
 from radiokit.decoders.base import Detection
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.config import Location
-from radiokit.server.tracking import Tracker
+from radiokit.server.tracking import Tracker, from_here
 
 __all__ = ["AircraftListener", "AircraftService", "is_adsb"]
 
@@ -184,7 +184,7 @@ class AircraftService(Tracker[_Aircraft, Detection]):
         place = self.location()
         if place != self._reach_from:
             self._reach, self._reach_from = [0.0] * _SECTORS, place
-        distance, bearing = self._from_here(place, position)
+        distance, bearing = from_here(place, position)
         if distance is not None and bearing is not None and distance <= _FARTHEST_KM:
             sector = bearing * _SECTORS // 360
             self._reach[sector] = max(self._reach[sector], distance)
@@ -209,7 +209,7 @@ class AircraftService(Tracker[_Aircraft, Detection]):
 
     def _describe(self, item: _Aircraft, place: Location | None) -> dict[str, Any]:
         a = item
-        distance, bearing = self._from_here(place, a.position)
+        distance, bearing = from_here(place, a.position)
 
         def current(seen: float) -> bool:
             return self._as_of - seen <= _FORGET_S

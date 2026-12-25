@@ -103,6 +103,12 @@
         <b>Show on the map</b> lays an image under the coastlines. Its place is calculated, so it can be off by some
         kilometers; <b>Move it to fit</b> uses the coastlines to correct that.
       </p>
+      <p>
+        <b>Packet radio</b> is a choice under the frequency of the ISS: its radio repeats short messages of amateur
+        radio stations. Those that send a position appear on the map as ◇. It isn't certain which of the two
+        frequencies is in use, and the radio is often off. <b>Read packets</b> does the same with a recording. Anybody
+        can send anything, so don't rely on it.
+      </p>
       <h3 class="next">Scanner tab</h3>
       {@render list(SCANNER_KEYS)}
       <p>

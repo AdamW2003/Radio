@@ -252,6 +252,17 @@ times are **calculated from orbit data**. They need no radio and don't mean that
     measured, and the page says so.
   - An image has no place if the recording has no orbit (because it wasn't recorded as a pass), if another satellite was received than the
     planned one, or if its times are lost.
+- **Packet radio** appears when it is chosen as the frequency of the space station. Its radio repeats packets that amateur radio stations send
+  up, many of them with a position (APRS). They are read during the pass, or later with **Read packets** in *Recordings*.
+  - **Which frequency** is in use is uncertain: ARISS named 437.825 MHz on 22 December 2026, while testing, and AMSAT the usual 145.825 MHz. Hence
+    the choice. The radio is often switched off, so hearing nothing is normal.
+  - **Stations** that sent a position are on the map as ◇, and satellites as before. Stations are *received*, satellites *calculated*. If a
+    station leaves out digits of its position on purpose, the label says how exact it is.
+  - **The list** has the latest 60 packets: sender, the relays (* marks the one that repeated it last), how far the signal was from its
+    frequency, time and content. That distance is Doppler shift plus the dongle's own error. It is measured, not calculated.
+  - **Nothing is verified.** The checksum shows that a packet arrived as it was sent, not that its content or its sender is true.
+    Control characters are taken out, the length is limited, and everything is shown as plain text.
+  - The packets themselves aren't stored, only the recording. They are forgotten when radiokit is closed.
 - Digital signals such as Meteor's are silent, since they sound like noise. They are 150 kHz wide and are received 250 kHz away from the center,
   clear of the spike that dongles have there.
 - The satellites and their frequencies are in `src/radiokit/config/satellites.toml`, with sources and the date they were checked.
@@ -320,6 +331,8 @@ flowchart LR
     AIR --> HUB
     ENG -->|"bounded queue"| AIS["Ships thread<br/>GMSK → messages → tracks"]
     AIS --> HUB
+    ENG -->|"bounded queue"| PKT["Packet thread<br/>FM → tones → AX.25 → stations"]
+    PKT --> HUB
     ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
     SCN --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
@@ -346,6 +359,9 @@ flowchart LR
   ships with 40 earlier positions each are kept. What tracking aircraft and ships have in common is in `server/tracking.py`.
 - **Both AIS channels come from one capture.** 288 kS/s around 162 MHz puts them 25 kHz to each side of the DC spike, outside the filters, and
   is 30 samples per bit. A message is found by its training sequence and start flag, which also give the timing and the frequency error.
+- **Packets are found without knowing the Doppler shift.** Receivers 3 kHz apart cover 11 kHz to each side, which is enough for the space station at
+  437.825 MHz and for the dongle's error. The one that fits best is used, and the frequency measured from it. So this needs neither an orbit nor a
+  location. At most 200 stations are kept. AIS uses the same framing (`radiokit/hdlc.py`).
 - **Scanning never uses samples from before a retune.** Blocks labelled with the old frequency are ignored, and so are the first 25 ms after the
   new one appears: with a dongle (R820T) the samples were right 3 ms after tuning at the latest, in 120 retunes. A look that lost
   samples is repeated, and one that was skipped in the queue isn't counted.

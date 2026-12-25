@@ -4,7 +4,7 @@ A clean, tested Python foundation for working with an **RTL-SDR Blog V3** on Lin
 **acquire** IQ from the dongle, **record** it to SigMF without dropping samples, **play it back**
 as if it were live, **look at it** (spectrum, waterfall, band scan), **demodulate** it
 (WBFM, NBFM, AM, USB/LSB) and **decode** it with plug-in decoders, including ADS-B from
-aircraft, AIS from ships and SSTV pictures as sent by the International Space Station. All of it works from the command line, from Python, and
+aircraft, AIS from ships, and SSTV pictures and packet radio (APRS) as sent by the International Space Station. All of it works from the command line, from Python, and
 most of it in a [browser interface](#browser-interface).
 
 It is also a base to build on (weather satellites, ISM sensors, pagers, scanners…). Hardware is just one interchangeable source, so every part works on a machine without a
@@ -61,7 +61,7 @@ once. It has the commands, the expected results, and what has been confirmed so 
 **No dongle?** Every live command accepts `--simulate`, which uses a virtual radio with FM
 stations at 88.5, 94.9, 99.5, 100.1 and 104.3 MHz, AM airband at 121.5 MHz, NBFM at
 146.52 MHz, five more airband stations that transmit now and then (119.1, 124.2, 124.2083, 129.425 and
-134.975 MHz), an SSTV station that repeats a test card at 145.8 MHz, an OOK sensor at 433.92 MHz
+134.975 MHz), an SSTV station that repeats a test card at 145.8 MHz, packet radio at 145.825 and 437.825 MHz, an OOK sensor at 433.92 MHz
 and a CW carrier at 7.1 MHz. The bundled recordings
 in [`data/samples/`](data/samples) work with every file-based command:
 
@@ -163,7 +163,7 @@ don't matter.
 | Airband (voice) | 125 MHz | 57 cm |
 | Amateur radio (2 m), space station | 146 MHz | 49 cm |
 | Ships (AIS), marine radio | 162 MHz | 44 cm |
-| Sensors, remote controls | 434 MHz | 16 cm |
+| Sensors, remote controls, space station (packet radio, 70 cm) | 434 MHz | 16 cm |
 | Aircraft positions (ADS-B) | 1090 MHz | 6.9 cm |
 
 Near a window or outside is best, away from computers. Hold it upright first, then try it flat.
@@ -310,6 +310,16 @@ terminal. Everything else works without it.
 
 *No image found* happens often, above all at the beginning. The usual causes are a low pass, the antenna or the gain.
 
+**To see who talks through the space station,** choose **Packet radio** as the frequency of the ISS and receive a pass. Its radio repeats short
+messages (packets) of amateur radio stations. They are listed under **Packet radio**, and stations that send their position appear on the map
+as ◇. **Read packets,** in *Recordings*, does the same with a recording.
+
+> **Which frequency?** In December 2026 sources disagree: [ARISS](https://www.ariss.org/current-status-of-iss-stations.html) lists 437.825 MHz as
+> active while the radio is being tested, others the usual 145.825 MHz. If you hear nothing in a high pass, try the other one. Often the radio
+> is switched off altogether. Each leg of the antenna is about 16 cm long for 437.825 MHz and 49 cm for 145.825 MHz.
+
+Anybody can send anything under any name, so don't rely on these positions and messages.
+
 A recording doesn't contain your location, but its times tell somebody who knows about orbits roughly where it was made.
 
 ### Scanner
@@ -395,7 +405,7 @@ More detail and how it works inside: [docs/ui.md](docs/ui.md).
 | `radio listen -f 100.1M --demod wbfm` | Live demodulation |
 | `radio spectrum -f 433.92M [--live] [--file REC] [-o img.png]` | PSD + waterfall, detected signals, clipping |
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
-| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb` or `ais` (`--nmea` prints AIVDM sentences for other programs) |
+| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb`, `packet` (AX.25 and APRS at 1200 baud; also reads WAV) or `ais` (`--nmea` prints AIVDM sentences for other programs) |
 | `radio decoders` | List decoders and their options |
 | `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft and ship maps, scanner and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
@@ -421,7 +431,7 @@ flowchart LR
     end
     subgraph Proc["processing"]
         DEM["demod/<br/>WBFM · NBFM · AM · USB · LSB"]
-        DEC["decoders/<br/>plugin registry (ook, sstv, adsb, ais, …)"]
+        DEC["decoders/<br/>plugin registry (ook, sstv, packet, adsb, ais, …)"]
         ANA["analysis/<br/>spectrum · detection · scanner"]
     end
     subgraph Sinks["sinks/ (Sink)"]
@@ -501,15 +511,18 @@ src/radiokit/
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
-  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, ADS-B, AIS
+  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, packet radio, ADS-B, AIS
   sstv/       SSTV modes (PD120, PD180, Robot 36), receiver, encoder for tests
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
+  packet/     1200 baud AFSK demodulator, AX.25 frames, APRS reports, encoder for simulation
+  hdlc.py     frames with flags, stuffed bits and a checksum, for AIS and packet radio
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml, satellites.toml
   cli/        `radio` (typer)
-  server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), aircraft, ships, scanner,
+  server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), packet radio,
+              aircraft, ships, scanner,
               WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
@@ -577,6 +590,10 @@ command line and in the browser. Their positions have not been compared with ano
 Making weather images has only been tried with a stand-in for SatDump, written after the source code of versions 1.2.2 and 2: neither the
 real program nor a real pass of a weather satellite has been used yet. The places of images on the map agree with SatDump's formulas to within
 100 m, and errors put into simulated images are measured to within 3 km. How large the error of real images is remains to be seen.
+
+Packet radio has been checked against the examples in the APRS specification, and its demodulator only against simulated signals: there it
+reads nearly every packet from 10 dB above the noise, and none at 7 dB. No packet from the space station or any other real station has
+been received yet.
 
 AIS decoding has been checked against published sentences with known contents, and its demodulator only against simulated signals:
 no recording by others was found whose license allows using it. A dongle received on 162 MHz for four

@@ -89,8 +89,8 @@
   }
 
   /* There is much below the list. Rather scroll to that than have a list of four. */
-  aside.satellites :global(.scroll),
-  aside.aircraft :global(.scroll) {
+  aside.satellites > :global(.scroll),
+  aside.aircraft > :global(.scroll) {
     min-height: 246px;
   }
 

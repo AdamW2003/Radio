@@ -116,15 +116,19 @@ export interface SstvState extends SstvSettings {
   /** Changes when the gallery should be fetched again. */
   gallery_rev: number;
   /** The recording last searched for pictures. */
-  job: {
-    recording: string;
-    running: boolean;
-    progress: number;
-    found: number;
-    problem: string | null;
-    /** Frequency searched in an IQ recording. */
-    freq: number | null;
-  } | null;
+  job: FileJob | null;
+}
+
+/** A recording that is being decoded, or was. */
+export interface FileJob {
+  recording: string;
+  running: boolean;
+  /** 0 to 1. */
+  progress: number;
+  found: number;
+  problem: string | null;
+  /** Frequency searched in an IQ recording. */
+  freq: number | null;
 }
 
 export interface Location {
@@ -558,6 +562,57 @@ export interface MeteorState {
   } | null;
 }
 
+/** Who is heard by packet radio. All of it is what somebody sent, under any name. */
+export interface PacketStation {
+  id: string;
+  name: string;
+  /** Null for a station. Otherwise this is something that the reporter says is there. */
+  reporter: string | null;
+  packets: number;
+  time: string;
+  relayed_by: string[];
+  latitude: number | null;
+  longitude: number | null;
+  /** It can be this far from there, because the sender left digits out. */
+  within_km: number | null;
+  symbol: string | null;
+  course: number | null;
+  speed_kn: number | null;
+  altitude_m: number | null;
+  text: string | null;
+  distance_km: number | null;
+  bearing_deg: number | null;
+}
+
+export interface RadioPacket {
+  id: number;
+  time: string;
+  source: string;
+  destination: string;
+  path: string;
+  report: "position" | "object" | "message" | "status" | "other";
+  name: string | null;
+  to: string | null;
+  text: string;
+  signal_db: number | null;
+  /** Measured: Doppler shift and the dongle's error together. */
+  offset_hz: number | null;
+}
+
+/** Packets read during a pass or from a recording. */
+export interface PacketState {
+  type: "packets";
+  /** The frequency on which they are being read. */
+  receiving: number | null;
+  from: { recording: string | null; simulated: boolean; freq: number | null; started: string } | null;
+  count: number;
+  /** The newest first. */
+  packets: RadioPacket[];
+  /** The one heard last comes first. */
+  stations: PacketStation[];
+  job: FileJob | null;
+}
+
 export interface Hello {
   type: "hello";
   version: string;
@@ -667,6 +722,7 @@ export type ServerMessage =
   | EngineState
   | SstvState
   | MeteorState
+  | PacketState
   | PassState
   | SatelliteState
   | AircraftState
@@ -698,6 +754,8 @@ export type Request =
   | { cmd: "sstv_cancel" }
   | { cmd: "meteor"; recording: string }
   | { cmd: "meteor_cancel" }
+  | { cmd: "packets"; recording: string }
+  | { cmd: "packets_cancel" }
   | { cmd: "location"; location: Location | null }
   | { cmd: "auto_record"; on: boolean; min_elevation: number }
   | {

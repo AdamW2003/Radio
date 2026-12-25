@@ -38,15 +38,22 @@
   });
 
   // Pointing at the map may concern a row that is scrolled out of sight.
+  // (Not `scrollIntoView`: what surrounds the table would scroll too, away from the pointer.)
+  let list = $state<HTMLElement>();
   let body = $state<HTMLElement>();
   $effect(() => {
-    if (highlighted && !pointed && !focused) {
-      body?.querySelector(`[${attribute}="${highlighted}"]`)?.scrollIntoView({ block: "nearest" });
-    }
+    if (!highlighted || pointed || focused || !list || !body) return;
+    const row = body.querySelector(`[${attribute}="${highlighted}"]`)?.getBoundingClientRect();
+    if (!row) return;
+    const { top } = list.getBoundingClientRect();
+    const above = row.top - top - list.querySelector("thead")!.offsetHeight;
+    const below = row.bottom - top - list.clientHeight;
+    if (above < 0) list.scrollTop += above;
+    else if (below > 0) list.scrollTop += below;
   });
 </script>
 
-<div class="scroll">
+<div class="scroll" bind:this={list}>
   <table aria-label={label}>
     <thead>
       <tr>{@render head()}</tr>
