@@ -138,7 +138,7 @@ class Latest<T> {
   }
 }
 
-async function getJson<T>(url: string): Promise<T> {
+export async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
   const body = (await response.json()) as T & { message?: string };
   if (!response.ok) throw new Error(body.message);

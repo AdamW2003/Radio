@@ -278,6 +278,8 @@ class Results:
     images: tuple[RawImage, ...]
     #: Which satellite sent them, by its own account, e.g. ``METEOR-M2-3``.
     satellite: str | None
+    #: How the instrument looks, in SatDump's own words (``projection_cfg``).
+    projection: Any = None
 
 
 def _times(value: Any) -> tuple[float | None, ...] | None:
@@ -309,13 +311,14 @@ def read_images(folder: Path) -> Results:
     place = folder / "MSU-MR"
     files = {e.name: Path(e.path) for e in regular_files(place, (".png",))}
     described: list[Any] = []
-    shared: Any = None
+    projection: Any = None
     with contextlib.suppress(OSError, ValueError, AttributeError):
         product = place / "product.cbor"
         if product.stat().st_size <= _MAX_PRODUCT_BYTES:
             content = cbor.loads(product.read_bytes())
             described = content.get("images") or []
-            shared = (content.get("projection_cfg") or {}).get("timestamps")  # version 2
+            projection = content.get("projection_cfg")
+    shared = projection.get("timestamps") if isinstance(projection, dict) else None  # version 2
     images: list[RawImage] = []
     channels: set[str] = set()
     for entry in described if isinstance(described, list) else []:
@@ -348,4 +351,5 @@ def read_images(folder: Path) -> Results:
     satellite = None
     with contextlib.suppress(OSError, ValueError, AttributeError):
         satellite = json.loads((folder / "dataset.json").read_text("utf-8")).get("satellite")
-    return Results(tuple(images), _printable(satellite, 40) if satellite else None)
+    sender = _printable(satellite, 40) if isinstance(satellite, str) else None
+    return Results(tuple(images), sender, projection)

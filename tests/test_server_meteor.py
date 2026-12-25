@@ -20,11 +20,13 @@ pytest.importorskip("skyfield", reason="needs the 'ui' extra")
 from skyfield.api import EarthSatellite
 
 import fake_satdump
+import meteor_scene
 from radiokit.server import cbor, satdump
 from radiokit.server.meteor import MeteorError, MeteorGallery, MeteorService
 from radiokit.server.orbit import Orbit
 from radiokit.server.recordings import RecordingLibrary
-from test_server_passes import METEOR_4
+from radiokit.server.swath import Geometry, SwathError
+from test_server_passes import METEOR_4, SECOND
 from test_server_web import get, port, request, static, until, ws
 
 __all__ = ["port", "static"]  # fixtures
@@ -319,6 +321,41 @@ def test_the_orbit_in_the_older_form_is_the_same() -> None:
     assert np.linalg.norm(difference) < 0.1
 
 
+# -- on the map ----------------------------------------------------------------------------------
+def test_images_find_their_place(setup: Setup) -> None:
+    setup.install(strips=130)
+    setup.decode()
+    assert all(i["on_map"] for i in setup.gallery.list()[0]["images"])
+    assert setup.gallery.info(NAME).geometry == Geometry()
+    swath = setup.service.place(NAME, "avhrr-221-false-color.png")
+    assert abs(swath.time(4) - dt.datetime(2026, 12, 25, 8, 56, tzinfo=dt.UTC)) < SECOND / 100
+    with pytest.raises(FileNotFoundError):
+        setup.service.place(NAME, "channel-6.png")
+
+
+def test_images_without_an_orbit_or_with_a_wrong_clock_have_no_place(setup: Setup) -> None:
+    setup.install(satellite="METEOR-M2-3")  # not the one whose orbit is stored
+    setup.decode()
+    assert not any(i["on_map"] for i in setup.gallery.list()[0]["images"])
+    with pytest.raises(SwathError, match="Too little is known"):
+        setup.service.place(NAME, "channel-1.png")
+    setup.install(start="2026-12-25T11:56:00+00:00")
+    setup.decode()
+    with pytest.raises(SwathError, match="clock"):
+        setup.service.place(NAME, "channel-1.png")
+
+
+def test_images_of_the_previous_version_are_still_read(setup: Setup) -> None:
+    setup.install()
+    setup.decode()
+    stored = setup.gallery.folder / NAME / "pass.json"
+    content = json.loads(stored.read_text())
+    del content["geometry"]
+    stored.write_text(json.dumps(content))
+    assert setup.gallery.info(NAME).geometry is None
+    assert setup.service.place(NAME, "channel-1.png").geometry == Geometry()
+
+
 # -- files from another program ------------------------------------------------------------------
 def test_cbor() -> None:
     value = {"a": [0, 23, 24, 255, 256, 70_000, 2**40, -1, -500], "b": {"c": None, "d": [True]}}
@@ -401,6 +438,16 @@ def test_over_http(port: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     (folder / "secret.png").write_bytes(b"x")
     for bad in (f"{NAME}/pass.json", f"{NAME}/..%2F..%2Fsecret.png", "..%2F..%2Fx/secret.png"):
         assert get(port, f"/api/meteor/{bad}")[0] == 404
+    status, _, body = get(port, f"/api/meteor/{NAME}/channel-1.png/map")
+    assert status == 200
+    mesh = json.loads(body)
+    assert len(mesh["points"]) == len(mesh["y"])
+    assert get(port, f"/api/meteor/{NAME}/channel-6.png/map")[0] == 404
+    assert get(port, f"/api/meteor/{NAME}/channel-1.png/coast")[0] == 404  # no map in this test
+    coast = tmp_path / "static" / "assets" / "map-fine-x.json"
+    coast.write_bytes(meteor_scene.COAST.read_bytes())
+    status, _, body = get(port, f"/api/meteor/{NAME}/channel-1.png/coast")
+    assert (status, json.loads(body)) == (200, {"match": None})  # it shows no coast
     assert get(port, f"/api/meteor/{NAME}", "DELETE", Origin="https://evil.example")[0] == 403
     assert get(port, f"/api/meteor/{NAME}", "DELETE", **own)[0] == 204
     assert get(port, f"/api/meteor/{NAME}", "DELETE", **own)[0] == 404
@@ -413,5 +460,5 @@ def test_nothing_that_is_stored_tells_the_location(setup: Setup) -> None:
     stored = json.loads((setup.gallery.folder / NAME / "pass.json").read_text())
     assert set(stored) == {
         *("recording", "satellite", "name", "time", "freq", "rate", "snr_db"),
-        *("missing", "northbound", "orbit", "images"),
+        *("missing", "northbound", "orbit", "geometry", "images"),
     }

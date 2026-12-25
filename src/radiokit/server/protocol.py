@@ -147,6 +147,11 @@ The ``meteor`` message is about making weather images from recordings, on every 
       problem               why it failed, or null. Finding nothing is not a failure
       snr_db                best signal while it was recorded, dB above the noise, or null
 
+Where a weather image is on the ground comes from ``GET /api/meteor/{pass}/{file}/map``, a grid of
+calculated places (:meth:`radiokit.server.swath.Swath.mesh`), and how far its coastlines are from
+those of the map from ``GET /api/meteor/{pass}/{file}/coast``
+(:class:`radiokit.server.swath.Comparison`, or null if that can't be told).
+
 ``hello`` has the bands and limits on offer in ``scan``, see
 :func:`radiokit.server.scanplan.scan_options`.
 

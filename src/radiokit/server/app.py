@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -72,6 +73,7 @@ from radiokit.server.receiver import mode_options
 from radiokit.server.scanplan import scan_options
 from radiokit.server.security import LocalOnlyMiddleware
 from radiokit.server.sstv import SstvError, SstvService, mode_choices
+from radiokit.server.swath import SwathError
 
 __all__ = ["STATIC_DIR", "create_app"]
 
@@ -259,7 +261,7 @@ def _add_sstv_api(app: FastAPI, sstv: SstvService) -> None:
         return Response(status_code=204)
 
 
-def _add_meteor_api(app: FastAPI, meteor: MeteorService) -> None:
+def _add_meteor_api(app: FastAPI, meteor: MeteorService, static_dir: Path) -> None:
     """Images of weather satellites: list, view and delete."""
     gallery = meteor.gallery
     gone = "These images no longer exist."
@@ -283,6 +285,31 @@ def _add_meteor_api(app: FastAPI, meteor: MeteorService) -> None:
             return JSONResponse({"message": gone}, 404)
         media_type = "image/jpeg" if path.suffix == ".jpg" else "image/png"
         return FileResponse(path, media_type=media_type, headers={"cache-control": "no-cache"})
+
+    @app.get("/api/meteor/{pass_id}/{name}/map")
+    async def place(pass_id: str, name: str) -> Response:
+        """Where on the ground the image is, see :meth:`radiokit.server.swath.Swath.mesh`."""
+        try:
+            swath = await asyncio.to_thread(meteor.place, pass_id, name)
+            return JSONResponse(await asyncio.to_thread(swath.mesh))
+        except SwathError as exc:
+            return JSONResponse({"message": str(exc)}, 409)
+        except (OSError, ValueError):
+            return JSONResponse({"message": gone}, 404)
+
+    @app.get("/api/meteor/{pass_id}/{name}/coast")
+    async def compare(pass_id: str, name: str) -> Response:
+        """How far coastlines in the image are from the map's: ``match``, or null."""
+        coast = next(iter(sorted(static_dir.glob("assets/map-fine-*.json"))), None)
+        if coast is None:
+            return JSONResponse({"message": "The map has not been built."}, 404)
+        try:
+            found = await asyncio.to_thread(meteor.compare, pass_id, name, coast)
+        except SwathError as exc:
+            return JSONResponse({"message": str(exc)}, 409)
+        except (OSError, ValueError):
+            return JSONResponse({"message": gone}, 404)
+        return JSONResponse({"match": found and dataclasses.asdict(found)})
 
     @app.delete("/api/meteor/{pass_id}")
     async def delete_pass(pass_id: str) -> Response:
@@ -494,7 +521,7 @@ def create_app(
     if engine.sstv is not None:
         _add_sstv_api(app, engine.sstv)
     if meteor is not None:
-        _add_meteor_api(app, meteor)
+        _add_meteor_api(app, meteor, static_dir)
 
     if (static_dir / "index.html").is_file():
         app.mount("/", _Frontend(directory=static_dir, html=True))

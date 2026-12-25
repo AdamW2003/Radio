@@ -23,12 +23,12 @@ function installSatDump(behavior: object) {
 }
 
 /** A recording of a pass, as radiokit makes it. The stand-in doesn't care what is in it. */
-function record(snr: number) {
+function record(snr: number, start = "2026-12-25T08:54:41Z") {
   mkdirSync(recordings, { recursive: true });
   writeFileSync(`${recordings}/${NAME}.sigmf-data`, new Uint8Array(20_000));
   const pass = {
     satellite: "meteor-m2-4", name: "Meteor-M N2-4", catalog_number: 59051, downlink: "lrpt-137.9",
-    type: "lrpt", freq: 137.9e6, bandwidth_hz: 150e3, time: "2026-12-25T08:55:00Z",
+    type: "lrpt", freq: 137.9e6, bandwidth_hz: 150e3, time: start,
   }; // prettier-ignore
   const orbit =
     "OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER," +
@@ -40,7 +40,7 @@ function record(snr: number) {
       "core:datatype": "cu8", "core:sample_rate": 1.024e6, "core:version": "1.0.0", "radiokit:pass": pass,
       "radiokit:orbit": orbit, "radiokit:best_snr_db": snr,
     },
-    captures: [{ "core:sample_start": 0, "core:frequency": 138.15e6, "core:datetime": "2026-12-25T08:54:41Z" }],
+    captures: [{ "core:sample_start": 0, "core:frequency": 138.15e6, "core:datetime": start }],
     annotations: [],
   }; // prettier-ignore
   writeFileSync(`${recordings}/${NAME}.sigmf-meta`, JSON.stringify(meta));
@@ -79,11 +79,27 @@ const gallery = (page: Page) => page.getByRole("dialog", { name: "Weather images
 const make = (page: Page) => list(page).getByRole("button", { name: "Make weather images from" });
 const job = (page: Page) => list(page).getByTestId("meteor-job");
 
-async function openRecordings(page: Page, snr = 11.3) {
-  record(snr);
+async function openRecordings(page: Page, snr = 11.3, start?: string) {
+  record(snr, start);
   await page.goto("/");
   await expect(page.getByRole("status").first()).toHaveText("Connected");
   await page.getByRole("button", { name: "Recordings" }).click();
+}
+
+async function forgetLocation(page: Page) {
+  await page.getByRole("button", { name: "Change location" }).click();
+  await page.getByRole("button", { name: "Forget it" }).click();
+  await expect(page.getByText("Where is your antenna?")).toBeVisible();
+}
+
+/** On the Satellites tab: tell where the antenna is, also if a failed test left a location behind. */
+async function saveLocation(page: Page) {
+  const latitude = page.getByLabel("Latitude");
+  await expect(latitude.or(page.getByRole("button", { name: "Change location" }))).toBeVisible();
+  if (!(await latitude.isVisible())) await forgetLocation(page);
+  await latitude.fill("51.4779");
+  await page.getByLabel("Longitude").fill("0.0");
+  await page.getByRole("button", { name: "Save location" }).click();
 }
 
 test("says how to get SatDump, and finds it once it is there", async ({ page }) => {
@@ -127,6 +143,55 @@ test("makes images from a recording, shows and deletes them", async ({ page }) =
   await expect(gallery(page)).toContainText("No images yet.");
 });
 
+test("lays an image under the coastlines, and measures how well it fits", async ({ page }) => {
+  // The satellite comes over Europe, tilted a little without saying so.
+  const start = "2026-12-25T02:42:00Z";
+  installSatDump({ strips: 300, start: start.replace("Z", "+00:00"), scene: { roll: 0.5, pitch: -2 } });
+  await openRecordings(page, 11.3, start);
+  await make(page).click();
+  await job(page).getByRole("button", { name: "Show images" }).click();
+  const showOnMap = gallery(page).getByRole("button", { name: "Show on the map" });
+  await showOnMap.click();
+  await expect(gallery(page)).toBeHidden();
+
+  // The map is around the location, so that is asked for first.
+  await saveLocation(page);
+  const image = page.getByTestId("image-layer");
+  const controls = page.getByTestId("image-controls");
+  await expect(image).toHaveAttribute("data-loaded", /avhrr-221-false-color\.png$/);
+  await expect(controls).toContainText("On the map: Meteor-M N2-4");
+  const match = controls.getByTestId("match");
+  await expect(match).toContainText("Its place is calculated from the orbit.");
+  await expect(match).toContainText(/Its coastlines are (2[5-9]|3[0-5]) km from those of the map/);
+
+  await controls.getByLabel("Opacity").fill("0.5");
+  await expect(controls.getByLabel("Opacity")).toHaveAttribute("aria-valuetext", "50%");
+  await controls.getByLabel("Move it to fit").check();
+  await controls.getByRole("combobox").selectOption("Channel 2: near infrared, 0.7–1.1 µm");
+  await expect(image).toHaveAttribute("data-loaded", /channel-2\.png$/);
+  await expect(match).toContainText("Its coastlines are");
+  await controls.getByRole("checkbox", { name: "Visible" }).uncheck();
+  await expect(image).toHaveCount(0);
+  await controls.getByRole("checkbox", { name: "Visible" }).check();
+  await expect(image).toHaveAttribute("data-loaded", /channel-2\.png$/);
+  await controls.getByRole("button", { name: "Remove" }).click();
+  await expect(image).toHaveCount(0);
+  await expect(controls).toHaveCount(0);
+
+  // Deleting images takes them off the map, too.
+  await page.getByRole("button", { name: "Gallery (1)" }).click();
+  await gallery(page).getByRole("button", { name: /^Show images from/ }).click();
+  await showOnMap.click();
+  await expect(controls).toBeVisible();
+  await page.getByRole("button", { name: "Gallery (1)" }).click();
+  await gallery(page).getByRole("button", { name: `Delete ${NAME}` }).click();
+  await page.getByRole("dialog", { name: "Delete these images?" }).getByRole("button", { name: "Delete" }).click();
+  await expect(gallery(page)).toContainText("No images yet.");
+  await gallery(page).getByRole("button", { name: "Close" }).click();
+  await expect(controls).toHaveCount(0);
+  await forgetLocation(page);
+});
+
 test("finding nothing is a normal result, with likely causes", async ({ page }) => {
   installSatDump({ result: "nothing" });
   await openRecordings(page, 3.2);
@@ -147,9 +212,7 @@ test("can be stopped, and the tab shows it too", async ({ page }) => {
   await list(page).getByRole("button", { name: "Close" }).click();
 
   await page.getByRole("tab", { name: "Satellites" }).click();
-  await page.getByLabel("Latitude").fill("51.4779");
-  await page.getByLabel("Longitude").fill("0.0");
-  await page.getByRole("button", { name: "Save location" }).click();
+  await saveLocation(page);
   const section = page.getByRole("region", { name: "Weather images" });
   await expect(section).toContainText("Demodulating");
   await section.getByRole("button", { name: "Stop" }).click();
@@ -157,6 +220,5 @@ test("can be stopped, and the tab shows it too", async ({ page }) => {
   await section.getByRole("button", { name: "Gallery (0)" }).click();
   await expect(gallery(page)).toBeVisible();
   await gallery(page).getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "Change location" }).click();
-  await page.getByRole("button", { name: "Forget it" }).click();
+  await forgetLocation(page);
 });

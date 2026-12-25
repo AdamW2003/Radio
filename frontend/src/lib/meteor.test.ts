@@ -20,6 +20,7 @@ test("images are looked for where a weather satellite may have been received", (
 
 const image = (channel: number | null, height = 800): MeteorImage => ({
   file: "a.png", channel, label: channel ? `Channel ${channel}` : "Natural Color", width: 1568, height,
+  on_map: true,
 }); // prettier-ignore
 
 test("passes and images are described", () => {

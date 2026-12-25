@@ -243,6 +243,15 @@ times are **calculated from orbit data**. They need no radio and don't mean that
 - **Weather images** has the images of each pass: the channels that were sent, and the color composites that SatDump makes from them. If the
   satellite flew north, they are turned so that north is at the top. They are in `meteor/` in the recordings folder, one folder per pass.
   Decoding a recording again replaces its images.
+- **Show on the map,** next to a weather image, lays it under the coastlines, with adjustable **opacity** and a switch to hide it. Lost lines are
+  transparent. The image is *received*, but its place is *calculated*: from the time of each line, the orbit stored with the recording, and the way
+  the instrument looks at the ground, with the same model as SatDump and the numbers that it stores with the images.
+  - **How well it fits** is measured: coastlines in the image are compared with those of the map, and the difference is shown in km, along the
+    satellite's path and across it. Expect up to some ten km, since SatDump's numbers for Meteor-M N2-3 differ by 45 km between its versions.
+    **Move it to fit** moves the whole image by the measured difference. If clouds hide the coasts, or at sea or at night, nothing can be
+    measured, and the page says so.
+  - An image has no place if the recording has no orbit (because it wasn't recorded as a pass), if another satellite was received than the
+    planned one, or if its times are lost.
 - Digital signals such as Meteor's are silent, since they sound like noise. They are 150 kHz wide and are received 250 kHz away from the center,
   clear of the spike that dongles have there.
 - The satellites and their frequencies are in `src/radiokit/config/satellites.toml`, with sources and the date they were checked.

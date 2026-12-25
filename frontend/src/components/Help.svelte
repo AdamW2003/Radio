@@ -100,6 +100,8 @@
       <p>
         <b>Make images,</b> next to a recording of a weather satellite, uses <b>SatDump</b>, a free program that you
         install yourself. <i>No image found</i> happens often: with a low pass, a poor antenna or the wrong gain.
+        <b>Show on the map</b> lays an image under the coastlines. Its place is calculated, so it can be off by some
+        kilometers; <b>Move it to fit</b> uses the coastlines to correct that.
       </p>
       <h3 class="next">Scanner tab</h3>
       {@render list(SCANNER_KEYS)}

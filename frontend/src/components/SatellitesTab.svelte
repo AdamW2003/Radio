@@ -9,6 +9,7 @@
     dopplerHz, downlinkOf, fixAt, formatClock, formatShift, formatWhen, hasRisen, highlightedPass,
     OLD_ORBIT_S, orbitAge, remaining,
   } from "../lib/satellites"; // prettier-ignore
+  import ImageControls from "./ImageControls.svelte";
   import LocationForm from "./LocationForm.svelte";
   import MapTab from "./MapTab.svelte";
   import MeteorStatus from "./MeteorStatus.svelte";
@@ -201,6 +202,7 @@
       {#if radio.meteor && radio.weather}
         <section aria-labelledby="weather-title">
           <h2 id="weather-title">Weather images</h2>
+          <ImageControls />
           {#if radio.meteor.job}<MeteorStatus {onimages} />{/if}
           <p class="buttons">
             <button onclick={() => onimages()}>Gallery ({radio.weather.passes.length})</button>

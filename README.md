@@ -305,6 +305,8 @@ terminal. Everything else works without it.
 1. Open **Recordings** and press **Make images** next to a recording of a Meteor-M satellite. The radio can go on meanwhile.
 2. Press **Show images**. Each channel sees something else, such as visible light or heat, and SatDump combines some of them into colors. All
    images are kept under **Weather images** in the *Satellites* tab.
+3. Press **Show on the map** to lay an image under the coastlines. The page measures how far its coastlines are from those of the map, and
+   **Move it to fit** corrects that.
 
 *No image found* happens often, above all at the beginning. The usual causes are a low pass, the antenna or the gain.
 
@@ -573,7 +575,8 @@ ADS-B decoding has been checked against published messages and, for a few minute
 command line and in the browser. Their positions have not been compared with another source.
 
 Making weather images has only been tried with a stand-in for SatDump, written after the source code of versions 1.2.2 and 2: neither the
-real program nor a real pass of a weather satellite has been used yet.
+real program nor a real pass of a weather satellite has been used yet. The places of images on the map agree with SatDump's formulas to within
+100 m, and errors put into simulated images are measured to within 3 km. How large the error of real images is remains to be seen.
 
 AIS decoding has been checked against published sentences with known contents, and its demodulator only against simulated signals:
 no recording by others was found whose license allows using it. A dongle received on 162 MHz for four

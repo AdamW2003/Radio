@@ -2,6 +2,7 @@
   /** Images of weather satellites, by pass. */
   import { formatMHz } from "../lib/format";
   import { describeImage, describePass, imageUrl } from "../lib/meteor";
+  import { overlay } from "../lib/overlay.svelte";
   import type { MeteorPass } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
   import MeteorStatus from "./MeteorStatus.svelte";
@@ -30,6 +31,18 @@
     ),
   );
 
+  function showOnMap(pass: MeteorPass, file: string) {
+    void overlay.show(pass, file);
+    radio.prefs.tab = "satellites";
+    dialog.close();
+  }
+
+  async function remove(id: string) {
+    const problem = await radio.deleteWeather(id);
+    if (!problem && overlay.pass?.id === id) overlay.clear();
+    return problem;
+  }
+
   /** The image chosen for each pass, by its id. */
   let chosen = $state<Record<string, string>>({});
   const current = ({ images, id }: MeteorPass) =>
@@ -44,7 +57,7 @@
   folder={radio.weather?.folder ?? null}
   error={radio.weatherError}
   {entries}
-  ondelete={(e) => radio.deleteWeather(e.id)}
+  ondelete={(e) => remove(e.id)}
 >
   {#snippet head()}
     {#if radio.meteor && !radio.meteor.satdump}<div class="hint"><MeteorStatus missing onimages={open} /></div>{/if}
@@ -61,6 +74,11 @@
             {#each e.pass.images as i (i.file)}<option value={i.file}>{describeImage(i)}</option>{/each}
           </select>
         </label>
+        <button
+          disabled={!image.on_map}
+          title={image.on_map ? undefined : "The time or the orbit isn't known"}
+          onclick={() => showOnMap(e.pass, image.file)}>Show on the map</button
+        >
         <a href={imageUrl(e.id, image.file)} download="{e.id}_{image.file}">Download</a>
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (to scroll with the keyboard) -->
@@ -91,10 +109,13 @@
 
   .choice {
     display: flex;
-    justify-content: space-between;
     align-items: center;
     gap: 12px;
     margin-bottom: 8px;
+  }
+
+  .choice a {
+    margin-left: auto;
   }
 
   .scroll {

@@ -53,6 +53,7 @@ __all__ = [
     "coverage_km",
     "fetch",
     "orbit_url",
+    "to_skyfield",
 ]
 
 #: CelesTrak has new data every two hours; asking more often is against its policy.
@@ -117,6 +118,11 @@ def _timescale() -> Any:
     from skyfield.api import load
 
     return load.timescale(builtin=True)  # (without this, it would download files)
+
+
+def to_skyfield(times: list[dt.datetime]) -> Any:
+    """Times as Skyfield wants them."""
+    return _timescale().from_datetimes(times)
 
 
 @dataclass(frozen=True)

@@ -116,6 +116,8 @@ test("a later pass is waited for, and can be left out again with the keyboard", 
 });
 
 test("automatic recording, and which of two passes is skipped", async ({ page }) => {
+  // On Svalbard, both Meteors pass at the same time in every orbit, whenever this test runs.
+  await locate(page, "78.22", "15.65");
   const names = { "meteor-m2-3": "Meteor-M N2-3", "meteor-m2-4": "Meteor-M N2-4", iss: "ISS" };
   for (const name of Object.values(names)) {
     await page.getByLabel(`Record passes of ${name}`).check();
@@ -125,7 +127,7 @@ test("automatic recording, and which of two passes is skipped", async ({ page })
   await expect(page.getByTestId("plan-summary")).toContainText("never deletes");
   const skipped = () =>
     state!.passes.find((p) => p.plan?.status === "skipped" && p.plan.reason === "overlap");
-  await expect.poll(skipped).toBeTruthy(); // within three days there are always some
+  await expect.poll(skipped).toBeTruthy();
   const pass = skipped()!;
   const blocker = state!.passes.find((p) => p.plan && "by" in p.plan === false && p.id === (pass.plan as { by: string }).by)!;
   const [name, other] = [names[pass.satellite as "iss"], names[blocker.satellite as "iss"]];

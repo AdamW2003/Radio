@@ -27,6 +27,8 @@ def install(folder: Path, **behavior: Any) -> str:
 
     ``version``: 1 or 2. ``rate``: at which there are images. ``result``: "images", "nothing",
     "fail" (after making images), "hang" or "no pipeline". ``strips``, ``start``: of the images.
+    ``scene``: show land and sea as seen from the orbit in the recording, by an instrument that is
+    tilted like this (``{"roll": 0.5}``), although the results say that it isn't.
     """
     folder.mkdir(parents=True, exist_ok=True)
     program = folder / "satdump"
@@ -80,13 +82,23 @@ def _say(text: str) -> None:
     print(f"[00:00:00 - 25/12/2026] \x1b[32m(I) {text}\x1b[m", flush=True)
 
 
+def _scene(source: Path, times: list[float], tilt: dict[str, float]) -> Any:
+    import meteor_scene
+    from radiokit.server.orbit import Orbit
+    from radiokit.server.swath import Geometry, Swath
+
+    meta = json.loads(source.with_suffix(".sigmf-meta").read_text())["global"]
+    orbit = Orbit.parse(meta["radiokit:orbit"], meta["radiokit:pass"]["catalog_number"])
+    return meteor_scene.render(Swath(orbit, times, 8 * len(times), Geometry(**tilt)))
+
+
 def _picture(strips: int, channel: int) -> Any:
     y, x = np.mgrid[0 : strips * 8, 0:WIDTH]
     waves = np.sin(x / 90 + channel) * np.cos(y / 70 - x / 300)
     return (120 + 90 * waves + 20 * np.sin(x / 7) * np.sin(y / 9)).astype(np.uint8)
 
 
-def _write(output: Path, behavior: dict[str, Any]) -> None:
+def _write(source: Path, output: Path, behavior: dict[str, Any]) -> None:
     from PIL import Image
 
     folder = output / "MSU-MR"
@@ -94,10 +106,14 @@ def _write(output: Path, behavior: dict[str, Any]) -> None:
     strips = behavior.get("strips", 40)
     start = dt.datetime.fromisoformat(behavior.get("start", "2026-12-25T08:56:00+00:00"))
     times = [start.timestamp() + i * STRIP_S for i in range(strips)]
+    scene = _scene(source, times, behavior["scene"]) if "scene" in behavior else None
     times[3] = -1.0  # lost
     images, content = [], {}
     for channel in (1, 2, 4):
-        content[channel] = _picture(strips, channel)
+        if scene is None:
+            content[channel] = _picture(strips, channel)
+        else:  # each channel sees it a little brighter
+            content[channel] = np.clip(scene * (0.8 + 0.15 * channel), 0, 255).astype(np.uint8)
         content[channel][24:32] = 0
         name = f"MSU-MR-{channel}.png"
         Image.fromarray(content[channel]).save(folder / name, compress_level=1)
@@ -105,8 +121,15 @@ def _write(output: Path, behavior: dict[str, Any]) -> None:
         if behavior["version"] == 1:
             images[-1]["timestamps"] = times
     product: dict[str, Any] = {"instrument": "msu_mr", "type": "image", "images": images}
+    product["projection_cfg"] = {
+        "type": "normal_single_line",
+        "scan_angle": 110.1,
+        "roll_offset": 0.0,
+        "pitch_offset": 0,
+        "timestamp_offset": 0,
+    }
     if behavior["version"] == 2:
-        product["projection_cfg"] = {"timestamps": times}
+        product["projection_cfg"]["timestamps"] = times
     (folder / "product.cbor").write_bytes(to_cbor(product))
     color = np.dstack([content[2], content[2], content[1]])
     for name in ("", "_corrected", "_map"):
@@ -159,7 +182,7 @@ def main() -> int:
         (output / "MSU-MR").mkdir(parents=True)
         (output / "MSU-MR" / "product.cbor").write_bytes(to_cbor({"images": None}))
     else:
-        _write(output, behavior)
+        _write(source, output, behavior)
     if behavior["result"] == "fail":
         _say("Fatal error running pipeline : out of memory")
         return 1

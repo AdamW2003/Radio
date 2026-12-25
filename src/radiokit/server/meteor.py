@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from radiokit.server import satdump
@@ -33,7 +34,16 @@ from radiokit.server.recordings import (
     receiver_from_recording,
     regular_files,
 )
-from radiokit.server.satdump import LINES_PER_STRIP, RawImage, SatDumpError, Step
+from radiokit.server.satdump import LINES_PER_STRIP, RawImage, Results, SatDumpError, Step
+from radiokit.server.swath import (
+    WIDTH,
+    Comparison,
+    Geometry,
+    Swath,
+    SwathError,
+    compare_with_coast,
+    read_coast,
+)
 from radiokit.sources.file import RecordingInfo
 
 __all__ = ["MeteorError", "MeteorGallery", "MeteorListener", "MeteorPass", "MeteorService"]
@@ -54,6 +64,9 @@ _SATELLITES = {
     "METEOR-M2-3": ("meteor-m2-3", "Meteor-M N2-3"),
     "METEOR-M2-4": ("meteor-m2-4", "Meteor-M N2-4"),
 }
+_CATALOG_NUMBERS = {"meteor-m2-3": 57166, "meteor-m2-4": 59051}
+#: A satellite whose clock differs by more than this from the time of the pass can't be believed.
+_MAX_CLOCK_ERROR = dt.timedelta(hours=1)
 
 
 class MeteorError(Exception):
@@ -99,7 +112,13 @@ class MeteorPass(BaseModel):
     northbound: bool
     #: CelesTrak's data of the satellite's orbit at that time.
     orbit: str | None
+    #: How the instrument looks, as far as SatDump said.
+    geometry: Geometry | None = None
     images: tuple[MeteorImage, ...]
+
+    def on_map(self, image: MeteorImage) -> bool:
+        """Whether enough is known to place an image on the map."""
+        return self.orbit is not None and image.times is not None and image.width == WIDTH
 
     def image(self, file: str) -> MeteorImage:
         """An image by its file name.
@@ -192,8 +211,11 @@ class MeteorGallery:
                 info = self._read(place)
             except (OSError, ValueError):
                 continue
-            described = info.model_dump(mode="json", exclude={"orbit": True, "images": True})
-            images = [i.model_dump(mode="json", exclude={"times"}) for i in info.images]
+            described = info.model_dump(mode="json", exclude={"orbit", "geometry", "images"})
+            images = [
+                {**i.model_dump(mode="json", exclude={"times"}), "on_map": info.on_map(i)}
+                for i in info.images
+            ]
             found.append({"id": place.name, **described, "images": images})
         return sorted(found, key=lambda p: (str(p["time"]), str(p["id"])), reverse=True)
 
@@ -275,6 +297,8 @@ class MeteorService:
         self._job: dict[str, Any] | None = None
         self._revision = 0
         self._found = False
+        self._coast: NDArray[np.float64] | None = None  # read when first needed
+        self._coast_lock = threading.Lock()
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -307,6 +331,44 @@ class MeteorService:
         with self._lock:
             self._revision += 1
         self._publish()
+
+    def place(self, pass_id: str, file: str) -> Swath:
+        """Work out which ground an image shows.
+
+        Raises:
+            FileNotFoundError: Unknown image.
+            SwathError: It can't be placed.
+        """
+        info = self.gallery.info(pass_id)
+        image = info.image(file)
+        number = _CATALOG_NUMBERS.get(info.satellite or "")
+        if not info.on_map(image) or info.orbit is None or image.times is None or number is None:
+            raise SwathError("Too little is known about this image to place it on the map.")
+        try:
+            orbit = Orbit.parse(info.orbit, number)
+        except ValueError as exc:
+            raise SwathError("The stored orbit data is damaged.") from exc
+        swath = Swath(orbit, image.times, image.height, info.geometry)
+        if abs(swath.time(image.height / 2) - info.time) > _MAX_CLOCK_ERROR:
+            raise SwathError("The satellite's clock is wrong, so it isn't known where it was.")
+        return swath
+
+    def compare(self, pass_id: str, file: str, map_file: Path) -> Comparison | None:
+        """How far the coastlines in an image are from those of the map, if that can be told.
+
+        Raises:
+            FileNotFoundError: Unknown image, or no map.
+            SwathError: The image can't be placed.
+        """
+        from PIL import Image
+
+        swath = self.place(pass_id, file)
+        with self._coast_lock:
+            if self._coast is None:
+                self._coast = read_coast(map_file)
+            coast = self._coast
+        with Image.open(self.gallery.file(pass_id, file), formats=["PNG"]) as image:
+            return compare_with_coast(np.asarray(image.convert("L")), swath, coast)
 
     def decode(self, recording_id: str) -> None:
         """Make images from a recording, in the background.
@@ -412,7 +474,7 @@ class MeteorService:
                 if images:
                     name = recording_id.removesuffix(".sigmf-meta")
                     described = self._describe(
-                        name, images, results.satellite, info, received, orbit, freq, rate, started
+                        name, images, results, info, received, orbit, freq, rate, started
                     )
                     self.gallery.add(name, described, images, work)
                     found = name
@@ -447,7 +509,7 @@ class MeteorService:
     def _describe(
         name: str,
         images: list[RawImage],
-        sender: str | None,
+        results: Results,
         info: RecordingInfo,
         received: PassInfo | None,
         orbit: Orbit | None,
@@ -456,7 +518,7 @@ class MeteorService:
         started: dt.datetime,
     ) -> MeteorPass:
         planned = (received.satellite, received.name) if received else (None, "Meteor-M")
-        satellite, title = _SATELLITES.get(sender or "", planned)
+        satellite, title = _SATELLITES.get(results.satellite or "", planned)
         if satellite != planned[0]:
             orbit = None  # another one was received than the one whose orbit was stored
         times = [t for t in images[0].times or () if t is not None]
@@ -490,6 +552,7 @@ class MeteorService:
             missing=1 - _received_strips(images[0]) / strips if strips else 0.0,
             northbound=_flew_north(orbit, times),
             orbit=info.global_meta.get("radiokit:orbit") if orbit else None,
+            geometry=Geometry.read(results.projection),
             images=tuple(described),
         )
 

@@ -242,6 +242,10 @@ sky. The bias tee isn't needed; leave it off.
   lines, with less than a tenth missing.
 - [ ] **Satellite and channels:** the satellite is the one that passed. By day channels 1 and 2 have content, by night 4 to 6.
 - [ ] **North is up,** for a pass from north to south and for one from south to north.
+- [ ] **On the map (person):** *Show on the map* puts a daytime image with visible coasts where it belongs. Write down the difference that the page
+  states, for each satellite and SatDump version: ____ km along, ____ km across. After *Move it to fit*, coasts match to within 5 km
+  everywhere, also at the sides. If only the sides are off, the scan angle in `src/radiokit/server/swath.py` is wrong.
+- [ ] **The comparison is honest (person):** if the page says that coastlines agree, they do. With a cloudy or dark image it says that it can't tell.
 - [ ] **The radio goes on:** listen to FM while images are made. The sound has no gaps, and no samples are dropped.
 - [ ] **No network:** with the network off, it works just as well.
 - [ ] **A poor pass:** a recording of a pass below 10° ends with *No image found* and sensible causes, not with an error.

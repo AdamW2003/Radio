@@ -488,6 +488,27 @@ export interface MeteorImage {
   label: string;
   width: number;
   height: number;
+  /** Enough is known to place it on the map. */
+  on_map: boolean;
+}
+
+/** Where an image is on the ground, from GET /api/meteor/{pass}/{file}/map. */
+export interface ImageMesh {
+  /** Pixels and lines at which the places are given; the last ones are the size of the image. */
+  x: number[];
+  y: number[];
+  /** Latitude and longitude for each, line by line. null: past the horizon. */
+  points: ([number, number] | null)[][];
+}
+
+/** How far coastlines in an image are from the map's, from GET /api/meteor/{pass}/{file}/coast. */
+export interface CoastMatch {
+  /** Pixels to the right and lines down by which the image has to be read farther to fit. */
+  dx: number;
+  dy: number;
+  error_km: number;
+  across_km: number;
+  along_km: number;
 }
 
 /** The images of a pass, from GET /api/meteor. */
