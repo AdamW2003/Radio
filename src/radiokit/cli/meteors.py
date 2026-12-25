@@ -5,16 +5,18 @@ from __future__ import annotations
 import datetime as dt
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 from rich.console import Console
 
 from radiokit.dsp.types import ComplexArray
 from radiokit.meteors.channel import NARROW_RATE
+from radiokit.meteors.classify import PROBABLE, EchoKind, Judge, Verdict
 from radiokit.meteors.clock import StreamClock
 from radiokit.meteors.echo import Echo
 from radiokit.meteors.listener import OVERLOAD, Listener
-from radiokit.meteors.transmitters import Transmitter
+from radiokit.meteors.transmitters import Transmitter, user_transmitters_path
 from radiokit.pipeline import PipelineResult
 from radiokit.sinks import SigMFRecorder
 from radiokit.sinks.base import Sink
@@ -22,9 +24,18 @@ from radiokit.sources.base import SampleSource, SourceInfo
 from radiokit.sources.file import FileSource
 from radiokit.units import format_duration
 
-__all__ = ["EchoPrinter", "NarrowSaver"]
+__all__ = ["KIND_NAMES", "EchoPrinter", "NarrowSaver", "stored_place"]
 
 _CHECKPOINT_S = 60.0
+
+KIND_NAMES: dict[EchoKind, str] = {
+    "short": "short trail",
+    "long": "long trail",
+    "head": "head echo",
+    "moving": "aircraft or satellite",
+    "interference": "interference",
+    "unclear": "unclear",
+}
 
 
 class NarrowSaver(Sink[ComplexArray]):
@@ -86,15 +97,19 @@ class EchoPrinter(Sink[ComplexArray]):
         self._transmitter = transmitter
         self._rate = source.sample_rate
         self._listener = Listener(
-            source.sample_rate, transmitter.freq - source.center_freq, self._save
+            source.sample_rate,
+            transmitter.freq - source.center_freq,
+            transmitter.kind,
+            on_narrow=self._save,
         )
+        self._judge = Judge(transmitter.freq, transmitter.kind)
         self._clock: StreamClock | None = StreamClock()
         self._started = 0.0
         if isinstance(source, FileSource):
             self._clock = None
             self._started = _started(source)
         self._warned = False
-        self.echoes = 0
+        self._counts: Counter[EchoKind] = Counter()
         #: Also gets the narrow band.
         self.on_narrow: NarrowSaver | None = None
 
@@ -128,18 +143,22 @@ class EchoPrinter(Sink[ComplexArray]):
 
     def _print(self, echoes: list[Echo]) -> None:
         for echo in echoes:
-            self.echoes += 1
+            verdict = self._judge.judge(echo)
+            self._counts[verdict.kind] += 1
             when = self._time_of(echo.start_s)
             if self._json:
-                print(json.dumps(self._as_json(echo, when)), flush=True)
+                print(json.dumps(self._as_json(echo, verdict, when)), flush=True)
                 continue
+            shift = "         " if echo.shift_hz is None else f"{echo.shift_hz:+6.0f} Hz"
             self._console.print(
-                f"{when:%Y-%m-%d %H:%M:%S}.{when.microsecond // 100_000} UTC  "
-                f"{echo.length_s:6.2f} s  {echo.peak_db:5.1f} dB  {echo.shift_hz:+7.0f} Hz",
+                f"{when:%Y-%m-%d %H:%M:%S}.{when.microsecond // 100_000} UTC "
+                f"{echo.length_s:6.2f} s {echo.peak_db:3.0f} dB {shift}  "
+                f"[bold]{KIND_NAMES[verdict.kind]}[/]: {verdict.reason}",
                 highlight=False,
+                soft_wrap=True,
             )
 
-    def _as_json(self, echo: Echo, when: dt.datetime) -> dict[str, object]:
+    def _as_json(self, echo: Echo, verdict: Verdict, when: dt.datetime) -> dict[str, object]:
         def rounded(value: float | None) -> float | None:
             return None if value is None else round(value, 1)
 
@@ -152,18 +171,39 @@ class EchoPrinter(Sink[ComplexArray]):
             "drift_hz_s": rounded(echo.drift_hz_s),
             "width_hz": rounded(echo.width_hz),
             "decay_db_s": rounded(echo.decay_db_s),
+            # Inferred, all others are received:
+            "probable_meteor": verdict.probable_meteor,
+            "type": verdict.kind,
+            "reason": verdict.reason,
         }
 
     def print_summary(self, result: PipelineResult) -> None:
         """What happened, after it has ended."""
         listened = result.samples / self._rate
-        self._console.print(f"{self.echoes} echo(es) in {format_duration(listened)}")
+        meteors = sum(self._counts[kind] for kind in PROBABLE)
+        others = self._counts.total() - meteors
+        self._console.print(
+            f"{meteors} probable meteor(s) and {others} other echo(es) in "
+            f"{format_duration(listened)}"
+        )
         noise = self._listener.detector.noise_db
         if noise is None:
             self._console.print("[yellow]That was too short even to measure the noise.[/]")
         if result.dropped_samples:
             lost = format_duration(result.dropped_samples / self._rate)
             self._console.print(f"[yellow]{lost} of the signal was lost.[/]")
+
+
+def stored_place() -> tuple[float, float] | None:
+    """The location entered in the browser interface, if there is one. It is never printed."""
+    from radiokit.server.config import read_settings
+
+    try:
+        text = (user_transmitters_path().parent / "station.json").read_text("utf-8")
+        location = read_settings(text)[0].location
+    except (OSError, ValueError):
+        return None
+    return (location.latitude, location.longitude) if location else None
 
 
 def _started(source: FileSource) -> float:

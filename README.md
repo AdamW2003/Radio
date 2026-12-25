@@ -407,8 +407,8 @@ More detail and how it works inside: [docs/ui.md](docs/ui.md).
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
 | `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb`, `packet` (AX.25 and APRS at 1200 baud; also reads WAV) or `ais` (`--nmea` prints AIVDM sentences for other programs) |
 | `radio decoders` | List decoders and their options |
-| `radio meteors --list` | List transmitters whose echoes meteors cause |
-| `radio meteors -T ID \| -f 143.05M [-t 1h] [--save band] [--json]` | Listen for meteors: print short echoes of a distant transmitter. `--save` keeps the narrow band around it (230 MB per hour); `--file REC` looks for echoes in a recording |
+| `radio meteors --list` | List transmitters whose echoes meteors cause, the most suitable for your location first |
+| `radio meteors -T ID \| -f 143.05M [-t 1h] [--save band] [--json]` | Listen for meteors: print echoes of a distant transmitter and what each probably was. `--fm` with a distant FM station; `--save` keeps the narrow band around it (230 MB per hour); `--file REC` looks for echoes in a recording |
 | `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft and ship maps, scanner and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
@@ -573,6 +573,7 @@ tests, including one of the built package.
 - [docs/dongle-checklist.md](docs/dongle-checklist.md): what to check, once, with a real dongle
 - [docs/extending.md](docs/extending.md): writing a decoder plugin and a preset
 - [docs/ui.md](docs/ui.md): the browser interface: use, network access, how it works, performance
+- [docs/meteors.md](docs/meteors.md): meteors by radio: transmitters, detection and its limits
 
 ## Verified vs. needs hardware
 
@@ -604,6 +605,9 @@ minutes without errors but heard no ship, which may only mean that none was in r
 
 The scanner in the browser has run for a few minutes with a dongle: a sweep of the airband took 1.2 seconds, and the
 strong FM station at 104.8 MHz appeared where it belongs. The rest of what it listed has not been compared with another source.
+
+Listening for meteors has only been tried with simulated echoes: of those of 0.2 s, 96% are found at 10 dB over the noise in 25 Hz. That says nothing about
+how many real ones an antenna receives. No real echo has been received yet.
 
 [docs/dongle-checklist.md](docs/dongle-checklist.md) lists every open point with commands and
 expected results. `make test-hardware` runs the automatic part with the dongle attached.

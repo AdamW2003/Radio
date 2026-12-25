@@ -292,9 +292,11 @@ Nothing about real echoes has been confirmed yet: the detector was only tried wi
   Typical numbers differ widely with transmitter, place, antenna and season, from a few to over a hundred per hour.
 - [ ] **They are echoes:** most are near one frequency, at irregular times. Many at once on different frequencies, or at regular intervals,
   are interference.
-- [ ] **No echoes without an antenna:** ten minutes with the antenna unplugged bring none. (In simulated noise there was one in ten hours.)
+- [ ] **No echoes without an antenna:** ten minutes with the antenna unplugged bring none. (In simulated noise there were 3 in ten hours.)
 - [ ] **Frequency error:** note the usual shift of short echoes. 143 Hz at 143 MHz are 1 ppm, which is normal.
-- [ ] **No samples lost** during the hour.
+- [ ] **No samples lost** during the hour. The computer must not go to sleep: that ends it.
+- [ ] **Types (person):** most echoes are short trails. For some that are called *aircraft or satellite*, a flight tracking site shows an aircraft
+  between you and the transmitter.
 
 If there are none: is the transmitter on the air? (GRAVES is sometimes off for a day or two.) Is the frequency right? Look at it with
 `uv run radio spectrum -f 143.05M -r 256k --live` while an echo should come. Is there a strong, steady line, or a noise level that falls when a device

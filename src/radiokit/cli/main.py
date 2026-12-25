@@ -853,7 +853,7 @@ def decode(
 _METEOR_GAIN = "40"
 
 
-def _choose_transmitter(transmitter: str | None, freq: str | None) -> "Transmitter":
+def _choose_transmitter(transmitter: str | None, freq: str | None, fm: bool) -> "Transmitter":
     """What to listen to: an entry of the file, or just a frequency."""
     from radiokit.meteors.transmitters import Transmitter, load_transmitters
 
@@ -861,7 +861,8 @@ def _choose_transmitter(transmitter: str | None, freq: str | None) -> "Transmitt
         fail("choose a transmitter with --transmitter ID (see --list), or give its --freq")
     if freq is not None:
         try:
-            return Transmitter(id="own", name=format_freq(parse_freq(freq)), freq=freq)
+            name = format_freq(parse_freq(freq))
+            return Transmitter(id="own", name=name, freq=freq, kind="fm" if fm else "carrier")
         except ValueError as exc:
             fail(f"invalid frequency: {exc}")
     try:
@@ -874,21 +875,33 @@ def _choose_transmitter(transmitter: str | None, freq: str | None) -> "Transmitt
 
 
 def _list_transmitters() -> None:
+    from radiokit.cli.meteors import stored_place
+    from radiokit.meteors.geometry import dipole_leg_m, rank
     from radiokit.meteors.transmitters import load_transmitters
 
     try:
         known = load_transmitters()
     except ValueError as exc:
         fail(str(exc))
+    place = stored_place()
     table = Table(title="Transmitters that meteors reflect")
     table.add_column("ID", style="bold", no_wrap=True)
-    for col in ("Name", "Frequency", "Region"):
+    for col in ("Name", "Frequency", "Dipole leg", "Region"):
         table.add_column(col, no_wrap=True)
-    table.add_column("Received in", overflow="fold")
+    table.add_column("For your location (calculated)" if place else "Received in", overflow="fold")
+    notes = {t.id: t.coverage if t.on_air else "Reported as switched off." for t in known.values()}
+    if place:
+        prospects = rank(known.values(), place)
+        known = {p.transmitter.id: p.transmitter for p in prospects}
+        notes = {p.transmitter.id: p.sentence for p in prospects}
     for t in known.values():
-        name = t.name if t.on_air else f"{t.name} (reported off the air)"
-        table.add_row(t.id, name, format_freq(t.freq), t.region, t.coverage)
+        leg = f"{100 * dipole_leg_m(t.freq):.0f} cm"
+        table.add_row(t.id, t.name, format_freq(t.freq), leg, t.region, notes[t.id])
     console.print(table)
+    console.print(
+        "None of these where you are? Use a distant FM station on a frequency that is empty at "
+        "your place: --freq 91.2M --fm. This is less reliable."
+    )
 
 
 @app.command()
@@ -900,6 +913,9 @@ def meteors(
     freq: Annotated[
         str | None, typer.Option("--freq", "-f", help="Or just a carrier's frequency.")
     ] = None,
+    fm: Annotated[
+        bool, typer.Option("--fm", help="With --freq: a distant FM station, not a carrier.")
+    ] = False,
     duration: Annotated[
         str | None, typer.Option("--duration", "-t", help="e.g. 1h (default: until Ctrl+C).")
     ] = None,
@@ -926,9 +942,11 @@ def meteors(
     if list_them:
         _list_transmitters()
         return
-    chosen = _choose_transmitter(transmitter, freq)
+    chosen = _choose_transmitter(transmitter, freq, fm)
     seconds = duration_opt(duration)
     source: SampleSource
+    if save is not None and chosen.kind == "fm":
+        fail("--save keeps a narrow band, which an FM station doesn't fit into")
     if file is not None:
         if save is not None:
             fail("--save is for listening, not for a recording")
@@ -961,6 +979,8 @@ def meteors(
             result = run_pipeline(source, [printer], duration_s=seconds, block_size=16_384)
     except FileExistsError as exc:
         fail(f"{exc}")
+    except RuntimeError as exc:  # unplugged, or the computer went to sleep
+        fail(f"the radio stopped, so listening ended: {exc}")
     finally:
         source.close()
     if not json_out:

@@ -1,7 +1,7 @@
 """Detection of meteor echoes, with simulated signals only.
 
-The hours of noise and the hundreds of echoes that back the claims in the documentation are in the
-test marked ``slow``; the others use fewer.
+``scripts/meteor_detection.py`` uses more echoes and hours of noise, for the numbers in the
+documentation.
 """
 
 from __future__ import annotations
@@ -65,11 +65,10 @@ def test_finds_echoes_of_10_db_from_a_fifth_of_a_second(
     rng: np.random.Generator, strength_db: float, length_s: float
 ) -> None:
     rate, others = found_at(rng, strength_db, length_s, 40)
-    assert rate >= 0.9  # the target of 0.95 needs more echoes to test, see below
+    assert rate >= 0.9  # the target of 0.95 needs more echoes to test: see the next one
     assert others <= 1
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize(("strength_db", "length_s"), [(10, 0.2), (13, 0.1), (8, 0.5)])
 def test_finds_95_percent(rng: np.random.Generator, strength_db: float, length_s: float) -> None:
     rate, _ = found_at(rng, strength_db, length_s, 200)
@@ -79,7 +78,7 @@ def test_finds_95_percent(rng: np.random.Generator, strength_db: float, length_s
 def test_plain_noise_gives_no_echoes(rng: np.random.Generator) -> None:
     detector = EchoDetector()
     found = [e for _ in range(60) for e in detector.process(noise(rng, 10))]
-    assert len(found) <= 1  # in ten minutes; long measurements gave 0.1 per hour
+    assert len(found) <= 1  # in ten minutes; long measurements gave 0.3 per hour
 
 
 def test_measures_what_was_sent(rng: np.random.Generator) -> None:

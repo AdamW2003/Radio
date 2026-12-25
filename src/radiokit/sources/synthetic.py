@@ -908,6 +908,7 @@ def default_scene() -> list[Emitter]:
     * invented ships, buoys and a base station sending AIS at 161.975 and 162.025 MHz, one ship
       without its position,
     * echoes of meteors, an aircraft and a satellite at the frequencies of ``meteors.toml``,
+      and echoes of a distant FM station at 76.5 MHz,
     * a CW carrier at 7.1 MHz (HF, for direct-sampling presets).
     """
     # Imported here because the simulated echoes are emitters themselves.
@@ -931,6 +932,7 @@ def default_scene() -> list[Emitter]:
         AdsbTraffic(_aircraft()),
         *(AisTraffic(_ais_stations(), channel) for channel in (0, 1)),
         *(echo_traffic(t.freq) for t in built_in_transmitters().values()),
+        echo_traffic(76.5e6, "fm"),
         Tone(7.1e6, power_dbfs=-30),
     ]
 

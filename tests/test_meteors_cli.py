@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from radiokit.cli.main import app
 from radiokit.config.models import RadioSettings
+from radiokit.meteors.simulation import echo_traffic
 from radiokit.meteors.transmitters import load_transmitters, user_transmitters_path
 from radiokit.sinks import SigMFRecorder
 from radiokit.sources.synthetic import SyntheticSource, simulated_radio
@@ -32,10 +33,22 @@ def fast_radio(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_lists_the_transmitters() -> None:
-    result = runner.invoke(app, ["meteors", "--list"])
+    result = runner.invoke(app, ["meteors", "--list"], env={"COLUMNS": "200"})
     assert result.exit_code == 0
     assert "graves" in result.output
-    assert "off the" in result.output
+    assert "switched" in result.output
+    assert "--fm" in result.output
+
+
+def test_ranks_for_the_stored_location_without_telling_it() -> None:
+    path = user_transmitters_path().parent / "station.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"location": {"latitude": 34.7, "longitude": 135.5}}')  # Osaka
+    result = runner.invoke(app, ["meteors", "--list"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0
+    assert result.output.index("jj1rlq") < result.output.index("graves")
+    assert "calculated" in result.output
+    assert "km" not in result.output and "135" not in result.output.replace("135 cm", "")
 
 
 @pytest.mark.usefixtures("fast_radio")
@@ -46,15 +59,24 @@ def test_prints_and_saves_echoes(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     assert result.output.count(" UTC ") == 3
-    assert "3 echo(es)" in result.output
+    assert "3 probable meteor(s) and 0 other" in result.output
 
     again = runner.invoke(app, ["meteors", "-T", "graves", "--file", str(saved), "--json"])
     assert again.exit_code == 0, again.output
     echoes = [json.loads(line) for line in again.output.splitlines()]
+    assert [e["type"] for e in echoes] == ["short", "short", "long"]
+    assert all(e["probable_meteor"] and e["reason"] for e in echoes)
     assert [e["shift_hz"] for e in echoes] == pytest.approx([-12, 20, 15], abs=3)
     meta = json.loads(saved.with_suffix(".sigmf-meta").read_text())
     assert meta["global"]["core:sample_rate"] == 16e3
     assert "core:geolocation" not in json.dumps(meta)
+
+
+@pytest.mark.usefixtures("fast_radio")
+def test_listens_to_a_distant_broadcast_station() -> None:
+    result = runner.invoke(app, ["meteors", "-f", "76.5M", "--fm", "--simulate", "-t", "9s"])
+    assert result.exit_code == 0, result.output
+    assert "1 probable meteor(s)" in result.output
 
 
 @pytest.mark.parametrize(
@@ -65,6 +87,7 @@ def test_prints_and_saves_echoes(tmp_path: Path) -> None:
         (["-T", "nowhere"], "available: graves"),
         (["-f", "5M"], "invalid frequency"),
         (["-T", "graves", "--file", "missing"], "missing"),
+        (["-f", "91M", "--fm", "--save", "x"], "doesn't fit"),
     ],
 )
 def test_says_what_is_wrong(args: list[str], message: str) -> None:
@@ -99,3 +122,22 @@ def test_built_in_transmitters_say_where_they_come_from() -> None:
     for t in load_transmitters().values():
         assert t.source.startswith("http") and t.checked and t.region and t.coverage, t.id
         assert t.position is not None and not t.own
+
+
+def test_ends_cleanly_when_the_radio_disappears(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Unplugged(SyntheticSource):
+        def generate(self, n: int) -> np.ndarray:
+            if self._n > 9 * 256e3:
+                raise RuntimeError("RTL-SDR read failed")
+            return super().generate(n)
+
+    source = Unplugged(256e3, 143.05e6 - 60e3, [echo_traffic(143.05e6)], noise_dbfs=-42)
+    monkeypatch.setattr("radiokit.cli.main.live_source", lambda *a, **k: source)
+    saved = tmp_path / "band"
+    result = runner.invoke(app, ["meteors", "-T", "graves", "--save", str(saved)])
+    assert result.exit_code == 1
+    assert "short trail" in result.output
+    assert "the radio stopped" in result.output
+    assert saved.with_suffix(".sigmf-meta").exists()

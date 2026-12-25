@@ -27,30 +27,36 @@ def listening_center(freq: float) -> float:
 
 
 class NarrowBand:
-    """Moves a carrier to 0 Hz and reduces the band around it to :data:`NARROW_RATE`.
+    """Moves a carrier to 0 Hz and reduces the band around it.
 
     Args:
-        sample_rate: Of the samples to come: a multiple of :data:`NARROW_RATE`.
+        sample_rate: Of the samples to come: a multiple of ``rate``.
         offset_hz: Where the carrier is in them, relative to their center.
+        rate: Sample rate of the result.
+        pass_hz: How much to keep on both sides of the carrier.
     """
 
-    def __init__(self, sample_rate: float, offset_hz: float = OFFSET_HZ) -> None:
-        factor = round(sample_rate / NARROW_RATE)
-        if factor < 1 or abs(factor * NARROW_RATE - sample_rate) > 1e-6 * sample_rate:
+    def __init__(
+        self,
+        sample_rate: float,
+        offset_hz: float = OFFSET_HZ,
+        rate: float = NARROW_RATE,
+        pass_hz: float = _PASS_HZ,
+    ) -> None:
+        factor = round(sample_rate / rate)
+        if factor < 1 or abs(factor * rate - sample_rate) > 1e-6 * sample_rate:
             raise ValueError(
-                f"the sample rate must be a multiple of {NARROW_RATE / 1e3:g} kS/s, "
+                f"the sample rate must be a multiple of {rate / 1e3:g} kS/s, "
                 f"not {sample_rate / 1e3:g} kS/s"
             )
-        if abs(offset_hz) + _PASS_HZ > sample_rate / 2 and factor > 1:
+        if abs(offset_hz) + pass_hz > sample_rate / 2:
             raise ValueError("the carrier is outside the received band")
+        self.rate = rate
         self.factor = factor
         self._mixer = Nco(-offset_hz, sample_rate)
         self._decimator = (
-            Decimator(factor, cutoff_hz=_PASS_HZ, rate_in=sample_rate) if factor > 1 else None
+            Decimator(factor, cutoff_hz=pass_hz, rate_in=sample_rate) if factor > 1 else None
         )
-        #: Filter delay in samples of the output.
-        self.delay = self._decimator.group_delay_in / factor if self._decimator else 0.0
-        #: The largest part of the samples of a block that was at full scale, since last asked.
         self._clipped = 0.0
 
     def process(self, samples: ComplexArray) -> ComplexArray:
@@ -62,6 +68,6 @@ class NarrowBand:
         return np.asarray(self._decimator.process(shifted), dtype=np.complex64)
 
     def take_clipped(self) -> float:
-        """How much of the signal was at full scale since the last call."""
+        """The largest part of a block that was at full scale, since the last call."""
         clipped, self._clipped = self._clipped, 0.0
         return clipped

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
 
 from radiokit.dsp.types import Float64Array
+from radiokit.meteors.transmitters import TransmitterKind
 from radiokit.sources.synthetic import Emitter
 
 __all__ = ["EchoTraffic", "SimulatedEcho", "amplitude_for", "echo_traffic"]
@@ -88,7 +89,10 @@ class SimulatedEcho:
 
 @dataclass
 class EchoTraffic(Emitter):
-    """Echoes of a transmitter at ``freq``, repeated every ``period_s`` seconds."""
+    """Echoes of a transmitter at ``freq``, repeated every ``period_s`` seconds.
+
+    With ``kind="fm"`` it is a broadcast station with music (two tones) instead of a carrier.
+    """
 
     freq: float
     echoes: Sequence[SimulatedEcho]
@@ -96,6 +100,7 @@ class EchoTraffic(Emitter):
     noise_db_hz: float = _NOISE_DB_HZ
     power_dbfs: float = 0.0
     bandwidth: float = 16e3
+    kind: TransmitterKind = "carrier"
     _amplitudes: list[float] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -113,6 +118,9 @@ class EchoTraffic(Emitter):
             for echo, amplitude in zip(self.echoes, self._amplitudes, strict=True):
                 if echo.start_s <= now[-1] and echo.start_s + echo.length_s >= now[0]:
                     out += amplitude * echo.signal(now)
+        if self.kind == "fm" and out.any():
+            music = 45.0 * np.sin(2 * np.pi * 800 * t) + 12.0 * np.sin(2 * np.pi * 2900 * t)
+            out *= np.exp(1j * music)
         return out
 
 
@@ -133,6 +141,16 @@ _TRAFFIC = (
 )
 
 
-def echo_traffic(freq: float) -> EchoTraffic:
+#: A broadcast station must be much stronger to be heard, because its power is spread.
+_BROADCAST = tuple(
+    replace(echo, strength_db=echo.strength_db + 16, shift_hz=0.0)
+    for echo in _TRAFFIC
+    if echo.shape in ("short", "long", "lightning")
+)
+
+
+def echo_traffic(freq: float, kind: TransmitterKind = "carrier") -> EchoTraffic:
     """The echoes that the simulated radio receives of a transmitter at ``freq``."""
+    if kind == "fm":
+        return EchoTraffic(freq, _BROADCAST, period_s=120.0, kind="fm", bandwidth=150e3)
     return EchoTraffic(freq, _TRAFFIC, period_s=120.0)
