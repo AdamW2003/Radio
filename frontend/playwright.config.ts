@@ -38,6 +38,9 @@ export default defineConfig({
   testDir: "e2e",
   outputDir: `../out/playwright${own}`,
   workers: 1, // the tests share one radio
+  // GitHub's machines take several times as long, above all to start other programs.
+  timeout: process.env.CI ? 120_000 : 30_000,
+  expect: { timeout: process.env.CI ? 25_000 : 5_000 },
   forbidOnly: !!process.env.CI,
   use: {
     baseURL: `http://127.0.0.1:${port}`,

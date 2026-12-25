@@ -3,6 +3,9 @@ import type { EngineState, SatellitePass, SatelliteState } from "../src/lib/prot
 
 const tab = (page: Page, name: string) => page.getByRole("tab", { name });
 const row = (page: Page, pass: SatellitePass) => page.locator(`tr[data-pass="${pass.id}"]`);
+/** On the map, where stations heard by packet radio have the same kind of symbol. */
+const satellites = (page: Page) =>
+  page.locator('g.satellite:is([data-satellite="iss"], [data-satellite^="meteor-m2-"])');
 const action = (page: Page) => page.getByTestId("pass-action");
 const reception = (page: Page) => page.getByTestId("reception");
 
@@ -55,7 +58,7 @@ async function locate(page: Page, latitude: string, longitude: string) {
   await page.getByLabel("Latitude").fill(latitude);
   await page.getByLabel("Longitude").fill(longitude);
   await page.getByRole("button", { name: "Save location" }).click();
-  await expect(page.locator("g.satellite")).toHaveCount(3);
+  await expect(satellites(page)).toHaveCount(3);
 }
 
 /** Be where a satellite passes over in `ahead` seconds, and return that pass. */
@@ -65,7 +68,13 @@ async function under(page: Page, satellite: string, ahead: number): Promise<Sate
   await locate(page, point[0].toFixed(2), point[1].toFixed(2));
   const current = () =>
     state!.passes.find((p) => p.satellite === satellite && Date.parse(p.set) > Date.now())!;
-  await expect.poll(() => current().max_elevation).toBeGreaterThan(80);
+  // (A pass over the place before this one can be as high, but not at this time.)
+  const highest = Date.now() + ahead * 1000;
+  const there = () => {
+    const pass = current();
+    return pass.max_elevation > 80 && Math.abs(Date.parse(pass.culmination) - highest) < 90_000;
+  };
+  await expect.poll(there).toBe(true);
   return current();
 }
 

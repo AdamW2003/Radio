@@ -65,7 +65,11 @@ test("reads packets during a pass, shows who sent them, and reads the recording 
   const point = track!.points[Math.round((Date.now() / 1000 + 120 - track!.start) / track!.step_s)]!;
   await locate(page, point[0].toFixed(2), point[1].toFixed(2));
   const pass = () => sky!.passes.find((p) => p.satellite === "iss" && Date.parse(p.set) > Date.now())!;
-  await expect.poll(() => pass().max_elevation).toBeGreaterThan(80);
+  // (A pass over the place before this one can be as high, but not at this time.)
+  const highest = Date.now() + 120_000;
+  const there = () =>
+    pass().max_elevation > 80 && Math.abs(Date.parse(pass().culmination) - highest) < 90_000;
+  await expect.poll(there).toBe(true);
   await page.locator(`tr[data-pass="${pass().id}"]`).getByRole("button").click();
   await page.getByTestId("pass-action").getByRole("button", { name: "Receive this pass" }).click();
   await expect(panel).toContainText("Listening on 437.825 MHz");
