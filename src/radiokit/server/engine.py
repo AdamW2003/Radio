@@ -19,7 +19,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Generator
 from concurrent.futures import Future
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 import numpy as np
@@ -30,6 +30,7 @@ from radiokit.ais.demod import CHANNELS as AIS_CHANNELS
 from radiokit.ais.demod import FREQ_HZ as AIS_HZ
 from radiokit.ais.demod import SAMPLE_RATE as AIS_RATE
 from radiokit.device import TUNER_FREQ_RANGE, LibrtlsdrUnavailableError
+from radiokit.dsp.power import estimate_snr_db
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.aircraft import AircraftService
 from radiokit.server.config import (
@@ -43,6 +44,7 @@ from radiokit.server.config import (
     build_source,
     check_center_freq,
 )
+from radiokit.server.packets import PacketService
 from radiokit.server.protocol import encode_audio
 from radiokit.server.receiver import (
     AUDIO_RATE,
@@ -65,7 +67,15 @@ from radiokit.sources.base import SampleSource, TunableSource
 from radiokit.sources.file import FileSource
 from radiokit.sources.rtlsdr import RtlSdrSource
 
-__all__ = ["Engine", "EngineError", "EngineListener"]
+__all__ = [
+    "PASS_BYTES_PER_S",
+    "PASS_RATE",
+    "Engine",
+    "EngineError",
+    "EngineListener",
+    "PassStatus",
+    "PassTarget",
+]
 
 log = logging.getLogger(__name__)
 
@@ -151,9 +161,57 @@ _TRACKING: dict[Tracked, tuple[float, float, float, ReceiverSettings]] = {
 }
 
 
-#: How passes are recorded: enough band for one channel, away from the DC spike. 7 GB per hour.
-_PASS_RATE = 1.024e6
-_PASS_BANDWIDTH_HZ = 20e3
+#: How passes are recorded: enough band for any of the signals, away from the DC spike.
+PASS_RATE = 1.024e6
+#: Samples from a dongle have 8 bits each for I and Q.
+PASS_BYTES_PER_S = 2 * PASS_RATE
+#: Doppler shift of a low satellite at the horizon, as a part of the frequency.
+MAX_DOPPLER = 2.5e-5
+#: Wider signals are data, and sound like noise.
+_WIDEST_VOICE_HZ = 50e3
+#: Resolution for measuring how far a signal is above the noise: 1 kHz.
+_SNR_NFFT = 1024
+#: Less than this says nothing.
+_NO_SIGNAL_DB = -10.0
+#: Weight of the newest of ten measurements per second.
+_SNR_SMOOTHING = 0.1
+
+PassStatus = Literal["recording", "stopped", "released"]
+
+
+@dataclass(frozen=True)
+class PassTarget:
+    """What to receive during a pass.
+
+    Attributes:
+        freq, bandwidth_hz: The signal, without Doppler shift.
+        label: Begins the names of the files.
+        details: Stored with the recording. Must not tell where the user is.
+    """
+
+    freq: float
+    bandwidth_hz: float = 20e3
+    label: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def receiver(self) -> ReceiverSettings:
+        """For the level meter and, if it is something to be heard, for listening."""
+        if self.bandwidth_hz > _WIDEST_VOICE_HZ:
+            return ReceiverSettings(freq=self.freq, mode="wbfm", bandwidth_hz=self.bandwidth_hz)
+        return ReceiverSettings(freq=self.freq, mode="nbfm", bandwidth_hz=self.bandwidth_hz)
+
+
+@dataclass(frozen=True)
+class _PassTask:
+    """A pass that has the radio."""
+
+    recording: Recording | None
+    #: The radio as it was set for the pass.
+    config: SourceConfig
+    target: PassTarget
+    #: What to go back to.
+    before: _Before
 
 
 class Engine:
@@ -168,6 +226,7 @@ class Engine:
         sstv: Decodes pictures from the same blocks, if given.
         aircraft: Decodes ADS-B from the same blocks, if given.
         ships: Decodes AIS from the same blocks, if given.
+        packets: Decodes packet radio from the same blocks, if given.
         scanner: Gets the blocks instead of all others while scanning, if given.
     """
 
@@ -182,10 +241,15 @@ class Engine:
         aircraft: AircraftService | None = None,
         scanner: ScanService | None = None,
         ships: ShipService | None = None,
+        packets: PacketService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
         self.sstv = sstv
+        self.packets = packets
+        self._readers: list[SstvService | PacketService] = [
+            service for service in (sstv, packets) if service is not None
+        ]
         self._trackers: dict[Tracked, Tracker[Any, Any]] = {
             service.kind: service for service in (aircraft, ships) if service is not None
         }
@@ -220,8 +284,8 @@ class Engine:
         self._finishing: list[Recording] = []  # stopped, but still writing to disk
         self._recording_problem: dict[str, Any] | None = None
         self._recordings_rev = 0  # tells browsers when to fetch the list again
-        # The recording of a pass, the settings it was made with, and those from before it.
-        self._pass: tuple[Recording | None, SourceConfig, _Before] | None = None
+        self._pass: _PassTask | None = None  # (other threads read it)
+        self._snr_db: float | None = None  # only touched by the audio thread
         # Tracking aircraft or ships, or scanning, also while a pass interrupts it.
         self._task: _Task | None = None
         # Where to tune next. Only set while the radio is really scanning; then the blocks go to
@@ -235,8 +299,8 @@ class Engine:
         """Start the engine's threads (idle until :meth:`start`)."""
         self._spectrum.start()
         self._audio.start()
-        if self.sstv is not None:
-            self.sstv.launch()
+        for reader in self._readers:
+            reader.launch()
         for tracker in self._trackers.values():
             tracker.launch()
         if self.scanner is not None:
@@ -258,8 +322,8 @@ class Engine:
                 log.error("the disk did not respond; a recording may be incomplete")
         self._audio.stop()
         self._spectrum.stop()
-        if self.sstv is not None:
-            self.sstv.close()
+        for reader in self._readers:
+            reader.close()
         for tracker in self._trackers.values():
             tracker.close()
         if self.scanner is not None:
@@ -326,17 +390,32 @@ class Engine:
         """End the recording. Its files are completed in the background."""
         return self._submit(self._stop_recording)
 
-    def begin_pass(self, freq: float) -> Future[None]:
-        """Tune to ``freq`` and record IQ until :meth:`end_pass`.
+    def begin_pass(self, target: PassTarget) -> Future[None]:
+        """Tune to ``target`` and record IQ until :meth:`end_pass`.
 
         Uses the radio that is running, or else the dongle. Never interrupts another recording,
         or the playback of one.
         """
-        return self._submit(lambda: self._begin_pass(freq))
+        return self._submit(lambda: self._begin_pass(target))
 
     def end_pass(self) -> Future[None]:
         """End the recording of :meth:`begin_pass` and go back to what was received before."""
         return self._submit(self._end_pass)
+
+    @property
+    def pass_status(self) -> PassStatus | None:
+        """What became of :meth:`begin_pass`, or ``None`` if no pass has the radio.
+
+        ``stopped``: the recording has ended, but the radio is still where it was. ``released``: it
+        was used for something else since, or it is gone, so :meth:`end_pass` leaves it alone.
+        """
+        task = self._pass
+        if task is None:
+            return None
+        if task.recording is not None and task.recording is self._recording:
+            return "recording"
+        in_place = self._stream is not None and self._config == task.config
+        return "stopped" if in_place and self._recording is None else "released"
 
     def start_tracking(self, what: Tracked = "aircraft") -> Future[None]:
         """Tune to 1090 MHz for aircraft or 162 MHz for ships, until :meth:`stop_tracking`.
@@ -458,8 +537,8 @@ class Engine:
         if self._recording is not None:
             self._recording.offer_iq(block)
         self._audio.offer(block)
-        if self.sstv is not None:
-            self.sstv.offer(block)
+        for reader in self._readers:
+            reader.offer(block)
         for tracker in self._trackers.values():
             tracker.offer(block)
         self._spectrum.offer(block)
@@ -592,20 +671,19 @@ class Engine:
         for tracker in self._trackers.values():
             receives = tracker.receives(source.center_freq, source.sample_rate)
             tracker.begin(self._config.kind, receives)
-        if self.sstv is None:
-            return
         name: str = self._config.kind
         started = None
         if isinstance(source, FileSource) and self._config.recording is not None:
             name = self._config.recording
             started = self.library.started(name) + dt.timedelta(seconds=source.position_s)
         index = source.stats.samples_delivered + source.stats.dropped_samples
-        self.sstv.begin(StreamOrigin(name, index, started))
+        for reader in self._readers:
+            reader.begin(StreamOrigin(name, index, started))
 
     def _announce_end(self) -> None:
         """Tell the decoders that nothing more follows."""
-        if self.sstv is not None:
-            self.sstv.end()
+        for reader in self._readers:
+            reader.end()
         for tracker in self._trackers.values():
             tracker.end()
 
@@ -750,7 +828,7 @@ class Engine:
         self._row_marks.clear()
         self._publish_state()
 
-    def _start_recording(self, iq: bool, audio: bool) -> None:
+    def _start_recording(self, iq: bool, audio: bool, target: PassTarget | None = None) -> None:
         source = self._source
         if self._recording is not None:
             raise EngineError("invalid", "A recording is already running.")
@@ -771,6 +849,8 @@ class Engine:
             iq=iq,
             audio=audio,
             on_done=lambda rec: self._submit(lambda: self._recording_done(rec)),
+            label=target.label if target else None,
+            details=target.details if target else None,
         )
         self._recording.start()
         self._publish_state()
@@ -779,7 +859,7 @@ class Engine:
         self._end_recording()
         self._publish_state()
 
-    def _begin_pass(self, freq: float) -> None:
+    def _begin_pass(self, target: PassTarget) -> None:
         if self._recording is not None:
             raise EngineError("invalid", "Another recording is running.")
         if self._source is not None and self._config.kind == "recording":
@@ -787,37 +867,39 @@ class Engine:
         running = self._source is not None
         before = (self._config, self._receiver.settings, running)
         config = self._live[0] if self._config.kind == "recording" else self._config
-        settings = ReceiverSettings(freq=freq, mode="nbfm", bandwidth_hz=_PASS_BANDWIDTH_HZ)
+        width = target.bandwidth_hz + 2 * MAX_DOPPLER * target.freq
         config = config.model_copy(
             update={
                 "kind": config.kind if running else "rtlsdr",
                 "recording": None,
-                "sample_rate": _PASS_RATE,
-                "center_freq": place_center(freq, _PASS_BANDWIDTH_HZ, _PASS_RATE),
+                "sample_rate": PASS_RATE,
+                "center_freq": place_center(target.freq, width, PASS_RATE),
                 "direct_sampling": 0,
             }
         )
         self._sweep = None  # paused; the task stays
         try:
-            self._open(config, settings)
-            self._start_recording(iq=True, audio=False)
+            self._open(config, target.receiver)
+            self._start_recording(iq=True, audio=False, target=target)
         except EngineError:
             if self._error is None:
                 self._restore(before)
             raise
-        self._pass = (self._recording, self._config, before)
+        self._pass = _PassTask(self._recording, self._config, target, before)
 
     def _end_pass(self) -> None:
         if self._pass is None:
             return
-        (recording, config, before), self._pass = self._pass, None
-        if recording is self._recording:
+        task, self._pass = self._pass, None
+        if task.recording is self._recording:
             self._end_recording()
         # Leave the radio alone if someone has used it for something else meanwhile.
-        if self._source is not None and self._config == config and self._recording is None:
-            self._restore(before)
+        if self._source is not None and self._config == task.config and self._recording is None:
+            self._restore(task.before)
         elif self._stream is None:
-            self._task = None
+            if self._config == task.config:  # the radio is gone: put the old settings back
+                self._config, self._receiver.settings, _ = task.before
+            self._abandon_task()
         else:
             self._check_task(self._config)
         self._publish_state()
@@ -853,7 +935,7 @@ class Engine:
         if self._recording is not None:
             message = f"A recording is running. Stop it first: {doing} retunes the radio."
             if self._pass is not None:
-                message = f"A space station pass is being recorded. {start} when it is over."
+                message = f"A satellite pass is being recorded. {start} when it is over."
             raise EngineError("locked", message)
         if self._source is not None and self._config.kind == "recording":
             raise EngineError(
@@ -911,8 +993,7 @@ class Engine:
             return
         before = self._task.before
         if self._pass is not None:  # the pass goes on, and then the radio goes back
-            recording, config, _ = self._pass
-            self._pass = (recording, config, before)
+            self._pass = replace(self._pass, before=before)
             self._task = None
         else:
             self._check_unlocked("The radio")
@@ -1034,6 +1115,13 @@ class Engine:
         ):
             # Nobody chose to listen to this, and it is only noise.
             chunk = replace(chunk, samples=np.zeros_like(chunk.samples))
+        task = self._pass
+        if (
+            task is not None
+            and task.target.bandwidth_hz > _WIDEST_VOICE_HZ
+            and self._receiver.settings == task.target.receiver
+        ):
+            chunk = replace(chunk, samples=np.zeros_like(chunk.samples))  # likewise
         if chunk.samples.size:
             recording = self._recording
             if recording is not None:
@@ -1052,9 +1140,27 @@ class Engine:
                 "level_db": None if mean is None else round(float(mean), 1),
                 "squelched": chunk.squelched,
                 "clipped": max(c.clipped for c in self._metered),
+                "snr_db": self._measure_snr(block),
             }
         )
         self._metered.clear()
+
+    def _measure_snr(self, block: IqBlock) -> float | None:
+        """How far the signal of a pass is above the noise. The recording gets the best value."""
+        task = self._pass
+        if task is None or task.config.center_freq != block.center_freq:
+            self._snr_db = None
+            return None
+        target = task.target
+        width = target.bandwidth_hz + 2 * MAX_DOPPLER * target.freq
+        offset = target.freq - block.center_freq
+        now = estimate_snr_db(block.samples, block.sample_rate, offset, width, _SNR_NFFT)
+        now = max(now, _NO_SIGNAL_DB)
+        before = now if self._snr_db is None else self._snr_db
+        self._snr_db = before + _SNR_SMOOTHING * (now - before)
+        if task.recording is not None:
+            task.recording.note_snr(self._snr_db)
+        return round(self._snr_db, 1)
 
     def _publish_state(self) -> None:
         source, recording = self._source, self._recording

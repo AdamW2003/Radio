@@ -20,6 +20,8 @@ from radiokit.server.config import SourceConfig, SstvSettings
 from radiokit.server.engine import Engine
 from radiokit.server.gallery import Gallery
 from radiokit.server.hub import Hub
+from radiokit.server.meteor import MeteorGallery, MeteorService
+from radiokit.server.packets import PacketService
 from radiokit.server.passes import PassService
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
@@ -74,6 +76,7 @@ def make_server(
     library = RecordingLibrary(recordings)
     sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
     aircraft, ships = AircraftService(hub), ShipService(hub)
+    packets = PacketService(hub, library)
     engine = Engine(
         hub,
         config=config,
@@ -83,19 +86,27 @@ def make_server(
         aircraft=aircraft,
         scanner=ScanService(hub),
         ships=ships,
+        packets=packets,
     )
     if config is not None and preset_decoder == "sstv" and receiver is not None:
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))
 
-    passes = PassService(hub, engine, sstv)
-    aircraft.location = ships.location = lambda: passes.settings.location
+    passes = PassService(hub, engine, sstv, packets=packets)
+    meteor = MeteorService(hub, library, MeteorGallery(library.folder / "meteor"))
+    aircraft.location = ships.location = packets.location = lambda: passes.settings.location
 
     def ready() -> None:
         if autostart and config is not None:
             engine.start(config)  # a failure is shown in the browser
 
     app = create_app(
-        engine, hub, bind_host=host, extra_hosts=extra_hosts, passes=passes, on_ready=ready
+        engine,
+        hub,
+        bind_host=host,
+        extra_hosts=extra_hosts,
+        passes=passes,
+        meteor=meteor,
+        on_ready=ready,
     )
     server = uvicorn.Server(
         uvicorn.Config(

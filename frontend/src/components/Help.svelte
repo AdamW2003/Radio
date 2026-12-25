@@ -88,6 +88,27 @@
         which it is above the horizon: dashed, or solid while you are inside. In the round sky view the edge is
         the horizon and the middle is overhead. Passes above 30° are the good ones.
       </p>
+      <p>
+        <b>Receive this pass</b> waits until the satellite rises, records until it sets, and goes back to what
+        you were receiving. <b>Record its passes</b> does that by itself. If two pass at the same time, the
+        satellite further up is recorded; the arrows change the order.
+      </p>
+      <p>
+        For the weather satellites each leg of the antenna is about 52 cm long: flat, opened to 120°, with a
+        clear view of the sky.
+      </p>
+      <p>
+        <b>Make images,</b> next to a recording of a weather satellite, uses <b>SatDump</b>, a free program that you
+        install yourself. <i>No image found</i> happens often: with a low pass, a poor antenna or the wrong gain.
+        <b>Show on the map</b> lays an image under the coastlines. Its place is calculated, so it can be off by some
+        kilometers; <b>Move it to fit</b> uses the coastlines to correct that.
+      </p>
+      <p>
+        <b>Packet radio</b> is a choice under the frequency of the ISS: its radio repeats short messages of amateur
+        radio stations. Those that send a position appear on the map as ◇. It isn't certain which of the two
+        frequencies is in use, and the radio is often off. <b>Read packets</b> does the same with a recording. Anybody
+        can send anything, so don't rely on it.
+      </p>
       <h3 class="next">Scanner tab</h3>
       {@render list(SCANNER_KEYS)}
       <p>

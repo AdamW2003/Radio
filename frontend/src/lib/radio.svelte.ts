@@ -13,6 +13,9 @@ import {
   type Hello,
   type Meter,
   type Location,
+  type MeteorGallery,
+  type MeteorState,
+  type PacketState,
   type ModeInfo,
   type PassState,
   type Picture,
@@ -136,7 +139,7 @@ class Latest<T> {
   }
 }
 
-async function getJson<T>(url: string): Promise<T> {
+export async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
   const body = (await response.json()) as T & { message?: string };
   if (!response.ok) throw new Error(body.message);
@@ -178,6 +181,11 @@ class Radio {
   /** Received pictures, or why they can't be shown. */
   gallery = $state.raw<Gallery | null>(null);
   galleryError = $state<string | null>(null);
+  meteor = $state.raw<MeteorState | null>(null);
+  packets = $state.raw<PacketState | null>(null);
+  /** Images of weather satellites, or why they can't be shown. */
+  weather = $state.raw<MeteorGallery | null>(null);
+  weatherError = $state<string | null>(null);
   /** Playback position in seconds. */
   position = $state(0);
   /** The recording problem that the user has dismissed. */
@@ -220,6 +228,7 @@ class Radio {
           this.dismissedProblem = -1; // the server may have been restarted
           void this.loadRecordings();
           void this.loadGallery();
+          void this.loadWeather();
           this.outdated = m.protocol !== PROTOCOL_VERSION;
         } else if (m.type === "state") {
           const changed = this.engine && m.recordings_rev !== this.engine.recordings_rev;
@@ -231,6 +240,12 @@ class Radio {
           const changed = this.sstv && m.gallery_rev !== this.sstv.gallery_rev;
           this.sstv = m;
           if (changed) void this.loadGallery();
+        } else if (m.type === "meteor") {
+          const changed = this.meteor && m.gallery_rev !== this.meteor.gallery_rev;
+          this.meteor = m;
+          if (changed) void this.loadWeather();
+        } else if (m.type === "packets") {
+          this.packets = m;
         } else if (m.type === "passes") {
           this.passes = m;
         } else if (m.type === "satellites") {
@@ -322,6 +337,16 @@ class Radio {
     }
   }
 
+  /** (This also makes radiokit look again whether SatDump is installed.) */
+  async loadWeather(): Promise<void> {
+    try {
+      this.weather = await getJson<MeteorGallery>("/api/meteor");
+      this.weatherError = null;
+    } catch (e) {
+      this.weatherError = `The images could not be loaded. ${e instanceof Error ? e.message : ""}`;
+    }
+  }
+
   /** Change what SSTV decoding does; it is independent of listening. */
   setSstv(changes: Partial<SstvSettings>): Promise<boolean> {
     if (!this.sstv) return Promise.resolve(false);
@@ -338,9 +363,26 @@ class Radio {
     return this.send({ cmd: "auto_record", on, min_elevation });
   }
 
-  /** Show or hide a satellite, or choose what to receive from it. */
-  setSatellite({ id, shown, downlink }: Pick<Satellite, "id" | "shown" | "downlink">): Promise<boolean> {
-    return this.send({ cmd: "satellite", satellite: id, shown, downlink });
+  /** Show or hide a satellite, or choose what to receive from it and when. */
+  setSatellite(
+    satellite: Satellite,
+    changes: Partial<Pick<Satellite, "shown" | "downlink" | "auto_record" | "min_elevation">>,
+  ): Promise<boolean> {
+    const { id, shown, downlink } = satellite;
+    return this.send({ cmd: "satellite", satellite: id, shown, downlink, ...changes });
+  }
+
+  /** Move a satellite up in the order that decides between overlapping passes, or down. */
+  moveSatellite(id: string, by: -1 | 1): Promise<boolean> {
+    const ids = (this.satellites?.satellites ?? []).map((s) => s.id);
+    const from = ids.indexOf(id);
+    ids.splice(from + by, 0, ...ids.splice(from, 1));
+    return this.send({ cmd: "satellite_order", satellites: ids });
+  }
+
+  /** Receive a pass, now or when it begins, or don't, which also ends its recording. */
+  receivePass(id: string, on: boolean): Promise<boolean> {
+    return this.send({ cmd: "record_pass", pass_id: id, on });
   }
 
   updateOrbit(): Promise<boolean> {
@@ -427,6 +469,24 @@ class Radio {
     return this.send({ cmd: "sstv_cancel" });
   }
 
+  /** Make weather images from a recording, in the background. */
+  makeImages(recording: string): Promise<boolean> {
+    return this.send({ cmd: "meteor", recording });
+  }
+
+  stopMakingImages(): Promise<boolean> {
+    return this.send({ cmd: "meteor_cancel" });
+  }
+
+  /** Read the packets in a recording, in the background. */
+  readPackets(recording: string): Promise<boolean> {
+    return this.send({ cmd: "packets", recording });
+  }
+
+  stopReadingPackets(): Promise<boolean> {
+    return this.send({ cmd: "packets_cancel" });
+  }
+
   /** Delete for good. Only call these after the user has confirmed it. They return any problem. */
   deleteRecording(entry: RecordingEntry): Promise<string | null> {
     return this.delete(`/api/recordings/${encodeURIComponent(entry.id)}`);
@@ -434,6 +494,10 @@ class Radio {
 
   deletePicture(picture: Picture): Promise<string | null> {
     return this.delete(pictureUrl(picture.id));
+  }
+
+  deleteWeather(id: string): Promise<string | null> {
+    return this.delete(`/api/meteor/${encodeURIComponent(id)}`);
   }
 
   private async delete(url: string): Promise<string | null> {

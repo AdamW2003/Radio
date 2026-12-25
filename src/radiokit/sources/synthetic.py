@@ -36,6 +36,8 @@ __all__ = [
     "FmTone",
     "Intermittent",
     "OokPwm",
+    "PacketTraffic",
+    "QpskNoise",
     "SimulatedAircraft",
     "SimulatedShip",
     "SstvStation",
@@ -330,6 +332,35 @@ class SyntheticSource(SampleSource):
                 if delay > 0:
                     time.sleep(delay)
             yield block
+
+
+@dataclass
+class QpskNoise(Emitter):
+    """Random data in QPSK. It looks like a weather satellite's signal, with nothing to decode."""
+
+    freq: float
+    power_dbfs: float = -35.0
+    symbol_rate: float = 72e3
+    rolloff: float = 0.6
+    seed: int = 1
+
+    def __post_init__(self) -> None:
+        self.bandwidth = (1 + self.rolloff) * self.symbol_rate
+        turns = np.random.default_rng(self.seed).integers(4, size=4096)
+        self._symbols = np.exp(1j * (math.pi / 4 + math.pi / 2 * turns))
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        x = t * self.symbol_rate
+        first = np.floor(x)
+        out = np.zeros(t.size, dtype=np.complex128)
+        for near in range(-3, 5):  # raised cosine pulses, which are short with this rolloff
+            k = first + near
+            d = x - k
+            edge = 1 - (2 * self.rolloff * d) ** 2
+            edge[np.abs(edge) < 1e-6] = 1e-6
+            pulse = np.sinc(d) * np.cos(math.pi * self.rolloff * d) / edge
+            out += pulse * self._symbols[k.astype(np.int64) % self._symbols.size]
+        return out
 
 
 @dataclass
@@ -780,6 +811,70 @@ def _ais_stations() -> list[AisStation]:
     ]  # fmt: skip
 
 
+@lru_cache(maxsize=32)
+def _packet_phase(frame: bytes) -> np.ndarray:
+    """Phase of a transmission in radians, :data:`_PACKET_RATE` times per second."""
+    from radiokit.packet.encoder import audio
+
+    sound = audio(frame, _PACKET_RATE)
+    return np.asarray(_TWO_PI * _PACKET_DEVIATION_HZ * np.cumsum(sound) / _PACKET_RATE)
+
+
+_PACKET_RATE = 48_000
+_PACKET_DEVIATION_HZ = 3e3
+
+
+@dataclass
+class PacketTraffic(Emitter):
+    """Packets (see :mod:`radiokit.packet`) that a satellite sends on, one after the other.
+
+    Attributes:
+        freq: Carrier frequency (Hz).
+        frames: Without checksum. They are sent in turn, over and over.
+        every_s: From the start of one to the start of the next. No frame may take longer.
+        offset_hz: Error of the transmitter's frequency, or Doppler shift.
+    """
+
+    freq: float
+    frames: Sequence[bytes]
+    every_s: float = 3.0
+    power_dbfs: float = -28.0
+    offset_hz: float = 0.0
+
+    def __post_init__(self) -> None:
+        self.bandwidth = 2 * (_PACKET_DEVIATION_HZ + 2.2e3)
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        out = np.zeros(t.size, dtype=np.complex128)
+        if t.size == 0:
+            return out
+        for n in range(max(0, int(t[0] // self.every_s)), int(t[-1] // self.every_s) + 1):
+            phase = _packet_phase(self.frames[n % len(self.frames)])
+            start = n * self.every_s
+            i, j = np.searchsorted(t, (start, start + phase.size / _PACKET_RATE))
+            at = t[i:j] - start
+            angle = np.interp(at * _PACKET_RATE, np.arange(phase.size), phase)
+            out[i:j] = np.exp(1j * (angle + _TWO_PI * self.offset_hz * at))
+        return out
+
+
+def _packets() -> list[bytes]:
+    """Invented stations, relayed by an invented satellite. No callsign begins like these."""
+    from radiokit.packet import encoder as enc
+
+    via = "SIMSAT*"
+    mobile, contents = enc.mic_e(50.85, 4.35, course=88, speed_kn=37)
+    return [
+        enc.frame("TEST1", "CQ", via, "=" + enc.position(52.2, 0.12) + "Simulated, not real"),
+        enc.frame("DEMO2-9", mobile, via, contents + b"Invented car"),
+        enc.frame("SIMSAT", "CQ", "", ">Simulated satellite"),
+        enc.frame("MOCK3-7", "APRS", via, "!" + enc.position(48.86, 2.35, "/[") + "/A=000115Hi!"),
+        enc.frame("TEST1", "CQ", via, ":DEMO2-9  :Hello from the simulation{1"),
+        enc.frame("FAKE4", "APRS", via, ";BALLOON  *251200z" + enc.position(47.4, 8.5, "/O")),
+        enc.frame("NOPOS5", "CQ", via, "No position here"),
+    ]
+
+
 def _airband_traffic() -> list[Emitter]:
     """Invented stations, clear of 121.5 MHz. Each has its own tone, so it can be told by ear."""
 
@@ -804,7 +899,9 @@ def default_scene() -> list[Emitter]:
     * an AM airband carrier at 121.5 MHz,
     * five invented airband stations that transmit now and then, two of them on neighboring
       8.33 kHz channels,
+    * random data at 137.9 MHz that looks like a weather satellite,
     * an SSTV station at 145.8 MHz that repeats a test card in PD120,
+    * packets from invented stations at 145.825 and 437.825 MHz, the second 6 kHz too high,
     * an NBFM carrier at 146.52 MHz,
     * an OOK/PWM ISM sensor at 433.92 MHz,
     * six invented aircraft sending ADS-B at 1090 MHz, one of them without its position,
@@ -820,7 +917,10 @@ def default_scene() -> list[Emitter]:
         FmTone(104.3e6, audio_hz=[349.2, 440.0, 523.3], power_dbfs=-28),
         AmTone(121.5e6, audio_hz=800.0, mod_index=0.6, power_dbfs=-30),
         *_airband_traffic(),
+        QpskNoise(137.9e6),
         SstvStation(145.8e6, power_dbfs=-30),
+        PacketTraffic(145.825e6, _packets()),
+        PacketTraffic(437.825e6, _packets(), offset_hz=6e3),
         FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
         AdsbTraffic(_aircraft()),

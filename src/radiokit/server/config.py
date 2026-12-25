@@ -25,6 +25,7 @@ from pydantic import (
 )
 
 from radiokit.config.models import Preset, RadioSettings
+from radiokit.config.satellites import ISS
 from radiokit.device import (
     DIRECT_SAMPLING_RANGE,
     MAX_RELIABLE_RATE,
@@ -203,6 +204,10 @@ class SatelliteSettings(BaseModel):
     shown: bool = True
     #: Id of the downlink to use, or ``None`` for the first one.
     downlink: str | None = None
+    #: Record passes by themselves.
+    auto_record: bool = False
+    #: Passes that stay lower than this (degrees) are not recorded by themselves.
+    min_elevation: float = Field(default=20, ge=0, le=90)
 
 
 class PassSettings(BaseModel):
@@ -214,11 +219,19 @@ class PassSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     location: Location | None = None
-    auto_record: bool = False
-    #: Passes that stay lower than this (degrees) are not recorded.
-    min_elevation: float = Field(default=20, ge=0, le=90)
     #: By id. Satellites that aren't mentioned have the defaults.
     satellites: dict[str, SatelliteSettings] = Field(default_factory=dict)
+    #: Ids, the most important first: which one is received if two pass at the same time. Those that
+    #: aren't mentioned follow in their usual order.
+    order: tuple[str, ...] = ()
+
+    def of(self, satellite: str) -> SatelliteSettings:
+        """The settings of one satellite."""
+        return self.satellites.get(satellite) or SatelliteSettings()
+
+
+#: Settings that were about the space station when it was the only satellite.
+_OF_THE_STATION = ("auto_record", "min_elevation")
 
 
 def read_settings(text: str) -> tuple[PassSettings, list[str]]:
@@ -234,13 +247,20 @@ def read_settings(text: str) -> tuple[PassSettings, list[str]]:
     if not isinstance(data, dict):
         raise ValueError("not a table of settings")
     good: dict[str, Any] = {}
+    station: dict[str, Any] = {}
+    ignored: list[str] = []
     for name, value in data.items():
+        old = name in _OF_THE_STATION
         try:
-            PassSettings.model_validate({name: value})
+            (SatelliteSettings if old else PassSettings).model_validate({name: value})
         except ValidationError:
+            ignored.append(name)
             continue
-        good[name] = value
-    return PassSettings.model_validate(good), [name for name in data if name not in good]
+        (station if old else good)[name] = value
+    if station:
+        others = good.get("satellites", {})
+        good["satellites"] = {**others, ISS: {**station, **others.get(ISS, {})}}
+    return PassSettings.model_validate(good), ignored
 
 
 def build_source(config: SourceConfig) -> SampleSource:

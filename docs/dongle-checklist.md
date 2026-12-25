@@ -223,8 +223,49 @@ The map and the list are calculated, so they need no dongle. Use your own locati
 - [ ] **Orbit data:** less than two days old for all satellites, with no error shown.
 - [ ] **A day:** satellites still move, and passed ones have left the list.
 
-For receiving Meteor-M (137.9 or 137.1 MHz), which this tab can't do yet: each leg about 52 cm, the dipole flat, opened to 120°, with a
-clear view of the sky. The bias tee isn't needed.
+**Receiving passes.** For Meteor-M (137.9 or 137.1 MHz): each leg about 52 cm, the dipole flat, opened to 120°, with a clear view of the
+sky. The bias tee isn't needed; leave it off.
+
+- [ ] **Gain (person):** at 137.9 MHz, before the pass, the highest one at which *Signal is clipping* doesn't appear.
+- [ ] **A requested pass (person):** choose a Meteor-M pass above 40° and press *Receive this pass* ahead of time, while listening to FM. The radio
+  changes to the satellite 20 seconds before it rises, and is back on FM 20 seconds after it has set, with the same sound.
+- [ ] **Signal:** *Signal* rises with the satellite, and is at least 5 dB for a few minutes around the highest point. In the *Receiver* tab the
+  waterfall shows a band about 120 kHz wide, whose middle moves by less than 4 kHz. If there is nothing on 137.900 MHz, try 137.100.
+- [ ] **No samples lost:** the recording is as long as the pass and 40 seconds, and *samples missing* never appears.
+- [ ] **Label:** the name has satellite, frequency and time. The `.sigmf-meta` file contains neither your location nor an elevation or azimuth.
+- [ ] **Tracking:** track aircraft during a recorded pass. It is *Paused*, and goes on afterwards.
+- [ ] **By themselves (person):** switch on *Record its passes* for a night. In the morning each planned pass has a recording.
+
+**Weather images.** Install [SatDump](https://github.com/SatDump/SatDump/releases); `satdump version` shows its version.
+
+- [ ] **Images (person):** press *Make images* next to the recording of a Meteor-M pass above 40°. The images show clouds or coasts, at least 1000
+  lines, with less than a tenth missing.
+- [ ] **Satellite and channels:** the satellite is the one that passed. By day channels 1 and 2 have content, by night 4 to 6.
+- [ ] **North is up,** for a pass from north to south and for one from south to north.
+- [ ] **On the map (person):** *Show on the map* puts a daytime image with visible coasts where it belongs. Write down the difference that the page
+  states, for each satellite and SatDump version: ____ km along, ____ km across. After *Move it to fit*, coasts match to within 5 km
+  everywhere, also at the sides. If only the sides are off, the scan angle in `src/radiokit/server/swath.py` is wrong.
+- [ ] **The comparison is honest (person):** if the page says that coastlines agree, they do. With a cloudy or dark image it says that it can't tell.
+- [ ] **The radio goes on:** listen to FM while images are made. The sound has no gaps, and no samples are dropped.
+- [ ] **No network:** with the network off, it works just as well.
+- [ ] **A poor pass:** a recording of a pass below 10° ends with *No image found* and sensible causes, not with an error.
+
+If SatDump fails, start it by hand: `satdump meteor_m2-x_lrpt baseband FILE.sigmf-data out --samplerate 1024000 --baseband_format cu8
+--freq_shift 250000`. Version 2 needs `satdump pipeline` in front. The arguments are made by `command()` in `src/radiokit/server/satdump.py`.
+
+**Packet radio.** Try the decoder on the ground first, then the space station. Each leg about 16 cm for 437.825 MHz, 49 cm for 145.825 MHz. The bias
+tee stays off.
+
+- [ ] **On the ground:** where amateur radio stations use APRS (144.39 MHz in North America, 144.8 MHz in most of Europe),
+  `uv run radio decode packet -f 144.8M -t 10m` prints packets with sensible positions.
+- [ ] **Which frequency (person):** receive passes above 40° on 437.825 and on 145.825 MHz. Write down the date and where packets were heard: ____ .
+  Then update the order, comment and date in `src/radiokit/config/satellites.toml`. Check the [ARISS status](https://www.ariss.org/current-status-of-iss-stations.html) first: with the
+  radio switched off, silence says nothing about the decoder.
+- [ ] **From the space station:** packets went through a relay marked with *, such as RS0ISS or NA1SS.
+- [ ] **Doppler shift:** the measured offset of a packet, less the dongle's own error, agrees with the calculated Doppler shift to within 1 kHz. It
+  falls during the pass, from about +10 to −10 kHz at 437.825 MHz.
+- [ ] **On the map (person):** stations are within the area that the space station covered, and where their operators say (often on aprs.fi).
+- [ ] **Again from the recording:** *Read packets* finds at least as many packets as were read during the pass.
 
 ## 12. When everything is ticked
 

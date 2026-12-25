@@ -9,12 +9,8 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import math
 import threading
-import time
-from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
@@ -22,13 +18,13 @@ import numpy as np
 from radiokit.decoders.base import Detection
 from radiokit.decoders.sstv import SstvDecoder
 from radiokit.server.config import SstvSettings
+from radiokit.server.filejob import FileJob, FileJobs, JobError
 from radiokit.server.gallery import Gallery
 from radiokit.server.protocol import encode_sstv_lines
 from radiokit.server.receiver import channel_fits
 from radiokit.server.recordings import RecordingLibrary, receiver_from_recording
 from radiokit.server.workers import BlockWorker, IqBlock
-from radiokit.sources.file import FileSource
-from radiokit.sources.wav import WavReader
+from radiokit.sources.file import RecordingInfo
 from radiokit.sstv.modes import MODES
 from radiokit.sstv.picture import png_bytes
 from radiokit.sstv.receiver import SstvImage
@@ -42,11 +38,9 @@ _BANDWIDTH_HZ = 20e3
 _QUEUE = 256
 #: Longer gaps than this end a picture instead of being bridged.
 _MAX_GAP_S = 3.0
-_FILE_STEP_S = 0.05
 
 
-class SstvError(Exception):
-    """A request that can't be carried out; the message is for the user."""
+SstvError = JobError
 
 
 class SstvListener(Protocol):
@@ -84,7 +78,6 @@ class SstvService:
         self._last: str | None = None
         self._notice: str | None = None
         self._revision = 0
-        self._job: dict[str, Any] | None = None
 
         # The live decoder; only touched by the worker's thread.
         self._worker = BlockWorker("sstv", self._decode, _QUEUE)
@@ -96,8 +89,7 @@ class SstvService:
         self._fed = 0  # samples given to the decoder
         self._first_index = 0
 
-        self._job_thread: threading.Thread | None = None
-        self._cancel = threading.Event()
+        self._jobs = FileJobs("sstv", self._publish)
 
     # -- any thread ------------------------------------------------------------------------------
     def launch(self) -> None:
@@ -107,11 +99,10 @@ class SstvService:
 
     def close(self) -> None:
         """Save a picture in progress and end all threads."""
-        self._cancel.set()
+        self._jobs.cancel()
         self._worker.call(self._end)
         self._worker.stop(timeout=10)
-        if self._job_thread is not None:
-            self._job_thread.join(10)
+        self._jobs.close()
 
     @property
     def settings(self) -> SstvSettings:
@@ -278,97 +269,36 @@ class SstvService:
         Raises:
             SstvError: Unknown or unreadable recording, or another one is being decoded.
         """
-        try:
-            files = self._library.files(recording_id)
-            job = self._open_wav(files["audio"]) if "audio" in files else self._open_iq(files)
-        except (OSError, ValueError) as exc:
-            raise SstvError(f"This recording can't be decoded: {exc}") from exc
-        with self._lock:
-            if self._job is not None and self._job["running"]:
-                raise SstvError("Another recording is being decoded.")
-            self._job = {
-                "recording": recording_id,
-                "running": True,
-                "progress": 0.0,
-                "found": 0,
-                "problem": None,
-                "freq": job.freq,
-            }
+        settings = self.settings
+
+        def choose_freq(info: RecordingInfo) -> float:
+            if channel_fits(settings.freq, _BANDWIDTH_HZ, info.center_freq, info.sample_rate):
+                return settings.freq
+            return receiver_from_recording(info).freq
+
+        job = FileJob.open(
+            self._library,
+            recording_id,
+            choose_freq,
+            lambda info, freq: SstvDecoder(
+                info.sample_rate, settings.mode, offset_hz=freq - info.center_freq
+            ),
+            lambda rate: SstvDecoder.for_audio(rate, settings.mode),
+        )
         started = self._library.started(recording_id)
-        self._cancel.clear()
-        self._job_thread = threading.Thread(
-            target=self._run_job, args=(job, started), name="radiokit-sstv-file", daemon=True
-        )
-        self._job_thread.start()
-        self._publish()
 
-    def cancel_file(self) -> None:
-        """Stop decoding a recording; pictures found so far are kept."""
-        self._cancel.set()
-
-    def _open_wav(self, path: Path) -> _FileJob:
-        reader = WavReader(path)
-        decoder = SstvDecoder.for_audio(reader.sample_rate, self.settings.mode)
-        size = max(1, round(reader.sample_rate * _FILE_STEP_S * 4))
-        return _FileJob(
-            path.name,
-            decoder,
-            map(decoder.process_audio, reader.blocks(size=size)),
-            reader.frames / size,
-            None,
-            reader.close,
-        )
-
-    def _open_iq(self, files: dict[str, Path]) -> _FileJob:
-        info = self._library.info(files["meta"].name)
-        freq = self.settings.freq
-        if not channel_fits(freq, _BANDWIDTH_HZ, info.center_freq, info.sample_rate):
-            freq = receiver_from_recording(info).freq
-        source = FileSource(files["meta"])
-        decoder = SstvDecoder(
-            info.sample_rate, self.settings.mode, offset_hz=freq - info.center_freq
-        )
-        size = max(1, round(info.sample_rate * _FILE_STEP_S))
-        return _FileJob(
-            files["meta"].name,
-            decoder,
-            map(decoder.process, source.stream(size)),
-            math.ceil(info.num_samples / size),
-            freq,
-            source.close,
-        )
-
-    def _run_job(self, job: _FileJob, started: dt.datetime) -> None:
         def save(image: SstvImage) -> None:
             when = started + dt.timedelta(seconds=image.started_s)
             if self._save(image, when, job.freq, job.name):
-                self._update_job(found=self._job["found"] + 1 if self._job else 1)
+                self._jobs.add_found()
 
+        assert isinstance(job.decoder, SstvDecoder)
         job.decoder.on_finish = save
-        problem = None
-        try:
-            t0 = time.monotonic()
-            for i, _ in enumerate(job.steps):
-                if self._cancel.is_set():
-                    break
-                now = time.monotonic()
-                if now - t0 > 0.25:
-                    t0 = now
-                    self._update_job(progress=min(1.0, i / job.count))
-                time.sleep(0.001)  # let the threads that serve the radio go first
-            job.decoder.flush()
-        except Exception as exc:
-            log.warning("decoding %s failed: %s", job.name, exc)
-            problem = str(exc)
-        finally:
-            job.close()
-        self._update_job(running=False, progress=1.0, problem=problem)
+        self._jobs.start(recording_id, job)
 
-    def _update_job(self, **changes: Any) -> None:
-        with self._lock:
-            if self._job is not None:
-                self._job = {**self._job, **changes}
-        self._publish()
+    def cancel_file(self) -> None:
+        """Stop decoding a recording; pictures found so far are kept."""
+        self._jobs.cancel()
 
     # -- output ----------------------------------------------------------------------------------
     def _publish(self) -> None:
@@ -393,21 +323,9 @@ class SstvService:
                 "last": self._last,
                 "notice": self._notice,
                 "gallery_rev": self._revision,
-                "job": self._job,
+                "job": self._jobs.state,
             }
             self._listener.on_sstv(state)
-
-
-@dataclass
-class _FileJob:
-    """A file being decoded: ``steps`` does the work, ``count`` steps in total."""
-
-    name: str
-    decoder: SstvDecoder
-    steps: Iterator[Any]
-    count: float
-    freq: float | None
-    close: Callable[[], None]
 
 
 def mode_choices() -> list[dict[str, str]]:

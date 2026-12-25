@@ -3,6 +3,11 @@
   import { radio } from "../lib/radio.svelte";
 
   const what = $derived(radio.engine?.recording);
+  const pass = $derived.by(() => {
+    const { receiving, satellites } = radio.satellites ?? {};
+    if (!receiving?.recording) return null;
+    return satellites?.find((s) => s.id === receiving.satellite)?.name ?? null;
+  });
   const progress = $derived(radio.stats?.recording);
 </script>
 
@@ -10,7 +15,7 @@
   <div class="strip" data-testid="recording">
     <span class="dot" aria-hidden="true"></span>
     <b>
-      Recording {what.iq && what.audio ? "IQ and audio" : what.iq ? "IQ" : "audio"}
+      Recording {pass ? `${pass}: ` : ""}{what.iq && what.audio ? "IQ and audio" : what.iq ? "IQ" : "audio"}
     </b>
     <span class="num time" data-testid="recorded">{formatDuration(progress?.seconds ?? 0)}</span>
     <span class="num">{formatBytes(progress?.bytes ?? 0)}</span>

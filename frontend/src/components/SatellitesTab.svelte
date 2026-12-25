@@ -3,18 +3,31 @@
   import { onDestroy, onMount } from "svelte";
   import { compass, formatCountdown, formatFreqInput } from "../lib/format";
   import { satelliteHighlight } from "../lib/highlight.svelte";
-  import type { Satellite, SatellitePass } from "../lib/protocol";
+  import type { SatellitePass } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
   import {
     dopplerHz, downlinkOf, fixAt, formatClock, formatShift, formatWhen, hasRisen, highlightedPass,
     OLD_ORBIT_S, orbitAge, remaining,
   } from "../lib/satellites"; // prettier-ignore
+  import ImageControls from "./ImageControls.svelte";
   import LocationForm from "./LocationForm.svelte";
   import MapTab from "./MapTab.svelte";
+  import MeteorStatus from "./MeteorStatus.svelte";
   import OrbitData from "./OrbitData.svelte";
+  import PacketPanel from "./PacketPanel.svelte";
+  import PassAction from "./PassAction.svelte";
   import PassTable from "./PassTable.svelte";
+  import Reception from "./Reception.svelte";
+  import SatelliteList from "./SatelliteList.svelte";
   import SatelliteMap, { type Placed } from "./SatelliteMap.svelte";
   import SkyView from "./SkyView.svelte";
+
+  interface Props {
+    /** Show the weather images of all passes, or of one. */
+    onimages: (pass?: string) => void;
+    onrecordings: () => void;
+  }
+  let { onimages, onrecordings }: Props = $props();
 
   let chart = $state<SatelliteMap>();
   export const zoom = (factor: number) => chart?.zoom(factor);
@@ -34,10 +47,15 @@
 
   const info = $derived(radio.satellites);
   const home = $derived(radio.passes?.location ?? null);
-  const ready = $derived(radio.link === "open" && info !== null);
   const shown = $derived((info?.satellites ?? []).filter((s) => s.shown));
   const byId = $derived(new Map(shown.map((s) => [s.id, s])));
-  const nameOf = (p: SatellitePass) => byId.get(p.satellite)?.name ?? p.satellite;
+  const names = $derived(new Map((info?.satellites ?? []).map((s) => [s.id, s.name])));
+  const nameOf = (p: SatellitePass) => names.get(p.satellite) ?? p.satellite;
+  /** The satellite of a pass, by the id of the pass. */
+  const nameOfPass = (id: string) => {
+    const pass = info?.passes.find((p) => p.id === id);
+    return pass ? nameOf(pass) : "another satellite";
+  };
 
   const passes = $derived(remaining(info?.passes ?? [], second));
   const next = $derived(passes[0] ?? null);
@@ -49,8 +67,19 @@
   );
   const fixOf = (p: SatellitePass) => fixes.find((f) => f.satellite.id === p.satellite)?.fix ?? null;
 
-  const present = $derived(new Set([...byId.keys(), ...passes.map((p) => p.id)]));
-  const highlighted = $derived(highlightedPass(satelliteHighlight.among(present), passes));
+  const stations = $derived(radio.packets?.stations ?? []);
+  const stationIds = $derived(new Set(stations.map((s) => s.id)));
+  const present = $derived(new Set([...byId.keys(), ...passes.map((p) => p.id), ...stationIds]));
+  const chosen = $derived(satelliteHighlight.among(present));
+  /** Id of a station. */
+  const station = $derived(chosen !== null && stationIds.has(chosen) ? chosen : null);
+  const highlighted = $derived(highlightedPass(station ? null : chosen, passes));
+  /** Packets are, or can be, received. */
+  const packets = $derived(
+    radio.packets && (radio.packets.from || shown.some((s) => downlinkOf(s).type === "packet"))
+      ? radio.packets
+      : null,
+  );
   /** The one in the sky view: what is pointed at or was clicked, or else the next. */
   const selected = $derived(highlighted.pass ?? next);
   const selectedFix = $derived(selected && hasRisen(selected, now) ? fixOf(selected) : null);
@@ -63,10 +92,6 @@
   const seconds = (iso: string) => (Date.parse(iso) - second) / 1000;
 
   const MHz = (hz: number) => `${formatFreqInput(hz)} MHz`;
-
-  function show(s: Satellite, on: boolean) {
-    void radio.setSatellite({ ...s, shown: on });
-  }
 </script>
 
 {#if info && radio.passes && !home}
@@ -107,7 +132,7 @@
         </p>
       {/if}
       <span class="tag" title="From orbit data. It doesn't mean that anything is received.">
-        Calculated, not received
+        {stations.some((s) => s.latitude !== null) ? "Satellites: calculated. ◇ Stations: received" : "Calculated, not received"}
       </span>
     {/snippet}
 
@@ -115,19 +140,41 @@
       <SatelliteMap
         bind:this={chart}
         placed={fixes}
+        {stations}
         {home}
-        highlighted={highlighted.satellite}
+        highlighted={station ?? highlighted.satellite}
         {now}
       />
     {/snippet}
 
     {#snippet list()}
+      {#if info?.receiving}
+        <Reception
+          receiving={info.receiving}
+          {info}
+          pass={info.passes.find((p) => p.id === info.receiving?.pass) ?? null}
+          now={second}
+        />
+      {/if}
+      {#if info?.notice}
+        <section class="notice">
+          <p class="bad" role="alert" data-testid="pass-notice">
+            {names.get(info.notice.satellite)}: {info.notice.message}
+          </p>
+        </section>
+      {/if}
       {#if passes.length}
-        <PassTable {passes} {nameOf} highlighted={highlighted.pass?.id ?? null} now={second} />
+        <PassTable
+          {passes}
+          {nameOf}
+          {nameOfPass}
+          highlighted={highlighted.pass?.id ?? null}
+          now={second}
+        />
       {:else}
         <section class="empty"><p>Passes appear here once there is orbit data.</p></section>
       {/if}
-      {#if selected}
+      {#if selected && info}
         <!-- Always there and always as high, so that pointing at a row doesn't move the rows. -->
         <section class="sky" aria-label="Sky view" data-testid="sky-view">
           <SkyView pass={selected} name={nameOf(selected)} fix={selectedFix} />
@@ -162,35 +209,35 @@
               <p class="muted">○ rises, × sets. The edge is the horizon, the middle is overhead.</p>
             {/if}
           </div>
+          <div class="action"><PassAction pass={selected} {info} nameOf={nameOfPass} /></div>
+        </section>
+      {/if}
+      {#if packets}
+        <section aria-labelledby="packets-title">
+          <h2 id="packets-title">Packet radio</h2>
+          {#if !packets.from}
+            <p class="muted">
+              Stations relayed by the space station appear here and on the map during its passes. If nothing is
+              heard in a high pass, choose its other frequency below: sources disagree on which one is used.
+            </p>
+          {/if}
+          <PacketPanel info={packets} highlighted={station} />
+        </section>
+      {/if}
+      {#if radio.meteor && radio.weather}
+        <section aria-labelledby="weather-title">
+          <h2 id="weather-title">Weather images</h2>
+          <ImageControls />
+          {#if radio.meteor.job}<MeteorStatus {onimages} />{/if}
+          <p class="buttons">
+            <button onclick={() => onimages()}>Gallery ({radio.weather.passes.length})</button>
+            <button onclick={onrecordings}>Make them from a recording…</button>
+          </p>
         </section>
       {/if}
       <section aria-labelledby="satellites-title">
         <h2 id="satellites-title">Satellites</h2>
-        {#each info?.satellites ?? [] as s (s.id)}
-          <div class="satellite">
-            <label class="check" title={s.notes}>
-              <input
-                type="checkbox"
-                checked={s.shown}
-                disabled={!ready}
-                onchange={(e) => show(s, e.currentTarget.checked)}
-              />
-              {s.name}
-            </label>
-            <select
-              aria-label="Frequency of {s.name}"
-              value={s.downlink}
-              disabled={!ready || !s.shown}
-              onchange={(e) => radio.setSatellite({ ...s, downlink: e.currentTarget.value })}
-            >
-              {#each s.downlinks as d (d.id)}<option value={d.id}>{MHz(d.freq)}, {d.name}</option>{/each}
-            </select>
-          </div>
-        {/each}
-        <p>
-          A pass means that a satellite could be heard, not that it sends. The space station sends pictures
-          only during events, and satellites change frequency or fall silent without notice.
-        </p>
+        {#if info}<SatelliteList {info} now={second} />{/if}
       </section>
       {#if info && shown.length}
         <section aria-labelledby="orbit-title">
@@ -205,6 +252,11 @@
 {/if}
 
 <style>
+  /* There is a lot below the list. It keeps its place, and everything scrolls. */
+  :global(aside.satellites > .scroll) {
+    min-height: 250px;
+  }
+
   .on {
     color: var(--accent);
   }
@@ -240,12 +292,28 @@
     margin: 40px auto;
   }
 
+  .notice {
+    flex: none;
+  }
+
+  .buttons {
+    display: flex;
+    gap: 8px;
+    margin: 6px 0 0;
+  }
+
   .sky {
-    flex-direction: row;
-    gap: 14px;
-    height: 206px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: 190px 36px;
+    flex: none;
+    gap: 6px 14px;
     padding-top: 8px;
     padding-bottom: 8px;
+  }
+
+  .action {
+    grid-column: 1 / -1;
   }
 
   .sky h2 {
@@ -271,12 +339,5 @@
   .live dd {
     color: var(--accent);
     font-family: var(--mono);
-  }
-
-  .satellite {
-    display: grid;
-    grid-template-columns: 130px minmax(0, 1fr);
-    align-items: center;
-    gap: 8px;
   }
 </style>

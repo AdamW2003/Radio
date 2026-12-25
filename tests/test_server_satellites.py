@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("fastapi", reason="needs the 'ui' extra")
 pytest.importorskip("skyfield", reason="needs the 'ui' extra")
 
-from radiokit.server.config import Location, PassSettings, read_settings
+from radiokit.server.config import Location, PassSettings, SatelliteSettings, read_settings
 from radiokit.server.orbit import (
     FetchRefusedError,
     Observer,
@@ -89,8 +89,33 @@ def test_settings_of_older_versions_stay_valid(setup: Setup) -> None:
         '{\n  "location": {\n    "latitude": 51.4779,\n    "longitude": 0.0,\n'
         '    "altitude_m": 46.0\n  },\n  "auto_record": true,\n  "min_elevation": 30.0\n}\n'
     )
+    setup.service = setup.new_service()
+    station = SatelliteSettings(auto_record=True, min_elevation=30)
+    assert setup.service.settings == PassSettings(location=GREENWICH, satellites={"iss": station})
+    assert not setup.service.settings.of("meteor-m2-3").auto_record
+    # Stored in the new way with the next change, and still the same.
+    setup.service.set_satellite("meteor-m2-4", True, "lrpt-137.1")
+    again = setup.new_service().settings
+    assert again.location == GREENWICH
+    assert again.of("iss") == SatelliteSettings(downlink=None, auto_record=True, min_elevation=30)
+    assert again.of("meteor-m2-4").downlink == "lrpt-137.1"
+
+
+def test_settings_of_the_previous_version_stay_valid(setup: Setup) -> None:
+    """Several satellites, and automatic recording for the space station only."""
+    setup.file.parent.mkdir(parents=True)
+    setup.file.write_text(
+        '{"location": {"latitude": 51.4779, "longitude": 0.0, "altitude_m": 46.0},'
+        ' "auto_record": true, "min_elevation": 45.0, "satellites": {'
+        '"iss": {"shown": false, "downlink": "sstv"},'
+        '"meteor-m2-3": {"shown": true, "downlink": "lrpt-137.1"}}}'
+    )
     settings = setup.new_service().settings
-    assert settings == PassSettings(location=GREENWICH, auto_record=True, min_elevation=30)
+    assert settings.location == GREENWICH
+    assert settings.of("iss") == SatelliteSettings(
+        shown=False, downlink="sstv", auto_record=True, min_elevation=45
+    )
+    assert settings.of("meteor-m2-3") == SatelliteSettings(downlink="lrpt-137.1")
 
 
 @pytest.mark.parametrize(
@@ -106,7 +131,7 @@ def test_what_is_not_understood_does_not_cost_the_location(more: dict[str, objec
     text = json.dumps({"location": GREENWICH.model_dump(), "auto_record": True, **more})
     settings, ignored = read_settings(text)
     assert settings.location == GREENWICH
-    assert settings.auto_record
+    assert settings.of("iss").auto_record
     assert ignored == list(more)
 
 

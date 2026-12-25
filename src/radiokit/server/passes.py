@@ -1,4 +1,4 @@
-"""Where satellites are and when they pass, and for the space station Doppler and recording.
+"""Where satellites are, when they pass, and receiving them while they do.
 
 All of it is calculated from orbit data, without the radio. A pass only means that a satellite could
 be heard. The space station sends SSTV pictures during occasional events, so nothing here may
@@ -7,6 +7,10 @@ suggest that a pass brings pictures.
 Browsers get two messages: ``passes`` about the space station, for the SSTV panel, and
 ``satellites`` with all of them. The second has the path of each satellite for the next orbit as
 timed points, sent every ten minutes; browsers calculate the positions between.
+
+**Receiving.** Passes are recorded because the user asked for one, or by themselves for the
+satellites for which that is switched on. There is one attempt per pass. :mod:`.passplan` decides
+between passes that overlap, and :meth:`.Engine.begin_pass` whether the radio is free.
 
 The observer's location is kept in one file on this computer, readable by its owner only. It is used
 for calculations here and shown in the browser interface, and goes nowhere else: not into requests,
@@ -24,9 +28,9 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
-from radiokit.config.satellites import ISS, Satellite, load_satellites
+from radiokit.config.satellites import ISS, Downlink, Satellite, load_satellites
 from radiokit.server.config import (
     ISS_SSTV_HZ,
     Location,
@@ -34,8 +38,11 @@ from radiokit.server.config import (
     SatelliteSettings,
     read_settings,
 )
-from radiokit.server.engine import Engine, EngineError
+from radiokit.server.engine import PASS_BYTES_PER_S, Engine, EngineError, PassTarget
 from radiokit.server.orbit import Observer, OrbitStore, Pass, Predictor, coverage_km
+from radiokit.server.packets import PacketService
+from radiokit.server.passplan import Wish, choose
+from radiokit.server.recordings import PassInfo
 from radiokit.server.sstv import SstvService
 
 __all__ = ["PassListener", "PassService", "config_dir"]
@@ -54,7 +61,7 @@ _TRACK_AFTER = dt.timedelta(minutes=10)
 _TRACK_MARGIN = dt.timedelta(minutes=3)
 #: Two calculations of the same pass differ by less than this.
 _SAME_PASS = dt.timedelta(minutes=10)
-#: Recording starts this long before the station rises and ends this long after it sets.
+#: Recording starts this long before a satellite rises and ends this long after it sets.
 _MARGIN = dt.timedelta(seconds=20)
 _COMMAND_TIMEOUT_S = 10
 
@@ -145,6 +152,16 @@ class _Sky:
             self.track = None
 
 
+@dataclass(frozen=True)
+class _Reception:
+    """A pass that has the radio. It is finished as planned, whatever is calculated meanwhile."""
+
+    id: str
+    satellite: Satellite
+    downlink: Downlink
+    passing: Pass
+
+
 class PassService:
     """Predicts passes and acts on them, once a second, on its own thread."""
 
@@ -157,20 +174,24 @@ class PassService:
         settings_file: Path | None = None,
         clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
         satellites: dict[str, Satellite] | None = None,
+        packets: PacketService | None = None,
     ) -> None:
         self._satellites = satellites or load_satellites()
         self._listener = listener
         self._engine = engine
         self._sstv = sstv
+        self._packets = packets
         self._orbits = orbits or OrbitStore(self._satellites)
         self._file = settings_file or config_dir() / "station.json"
         self._clock = clock
         self._lock = threading.RLock()  # guards everything below
         self._settings = self._load()
         self._skies = {key: _Sky(s) for key, s in self._satellites.items()}
-        self._notice: str | None = None
-        self._recording: Pass | None = None  # the pass being recorded by itself
-        self._attempted: dt.datetime | None = None  # end of the last pass dealt with
+        self._notice: tuple[str, str] | None = None  # which satellite, and what went wrong
+        self._active: _Reception | None = None
+        self._requested: set[str] = set()  # ids of passes that the user asked for
+        #: Why passes are not received (any more), by id.
+        self._over: dict[str, Literal["declined", "failed", "stopped"]] = {}
         self._published: str | None = None
         self._published_satellites: dict[str, Any] | None = None
         self._updating: threading.Thread | None = None
@@ -202,25 +223,68 @@ class PassService:
         Raises:
             OSError: It could not be stored.
         """
-        changes: dict[str, Any] = {"location": location}
-        if location is None:
-            changes["auto_record"] = False
-        self._change(changes)
+        with self._lock:
+            changes: dict[str, Any] = {"location": location}
+            if location is None:
+                changes["satellites"] = {
+                    key: s.model_copy(update={"auto_record": False})
+                    for key, s in self._settings.satellites.items()
+                }
+            if location != self._settings.location:  # these are not the same passes any more
+                self._over.clear()
+                self._requested.clear()
+                if location is not None and self._active is not None:
+                    self._requested.add(self._active.id)  # (the recording goes on)
+            self._change(changes)
 
     def set_auto_record(self, on: bool, min_elevation: float) -> None:
-        """Choose whether passes are recorded, and how high they have to get."""
-        if on and self._settings.location is None:
-            raise ValueError("Enter your location first.")
-        self._change({"auto_record": on, "min_elevation": min_elevation})
-
-    def set_satellite(self, satellite: str, shown: bool, downlink: str) -> None:
-        """Choose whether a satellite is shown, and which of its downlinks is used."""
-        known = self._satellites.get(satellite)
-        if known is None or known.downlink(downlink).id != downlink:
-            raise ValueError("There is no such satellite or downlink.")
-        chosen = SatelliteSettings(shown=shown, downlink=downlink)
+        """The same as :meth:`set_satellite`, for the space station."""
         with self._lock:
+            s = self._settings.of(ISS)
+            self.set_satellite(ISS, s.shown, s.downlink, on, min_elevation)
+
+    def set_satellite(
+        self,
+        satellite: str,
+        shown: bool,
+        downlink: str | None,
+        auto_record: bool | None = None,
+        min_elevation: float | None = None,
+    ) -> None:
+        """Choose whether a satellite is shown, what to receive from it, and when.
+
+        ``None`` leaves the last two as they are.
+        """
+        known = self._satellites.get(satellite)
+        if known is None or (downlink is not None and known.downlink(downlink).id != downlink):
+            raise ValueError("There is no such satellite or downlink.")
+        with self._lock:
+            before = self._settings.of(satellite)
+            on = before.auto_record if auto_record is None else auto_record
+            if on and self._settings.location is None:
+                raise ValueError("Enter your location first.")
+            if not shown and satellite != ISS:  # nothing is known about its passes then
+                on = False
+                if self._active is not None and self._active.satellite == known:
+                    self._requested.add(self._active.id)  # (the recording goes on)
+            chosen = SatelliteSettings(
+                shown=shown,
+                downlink=downlink,
+                auto_record=on,
+                min_elevation=before.min_elevation if min_elevation is None else min_elevation,
+            )
+            # Decide again about a pass under way.
+            again = on and not before.auto_record
+            for entry in self._skies[satellite].entries.values():
+                if again or self._over.get(entry["id"]) == "failed":
+                    self._over.pop(entry["id"], None)
             self._change({"satellites": {**self._settings.satellites, satellite: chosen}})
+
+    def set_order(self, satellites: list[str]) -> None:
+        """Choose which satellite is received if two pass at the same time: the first of these."""
+        if sorted(satellites) != sorted(self._satellites):
+            raise ValueError("The order must contain each satellite once.")
+        self._change({"order": tuple(satellites)})
 
     def _change(self, changes: dict[str, Any]) -> None:
         with self._lock:
@@ -228,7 +292,29 @@ class PassService:
             self._store(settings)
             self._settings = settings
             self._notice = None
-            self._attempted = None  # decide again about a pass under way
+        self._tick()
+
+    def record_pass(self, pass_id: str, on: bool) -> None:
+        """Receive a pass, now or when it begins, or don't, even if it is being recorded.
+
+        Raises:
+            ValueError: There is no such pass.
+        """
+        with self._lock:
+            found, active = self._find(pass_id), self._active
+            if on and found is None:
+                raise ValueError("This pass is over, or its times have changed.")
+            self._notice = None
+            if on:
+                self._requested.add(pass_id)
+                self._over.pop(pass_id, None)
+                if (active and active.id == pass_id) and self._engine.pass_status != "recording":
+                    self._end()  # it was stopped, and begins again
+            else:
+                self._requested.discard(pass_id)
+                self._over.pop(pass_id, None)
+                if found is not None and self._automatic(found[0].satellite.id, found[1]):
+                    self._over[pass_id] = "declined"
         self._tick()
 
     def update_orbit(self) -> None:
@@ -278,8 +364,13 @@ class PassService:
             self._wake.wait(1)
 
     def _shown(self, satellite: str) -> bool:
-        chosen = self._settings.satellites.get(satellite)
-        return chosen is None or chosen.shown
+        return self._settings.of(satellite).shown
+
+    @property
+    def _order(self) -> list[str]:
+        """All satellites, the most important first."""
+        wanted = [key for key in self._settings.order if key in self._satellites]
+        return [*dict.fromkeys(wanted), *(key for key in self._satellites if key not in wanted)]
 
     def _needed(self) -> list[str]:
         """Satellites whose orbit is wanted. The SSTV panel always shows the space station's."""
@@ -309,13 +400,13 @@ class PassService:
             station = self._skies[ISS].passes
             current = next((p for p in station if p.rise - _MARGIN <= now <= p.set + _MARGIN), None)
             self._correct_doppler(now, current)
-            self._record(now, current)
+            plan = self._receive(now)
             self._publish(now, current)
-            self._publish_satellites()
+            self._publish_satellites(plan)
 
     def _predict(self, sky: _Sky, now: dt.datetime) -> None:
         key = sky.satellite.id
-        shown = self._shown(key)
+        shown = self._shown(key) or (self._active is not None and self._active.satellite.id == key)
         location = self._settings.location if shown or key == ISS else None
         orbit = self._orbits[key].orbit
         basis = (location, orbit)
@@ -341,6 +432,7 @@ class PassService:
             if changed or not fresh(sky.calculated, _RECALCULATE_AFTER):
                 sky.calculated = now
                 sky.predict(now)
+                self._recognize(sky)
             if not shown:
                 sky.track = sky.track_time = None
             elif not fresh(sky.track_time, _TRACK_AFTER):
@@ -348,6 +440,17 @@ class PassService:
         except Exception:  # the others go on
             log.exception("%s: its passes can't be calculated", sky.satellite.name)
             sky.forget()
+
+    def _recognize(self, sky: _Sky) -> None:
+        """The pass being received keeps its id even if its times are quite different now, because
+        the user has entered another location."""
+        active = self._active
+        if active is None or active.satellite != sky.satellite:
+            return
+        if all(e["id"] != active.id for e in sky.entries.values()):
+            for p in sky.passes:
+                if p.rise < active.passing.set and p.set > active.passing.rise:
+                    sky.entries[p.rise]["id"] = active.id
 
     def _correct_doppler(self, now: dt.datetime, current: Pass | None) -> None:
         """Let the SSTV decoder follow the shift. Only a real signal has one."""
@@ -360,32 +463,160 @@ class PassService:
             shift = round(predictor.position(now).doppler_hz(ISS_SSTV_HZ), -1)
         self._sstv.set_shift(shift)
 
-    def _record(self, now: dt.datetime, current: Pass | None) -> None:
-        s = self._settings
-        wanted = current is not None and s.auto_record and current.max_elevation >= s.min_elevation
-        if self._recording is not None and (not wanted or now > self._recording.set + _MARGIN):
-            self._recording = None
-            self._finish(self._engine.end_pass)
-        if not wanted or current is None or self._recording is not None:
-            return
-        # One attempt per pass. (Its times move a little when it is calculated again.)
-        if self._attempted is not None and current.rise < self._attempted:
-            return
-        self._attempted = current.set
-        if self._finish(lambda: self._engine.begin_pass(ISS_SSTV_HZ)):
-            self._recording = current
+    def _find(self, pass_id: str) -> tuple[_Sky, Pass] | None:
+        for sky in self._skies.values():
+            for p in sky.passes:
+                if sky.entries[p.rise]["id"] == pass_id:
+                    return sky, p
+        return None
 
-    def _finish(self, command: Callable[[], Any]) -> bool:
+    def _automatic(self, satellite: str, passing: Pass) -> bool:
+        s = self._settings.of(satellite)
+        return s.auto_record and passing.max_elevation >= s.min_elevation
+
+    def _still_wanted(self, active: _Reception) -> bool:
+        return active.id not in self._over and (
+            active.id in self._requested or self._automatic(active.satellite.id, active.passing)
+        )
+
+    def _wishes(self, now: dt.datetime) -> list[Wish]:
+        """The passes that should be received, if they were the only ones."""
+        active = self._active
+        wishes = []
+        if active is not None:
+            p = active.passing
+            wishes.append(Wish(active.id, p.rise, p.set, 0, requested=True, active=True))
+        for rank, key in enumerate(self._order):
+            sky = self._skies[key]
+            for p in sky.passes:
+                pass_id = sky.entries[p.rise]["id"]
+                asked = pass_id in self._requested
+                if (
+                    p.set > now
+                    and pass_id not in self._over
+                    and (active is None or pass_id != active.id)
+                    and (asked or self._automatic(key, p))
+                ):
+                    wishes.append(Wish(pass_id, p.rise, p.set, rank, asked))
+        return wishes
+
+    def _receive(self, now: dt.datetime) -> dict[str, dict[str, Any]]:
+        """Begin and end passes. Returns what is planned for each pass, by id."""
+        known = {e["id"] for sky in self._skies.values() for e in sky.entries.values()}
+        if self._active is not None:
+            known.add(self._active.id)
+        self._requested &= known
+        self._over = {k: v for k, v in self._over.items() if k in known}
+
+        while True:
+            wishes = self._wishes(now)
+            chosen = choose(wishes)
+            due = next(
+                (
+                    w
+                    for w in wishes
+                    if not w.active and chosen[w.id] is None and w.start - _MARGIN <= now
+                ),
+                None,
+            )
+            active = self._active
+            if active is None:
+                if due is None:
+                    break
+                self._begin(due.id)  # if it fails, it is out of the way, and another may be next
+                continue
+            taken = self._engine.pass_status in (None, "released")
+            # (The margin at the end is left out if another satellite is rising.)
+            over = now > active.passing.set + (dt.timedelta(0) if due else _MARGIN)
+            if not taken and not over and self._still_wanted(active):
+                break
+            if taken:
+                self._over.setdefault(active.id, "stopped")
+            self._end()
+        return self._plan(wishes, chosen)
+
+    def _plan(
+        self, wishes: list[Wish], chosen: dict[str, Wish | None]
+    ) -> dict[str, dict[str, Any]]:
+        plan: dict[str, dict[str, Any]] = {}
+        for sky in self._skies.values():
+            s = self._settings.of(sky.satellite.id)
+            for p in sky.passes:
+                pass_id = sky.entries[p.rise]["id"]
+                if pass_id in self._over:
+                    plan[pass_id] = {"status": "skipped", "reason": self._over[pass_id]}
+                elif s.auto_record:  # (replaced below, unless it is too low)
+                    plan[pass_id] = {"status": "skipped", "reason": "low"}
+        for w in wishes:
+            blocker = chosen[w.id]
+            if w.active:
+                stopped = self._engine.pass_status != "recording"
+                plan[w.id] = {"status": "stopped" if stopped else "receiving"}
+            elif blocker is None:
+                plan[w.id] = {"status": "planned", "requested": w.requested}
+            else:
+                plan[w.id] = {
+                    "status": "skipped",
+                    "reason": "overlap",
+                    "by": blocker.id,
+                    "requested": w.requested,
+                }
+        return plan
+
+    def _begin(self, pass_id: str) -> None:
+        found = self._find(pass_id)
+        assert found is not None
+        sky, passing = found
+        satellite = sky.satellite
+        downlink = satellite.downlink(self._settings.of(satellite.id).downlink)
+        info = PassInfo(
+            satellite=satellite.id,
+            name=satellite.name,
+            catalog_number=satellite.catalog_number,
+            downlink=downlink.id,
+            type=downlink.type,
+            freq=downlink.freq,
+            bandwidth_hz=downlink.bandwidth_hz,
+            time=passing.rise.replace(second=0, microsecond=0),
+        )
+        target = PassTarget(
+            downlink.freq,
+            downlink.bandwidth_hz,
+            label=f"{satellite.id}_{downlink.freq / 1e6:.10g}MHz",
+            details={
+                "pass": info.model_dump(mode="json"),
+                "orbit": self._orbits[satellite.id].text,
+            },
+        )
+        problem = self._command(lambda: self._engine.begin_pass(target))
+        if problem is None:
+            if self._packets is not None and downlink.type == "packet":
+                self._packets.listen(downlink.freq)
+            self._notice = None
+            self._active = _Reception(pass_id, satellite, downlink, passing)
+        else:
+            self._over[pass_id] = "failed"
+            self._notice = (satellite.id, f"The pass is not being recorded. {problem}")
+
+    def _end(self) -> None:
+        active, self._active = self._active, None
+        assert active is not None
+        if self._packets is not None:
+            self._packets.listen(None)
+        problem = self._command(self._engine.end_pass)
+        if problem is not None:
+            self._notice = (active.satellite.id, f"The radio could not be put back. {problem}")
+
+    @staticmethod
+    def _command(command: Callable[[], Any]) -> str | None:
+        """Have the engine do something. Returns what went wrong."""
         try:
             command().result(_COMMAND_TIMEOUT_S)
         except EngineError as exc:
-            self._notice = f"The pass is not being recorded. {exc}"
-            return False
+            return str(exc)
         except TimeoutError:
-            self._notice = "The pass is not being recorded: the radio is not responding."
-            return False
-        self._notice = None
-        return True
+            return "The radio is not responding."
+        return None
 
     # -- output ----------------------------------------------------------------------------------
     def _downloads(self) -> dict[str, Any]:
@@ -395,37 +626,58 @@ class PassService:
             "updating": self._updating is not None and self._updating.is_alive(),
         }
 
-    def _publish_satellites(self) -> None:
+    def _publish_satellites(self, plan: dict[str, dict[str, Any]]) -> None:
         satellites = []
-        for key, sky in self._skies.items():
+        for key in self._order:
+            sky = self._skies[key]
             known, cache = sky.satellite, self._orbits[key]
-            chosen = self._settings.satellites.get(key, SatelliteSettings())
+            chosen = self._settings.of(key)
             satellites.append(
                 {
                     **known.model_dump(mode="json"),
                     "shown": chosen.shown,
                     "downlink": known.downlink(chosen.downlink).id,
+                    "auto_record": chosen.auto_record,
+                    "min_elevation": chosen.min_elevation,
                     "epoch": _stamp(cache.orbit.epoch) if cache.orbit else None,
                     "problem": cache.problem,
                     "track": sky.track,
                 }
             )
+        # (Passes that will have the radio are in the list even if their satellite isn't shown.)
+        using = ("receiving", "stopped", "planned")
         entries = [
-            (r, e) for k, s in self._skies.items() if self._shown(k) for r, e in s.entries.items()
+            (rise, {**e, "plan": plan.get(e["id"])})
+            for key, sky in self._skies.items()
+            for rise, e in sky.entries.items()
+            if self._shown(key) or plan.get(e["id"], {}).get("status") in using
         ]
         entries.sort(key=lambda x: x[0])
+        active = self._active
         state = {
             "type": "satellites",
             "satellites": satellites,
             "passes": [e for _, e in entries[:_MAX_PASSES_OF_ALL]],
             "orbit": self._downloads(),
+            "receiving": active
+            and {
+                "pass": active.id,
+                "satellite": active.satellite.id,
+                "downlink": active.downlink.id,
+                "until": _stamp(active.passing.set + _MARGIN),
+                "recording": plan.get(active.id, {}).get("status") == "receiving",
+            },
+            "notice": self._notice and {"satellite": self._notice[0], "message": self._notice[1]},
+            "bytes_per_s": PASS_BYTES_PER_S,
+            "margin_s": _MARGIN.total_seconds(),
         }
         if state != self._published_satellites:
             self._published_satellites = state
             self._listener.on_satellites(state)
 
     def _publish(self, now: dt.datetime, current: Pass | None) -> None:
-        s, cache, sky = self._settings, self._orbits[ISS], self._skies[ISS]
+        location, s = self._settings.location, self._settings.of(ISS)
+        cache, sky, active = self._orbits[ISS], self._skies[ISS], self._active
         orbit = cache.orbit
         position = None
         if current and sky.predictor and current.rise <= now <= current.set:
@@ -438,9 +690,12 @@ class PassService:
             }
         state = {
             "type": "passes",
-            **s.model_dump(exclude={"satellites"}),
-            "recording": self._recording is not None,
-            "notice": self._notice,
+            "location": location.model_dump() if location else None,
+            "auto_record": s.auto_record,
+            "min_elevation": s.min_elevation,
+            "freq": sky.satellite.downlink(s.downlink).freq,
+            "recording": active is not None and active.satellite.id == ISS,
+            "notice": self._notice[1] if self._notice and self._notice[0] == ISS else None,
             "orbit": {
                 "epoch": _stamp(orbit.epoch) if orbit else None,
                 "fetched": _stamp(cache.fetched),

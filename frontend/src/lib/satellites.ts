@@ -5,7 +5,7 @@
  */
 
 import { destination, type Point, type Position } from "./geo";
-import type { Downlink, Satellite, SatellitePass, SatelliteTrack } from "./protocol";
+import type { Downlink, PassPlan, Satellite, SatellitePass, SatelliteState, SatelliteTrack } from "./protocol"; // prettier-ignore
 
 const RAD = Math.PI / 180;
 const LIGHT_KM_S = 299_792.458;
@@ -124,6 +124,50 @@ export function highlightedPass(
 
 export const downlinkOf = (s: Satellite): Downlink =>
   s.downlinks.find((d) => d.id === s.downlink) ?? s.downlinks[0]!;
+
+/** Size of the recording of a whole pass. */
+export const recordingBytes = (
+  pass: Pick<SatellitePass, "rise" | "set">,
+  { bytes_per_s, margin_s }: Pick<SatelliteState, "bytes_per_s" | "margin_s">,
+): number => ((Date.parse(pass.set) - Date.parse(pass.rise)) / 1000 + 2 * margin_s) * bytes_per_s;
+
+const PLANS: Record<string, [word: string, sentence: string]> = {
+  receiving: ["recording", "It is being recorded."],
+  stopped: ["stopped", "Its recording was stopped. The radio goes back when it has set."],
+  planned: ["planned", "It will be recorded, because passes of this satellite are."],
+  requested: ["planned", "It will be recorded, because you asked for it."],
+  low: ["skipped: low", "It is not recorded: it stays lower than you have chosen."],
+  declined: ["skipped", "It is not recorded, because you left it out."],
+  failed: ["skipped: failed", "Recording it did not work."],
+  cut: ["stopped", "Its recording was stopped, and the radio used for something else."],
+};
+
+/** What will become of a pass, in a word or two for a table, and in a sentence. */
+export function describePlan(
+  plan: PassPlan | null,
+  nameOf: (passId: string) => string,
+): { word: string; sentence: string } | null {
+  if (!plan) return null;
+  if (plan.status === "skipped" && plan.reason === "overlap") {
+    const name = nameOf(plan.by);
+    return {
+      word: `skipped: ${name}`,
+      sentence: `It is not recorded: the radio will be receiving ${name}.`,
+    };
+  }
+  let key: string = plan.status;
+  if (plan.status === "planned" && plan.requested) key = "requested";
+  if (plan.status === "skipped") key = plan.reason === "stopped" ? "cut" : plan.reason;
+  const [word, sentence] = PLANS[key]!;
+  return { word, sentence };
+}
+
+/** Someone wants it recorded, now or later, even if another pass is in the way. */
+export const isWanted = (plan: PassPlan | null): boolean =>
+  plan !== null &&
+  (plan.status === "receiving" ||
+    plan.status === "planned" ||
+    (plan.status === "skipped" && plan.reason === "overlap" && plan.requested));
 
 /** Seconds since the time for which the orbit data is right. */
 export const orbitAge = (epoch: string, now: number): number => (now - Date.parse(epoch)) / 1000;

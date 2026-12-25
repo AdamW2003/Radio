@@ -763,7 +763,8 @@ def _decode_wav(
 def decode(
     decoder: Annotated[str, typer.Argument(help="Decoder name (see `radio decoders`).")],
     file: Annotated[
-        Path | None, typer.Option("--file", help="Decode an IQ recording, or a WAV file (sstv).")
+        Path | None,
+        typer.Option("--file", help="Decode an IQ recording, or a WAV file (sstv, packet)."),
     ] = None,
     freq: FreqOpt = None,
     preset: PresetOpt = None,

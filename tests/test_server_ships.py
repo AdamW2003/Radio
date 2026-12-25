@@ -21,7 +21,7 @@ from radiokit.ais import SAMPLE_RATE, Frame, Message
 from radiokit.ais import encoder as enc
 from radiokit.server.aircraft import AircraftService
 from radiokit.server.config import Location, SourceConfig, build_source, preset_summary
-from radiokit.server.engine import Engine, EngineError
+from radiokit.server.engine import Engine, EngineError, PassTarget
 from radiokit.server.hub import Hub
 from radiokit.server.protocol import Track, parse_command
 from radiokit.server.receiver import ReceiverSettings
@@ -635,7 +635,7 @@ def test_a_pass_interrupts_tracking(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.track()
     radio.status("live", True)
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     assert radio.state["recording"]["iq"]
     radio.status("paused", True)
     with pytest.raises(EngineError, match="pass is being recorded"):
@@ -650,7 +650,7 @@ def test_a_pass_interrupts_tracking(radio: Radio) -> None:
 def test_tracking_can_be_stopped_during_a_pass(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.track()
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     radio.stop()
     assert radio.state["recording"]["iq"]  # the pass goes on
     radio.status("stopped", False)
@@ -661,7 +661,7 @@ def test_tracking_can_be_stopped_during_a_pass(radio: Radio) -> None:
 def test_using_the_radio_during_a_pass_ends_tracking(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.track()
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     radio.engine.stop_recording().result(5)
     radio.engine.start_recording(iq=False, audio=True).result(5)
     radio.engine.end_pass().result(5)

@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import AircraftTab from "./components/AircraftTab.svelte";
   import Gallery from "./components/Gallery.svelte";
+  import MeteorGallery from "./components/MeteorGallery.svelte";
   import Help from "./components/Help.svelte";
   import Notices from "./components/Notices.svelte";
   import PlaybackBar from "./components/PlaybackBar.svelte";
@@ -23,6 +24,7 @@
   let help = $state<Help>();
   let recordings = $state<Recordings>();
   let gallery = $state<Gallery>();
+  let weather = $state<MeteorGallery>();
   let aircraft = $state<AircraftTab>();
   let ships = $state<ShipsTab>();
   let satellites = $state<SatellitesTab>();
@@ -140,7 +142,11 @@
     aria-labelledby="tab-satellites"
     hidden={radio.prefs.tab !== "satellites"}
   >
-    {#if radio.prefs.tab === "satellites"}<SatellitesTab bind:this={satellites} />{/if}
+    {#if radio.prefs.tab === "satellites"}<SatellitesTab
+        bind:this={satellites}
+        onimages={(pass) => weather?.open(pass)}
+        onrecordings={() => recordings?.open()}
+      />{/if}
   </div>
   <div
     class="scanner"
@@ -153,8 +159,13 @@
   </div>
 </div>
 <Help bind:this={help} />
-<Recordings bind:this={recordings} onpictures={() => gallery?.open()} />
+<Recordings
+  bind:this={recordings}
+  onpictures={() => gallery?.open()}
+  onimages={(pass) => weather?.open(pass)}
+/>
 <Gallery bind:this={gallery} />
+<MeteorGallery bind:this={weather} />
 
 <style>
   .app {

@@ -45,6 +45,8 @@ class Recording:
         block_s: Length of the IQ blocks that will be offered.
         iq, audio: What to record.
         on_done: Called from the recording's thread when its files are complete.
+        label: Begins the names of the files, instead of what is being listened to.
+        details: More to store with the IQ.
     """
 
     def __init__(
@@ -57,6 +59,8 @@ class Recording:
         iq: bool,
         audio: bool,
         on_done: Callable[[Recording], object],
+        label: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
         self.iq = iq
         self.audio = audio
@@ -66,6 +70,9 @@ class Recording:
         self._info = info
         self._receiver = receiver
         self._on_done = on_done
+        self._label = label
+        self._details = details or {}
+        self._best_snr_db: float | None = None
         self._blocks: deque[IqBlock] = deque(maxlen=math.ceil(_IQ_QUEUE_S / block_s))
         self._chunks: deque[FloatArray] = deque(maxlen=_AUDIO_QUEUE)
         self._finish = threading.Event()
@@ -90,6 +97,11 @@ class Recording:
         """Queue audio samples. Never blocks."""
         if self.audio and not self._finish.is_set():
             self._chunks.append(samples)
+
+    def note_snr(self, snr_db: float) -> None:
+        """Remember the best signal-to-noise ratio, to store it at the end."""
+        if self._best_snr_db is None or snr_db > self._best_snr_db:
+            self._best_snr_db = snr_db
 
     def finish(self, problem: str | None = None) -> None:
         """Write what is queued and complete the files, without waiting for it."""
@@ -126,7 +138,7 @@ class Recording:
             kinds = [k for k, on in (("iq", self.iq), ("audio", self.audio)) if on]
             if self._disk_is_full():
                 raise OSError("There is not enough free disk space to record.")
-            paths = self._library.reserve(self._receiver, kinds)
+            paths = self._library.reserve(self._receiver, kinds, self._label)
             if "audio" in paths:
                 self._wav = WavSink(paths["audio"], AUDIO_RATE)
                 self._wav.open()
@@ -140,6 +152,8 @@ class Recording:
         except Exception as exc:
             log.warning("recording failed: %s", exc)
             self._fail(exc)
+        if self._sigmf is not None and self._best_snr_db is not None:
+            self._sigmf.extra["best_snr_db"] = round(self._best_snr_db, 1)
         for sink in (self._sigmf, self._wav):
             try:
                 if sink is not None:
@@ -178,7 +192,7 @@ class Recording:
             sink = SigMFRecorder.from_source_info(
                 paths["iq"],
                 self._info,
-                extra={"receiver": self._receiver.model_dump()},
+                extra={"receiver": self._receiver.model_dump(), **self._details},
                 start_time=started.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
             )
             sink.open()

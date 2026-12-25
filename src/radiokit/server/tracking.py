@@ -24,7 +24,7 @@ from radiokit.dsp.types import ComplexArray
 from radiokit.server.config import Location, SourceKind
 from radiokit.server.workers import BlockWorker, IqBlock
 
-__all__ = ["Tracked", "Tracker", "Tracking"]
+__all__ = ["Tracked", "Tracker", "Tracking", "from_here"]
 
 #: Blocks waiting before some are skipped; a skipped block costs the messages in it.
 _QUEUE = 256
@@ -256,15 +256,12 @@ class Tracker(ABC, Generic[Item, Found]):
         """Seconds from ``when`` until the picture was last live."""
         return None if when is None else round(max(0.0, self._as_of - when), 1)
 
-    @staticmethod
-    def _from_here(
-        place: Location | None, position: tuple[float, float] | None
-    ) -> tuple[float, int] | tuple[None, None]:
-        """Distance in km and bearing in degrees."""
-        if place is None or position is None:
-            return None, None
-        here = (place.latitude, place.longitude)
-        return (
-            round(distance_km(here, position), 1),
-            round(bearing_deg(here, position)) % 360,
-        )
+
+def from_here(
+    place: Location | None, position: tuple[float, float] | None
+) -> tuple[float, int] | tuple[None, None]:
+    """Distance in km and bearing in degrees."""
+    if place is None or position is None:
+        return None, None
+    here = (place.latitude, place.longitude)
+    return round(distance_km(here, position), 1), round(bearing_deg(here, position)) % 360

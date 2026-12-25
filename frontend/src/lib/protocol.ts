@@ -116,15 +116,19 @@ export interface SstvState extends SstvSettings {
   /** Changes when the gallery should be fetched again. */
   gallery_rev: number;
   /** The recording last searched for pictures. */
-  job: {
-    recording: string;
-    running: boolean;
-    progress: number;
-    found: number;
-    problem: string | null;
-    /** Frequency searched in an IQ recording. */
-    freq: number | null;
-  } | null;
+  job: FileJob | null;
+}
+
+/** A recording that is being decoded, or was. */
+export interface FileJob {
+  recording: string;
+  running: boolean;
+  /** 0 to 1. */
+  progress: number;
+  found: number;
+  problem: string | null;
+  /** Frequency searched in an IQ recording. */
+  freq: number | null;
 }
 
 export interface Location {
@@ -151,7 +155,9 @@ export interface PassState {
   location: Location | null;
   auto_record: boolean;
   min_elevation: number;
-  /** A pass is being recorded automatically. */
+  /** What is recorded: the frequency chosen in the Satellites tab. */
+  freq: number;
+  /** A pass is being recorded. */
   recording: boolean;
   notice: string | null;
   orbit: {
@@ -199,14 +205,36 @@ export interface Satellite {
   catalog_number: number;
   notes: string;
   downlinks: Downlink[];
-  /** Chosen by the user, as is `downlink`, an id. */
+  /** Chosen by the user, as are the next three; `downlink` is an id. */
   shown: boolean;
   downlink: string;
+  /** Record passes that get at least this high by themselves. */
+  auto_record: boolean;
+  min_elevation: number;
   /** Time for which the orbit data is right. */
   epoch: string | null;
   /** Why the last download of it failed. */
   problem: string | null;
   track: SatelliteTrack | null;
+}
+
+/** What will become of a pass. Reasons other than "overlap" and "low" are of this pass alone. */
+export type PassPlan =
+  | { status: "receiving" | "stopped" }
+  | { status: "planned"; requested: boolean }
+  /** `by` is the pass in the way. */
+  | { status: "skipped"; reason: "overlap"; by: string; requested: boolean }
+  | { status: "skipped"; reason: "low" | "declined" | "failed" | "stopped" };
+
+/** The pass that has the radio. */
+export interface Receiving {
+  pass: string;
+  satellite: string;
+  downlink: string;
+  /** When the radio goes back to what it received before. */
+  until: string;
+  /** False if the user has stopped the recording. */
+  recording: boolean;
 }
 
 /** One pass of any satellite; angles in degrees, azimuth clockwise from north. */
@@ -222,14 +250,23 @@ export interface SatellitePass {
   set_azimuth: number;
   /** Evenly spaced in time from rise to set. */
   path: [azimuth: number, elevation: number][];
+  /** null: nobody wants to receive it. */
+  plan: PassPlan | null;
 }
 
-/** Everything in it is calculated from orbit data. Nothing says that a satellite was received. */
+/** Positions and passes are calculated from orbit data and don't say that anything was received. */
 export interface SatelliteState {
   type: "satellites";
+  /** In the user's order: the first is received if two pass at the same time. */
   satellites: Satellite[];
   passes: SatellitePass[];
   orbit: { next_update: string | null; updating: boolean };
+  receiving: Receiving | null;
+  /** Why a pass of this satellite is not received. */
+  notice: { satellite: string; message: string } | null;
+  /** Size of a recording. It begins and ends this many seconds before and after the pass. */
+  bytes_per_s: number;
+  margin_s: number;
 }
 
 /** One aircraft. null means unknown. */
@@ -447,6 +484,135 @@ export interface Gallery {
   pictures: Picture[];
 }
 
+/** An image of a weather satellite. */
+export interface MeteorImage {
+  file: string;
+  /** 1 to 6; null if it was made from several. */
+  channel: number | null;
+  label: string;
+  width: number;
+  height: number;
+  /** Enough is known to place it on the map. */
+  on_map: boolean;
+}
+
+/** Where an image is on the ground, from GET /api/meteor/{pass}/{file}/map. */
+export interface ImageMesh {
+  /** Pixels and lines at which the places are given; the last ones are the size of the image. */
+  x: number[];
+  y: number[];
+  /** Latitude and longitude for each, line by line. null: past the horizon. */
+  points: ([number, number] | null)[][];
+}
+
+/** How far coastlines in an image are from the map's, from GET /api/meteor/{pass}/{file}/coast. */
+export interface CoastMatch {
+  /** Pixels to the right and lines down by which the image has to be read farther to fit. */
+  dx: number;
+  dy: number;
+  error_km: number;
+  across_km: number;
+  along_km: number;
+}
+
+/** The images of a pass, from GET /api/meteor. */
+export interface MeteorPass {
+  id: string;
+  /** The id of a satellite, or null if it isn't known which it was. */
+  satellite: string | null;
+  name: string;
+  recording: string;
+  time: string;
+  freq: number;
+  /** Thousands of symbols per second. */
+  rate: number;
+  snr_db: number | null;
+  /** Part of the lines that are missing. */
+  missing: number;
+  /** The first line is the southernmost. */
+  northbound: boolean;
+  images: MeteorImage[];
+}
+
+export interface MeteorGallery {
+  folder: string;
+  passes: MeteorPass[];
+}
+
+/** Making weather images from recordings, which SatDump does. */
+export interface MeteorState {
+  type: "meteor";
+  /** SatDump is installed. */
+  satdump: boolean;
+  gallery_rev: number;
+  /** The latest recording that was worked on. */
+  job: {
+    recording: string;
+    running: boolean;
+    step: "demodulating" | "decoding" | "images" | null;
+    /** 0 to 1, within the step. */
+    progress: number;
+    rate: number | null;
+    /** The pass in the gallery; null if there was no image, which is no failure. */
+    found: string | null;
+    cancelled: boolean;
+    problem: string | null;
+    /** Best signal during the recording, dB above the noise. */
+    snr_db: number | null;
+  } | null;
+}
+
+/** Who is heard by packet radio. All of it is what somebody sent, under any name. */
+export interface PacketStation {
+  id: string;
+  name: string;
+  /** Null for a station. Otherwise this is something that the reporter says is there. */
+  reporter: string | null;
+  packets: number;
+  time: string;
+  relayed_by: string[];
+  latitude: number | null;
+  longitude: number | null;
+  /** It can be this far from there, because the sender left digits out. */
+  within_km: number | null;
+  symbol: string | null;
+  course: number | null;
+  speed_kn: number | null;
+  altitude_m: number | null;
+  text: string | null;
+  distance_km: number | null;
+  bearing_deg: number | null;
+}
+
+export interface RadioPacket {
+  id: number;
+  time: string;
+  source: string;
+  destination: string;
+  path: string;
+  report: "position" | "object" | "message" | "status" | "other";
+  name: string | null;
+  to: string | null;
+  text: string;
+  signal_db: number | null;
+  /** Measured: Doppler shift and the dongle's error together. */
+  offset_hz: number | null;
+}
+
+/** Packets read during a pass or from a recording. */
+export interface PacketState {
+  type: "packets";
+  /** The frequency on which they are being read. */
+  receiving: number | null;
+  from: { recording: string | null; simulated: boolean; freq: number | null; started: string } | null;
+  count: number;
+  /** The newest first. */
+  packets: RadioPacket[];
+  /** The one heard last comes first. */
+  stations: PacketStation[];
+  job: FileJob | null;
+}
+
 export interface Hello {
   type: "hello";
   version: string;
@@ -502,6 +668,16 @@ export interface RecordingEntry {
   sample_rate: number | null;
   /** Why it can't be played. */
   problem: string | null;
+  /** Of a recorded pass: the satellite, what it sends and when it rose. */
+  pass: RecordedPass | null;
+}
+
+export interface RecordedPass {
+  satellite: string;
+  name: string;
+  type: Downlink["type"];
+  freq: number;
+  time: string;
 }
 
 export interface RecordingList {
@@ -530,6 +706,8 @@ export interface Meter {
   squelched: boolean;
   /** Fraction of samples at full scale. */
   clipped: number;
+  /** During a satellite pass: how far its signal is above the noise. */
+  snr_db: number | null;
 }
 
 export interface Reply {
@@ -543,6 +721,8 @@ export type ServerMessage =
   | Hello
   | EngineState
   | SstvState
+  | MeteorState
+  | PacketState
   | PassState
   | SatelliteState
   | AircraftState
@@ -572,9 +752,22 @@ export type Request =
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
   | { cmd: "sstv_cancel" }
+  | { cmd: "meteor"; recording: string }
+  | { cmd: "meteor_cancel" }
+  | { cmd: "packets"; recording: string }
+  | { cmd: "packets_cancel" }
   | { cmd: "location"; location: Location | null }
   | { cmd: "auto_record"; on: boolean; min_elevation: number }
-  | { cmd: "satellite"; satellite: string; shown: boolean; downlink: string }
+  | {
+      cmd: "satellite";
+      satellite: string;
+      shown: boolean;
+      downlink: string;
+      auto_record?: boolean;
+      min_elevation?: number;
+    }
+  | { cmd: "satellite_order"; satellites: string[] }
+  | { cmd: "record_pass"; pass_id: string; on: boolean }
   | { cmd: "update_orbit" }
   | { cmd: "spectrum"; settings: SpectrumSettings };
 

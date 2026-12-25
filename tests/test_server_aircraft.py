@@ -21,7 +21,7 @@ from radiokit.adsb.cpr import distance_km
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.aircraft import AircraftService, is_adsb
 from radiokit.server.config import Location, SourceConfig, build_source, preset_summary
-from radiokit.server.engine import Engine, EngineError
+from radiokit.server.engine import Engine, EngineError, PassTarget
 from radiokit.server.hub import ClientChannel, Hub
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
@@ -573,7 +573,7 @@ def test_a_pass_interrupts_tracking(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.engine.start_tracking().result(5)
     radio.status("live", True)
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     assert radio.state["recording"]["iq"]
     radio.status("paused", True)
     radio.engine.end_pass().result(5)
@@ -586,7 +586,7 @@ def test_a_pass_interrupts_tracking(radio: Radio) -> None:
 def test_tracking_can_be_stopped_during_a_pass(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.engine.start_tracking().result(5)
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     radio.engine.stop_tracking().result(5)
     assert radio.state["recording"]["iq"]  # the pass goes on
     radio.status("stopped", False)
@@ -599,7 +599,7 @@ def test_tracking_can_be_stopped_during_a_pass(radio: Radio) -> None:
 def test_using_the_radio_during_a_pass_ends_tracking(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.engine.start_tracking().result(5)
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     radio.engine.stop_recording().result(5)
     radio.engine.start_recording(iq=False, audio=True).result(5)  # stays on this frequency
     radio.engine.end_pass().result(5)

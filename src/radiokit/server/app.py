@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -29,20 +30,30 @@ from radiokit.server.config import (
     rate_options,
 )
 from radiokit.server.engine import Engine, EngineError
+from radiokit.server.filejob import JobError
 from radiokit.server.hub import ClientChannel, Hub
+from radiokit.server.meteor import MeteorError, MeteorService
+from radiokit.server.packets import PacketService
 from radiokit.server.passes import PassService
 from radiokit.server.protocol import (
     PROTOCOL_VERSION,
     Ack,
     CancelDecoding,
+    CancelMeteor,
+    CancelPackets,
     Center,
     ClearScan,
+    DecodeMeteor,
+    DecodePackets,
     DecodeRecording,
     EngineCommand,
     Listen,
     ListenTo,
+    MeteorCommand,
+    PacketCommand,
     PassCommand,
     Playback,
+    RecordPass,
     Scan,
     SetAutoRecord,
     SetBiasTee,
@@ -51,6 +62,7 @@ from radiokit.server.protocol import (
     SetPpm,
     SetReceiver,
     SetSatellite,
+    SetSatelliteOrder,
     SetSpectrum,
     SetSstv,
     SstvCommand,
@@ -66,6 +78,7 @@ from radiokit.server.receiver import mode_options
 from radiokit.server.scanplan import scan_options
 from radiokit.server.security import LocalOnlyMiddleware
 from radiokit.server.sstv import SstvError, SstvService, mode_choices
+from radiokit.server.swath import SwathError
 
 __all__ = ["STATIC_DIR", "create_app"]
 
@@ -158,7 +171,7 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
             return engine.listen_to(cmd.settings)
 
 
-def _add_recordings_api(app: FastAPI, engine: Engine) -> None:
+def _add_recordings_api(app: FastAPI, engine: Engine, meteor: MeteorService | None) -> None:
     """List, download and delete recordings. Deleting needs our own Origin (see security)."""
     library = engine.library
 
@@ -194,6 +207,8 @@ def _add_recordings_api(app: FastAPI, engine: Engine) -> None:
 
     @app.delete("/api/recordings/{recording_id}")
     async def delete_recording(recording_id: str) -> Response:
+        if meteor is not None and meteor.busy_with(recording_id):
+            return JSONResponse({"message": "Images are being made from it. Stop that first."}, 409)
         try:
             await asyncio.wrap_future(engine.check_deletable(recording_id))
             await asyncio.to_thread(library.delete, recording_id)
@@ -251,6 +266,83 @@ def _add_sstv_api(app: FastAPI, sstv: SstvService) -> None:
         return Response(status_code=204)
 
 
+def _add_meteor_api(app: FastAPI, meteor: MeteorService, static_dir: Path) -> None:
+    """Images of weather satellites: list, view and delete."""
+    gallery = meteor.gallery
+    gone = "These images no longer exist."
+
+    @app.get("/api/meteor")
+    async def list_passes() -> JSONResponse:
+        try:
+            passes = await asyncio.to_thread(gallery.list)
+            await asyncio.to_thread(meteor.look)  # it may have been installed meanwhile
+        except OSError as exc:
+            message = f"Could not read {gallery.folder}: {exc.strerror}"
+            return JSONResponse({"message": message}, 500)
+        content = {"folder": str(gallery.folder), "passes": passes}
+        return JSONResponse(content, headers={"cache-control": "no-store"})
+
+    @app.get("/api/meteor/{pass_id}/{name}")
+    async def image(pass_id: str, name: str) -> Response:
+        try:
+            path = await asyncio.to_thread(gallery.file, pass_id, name)
+        except OSError:
+            return JSONResponse({"message": gone}, 404)
+        media_type = "image/jpeg" if path.suffix == ".jpg" else "image/png"
+        return FileResponse(path, media_type=media_type, headers={"cache-control": "no-cache"})
+
+    @app.get("/api/meteor/{pass_id}/{name}/map")
+    async def place(pass_id: str, name: str) -> Response:
+        """Where on the ground the image is, see :meth:`radiokit.server.swath.Swath.mesh`."""
+        try:
+            swath = await asyncio.to_thread(meteor.place, pass_id, name)
+            return JSONResponse(await asyncio.to_thread(swath.mesh))
+        except SwathError as exc:
+            return JSONResponse({"message": str(exc)}, 409)
+        except (OSError, ValueError):
+            return JSONResponse({"message": gone}, 404)
+
+    @app.get("/api/meteor/{pass_id}/{name}/coast")
+    async def compare(pass_id: str, name: str) -> Response:
+        """How far coastlines in the image are from the map's: ``match``, or null."""
+        coast = next(iter(sorted(static_dir.glob("assets/map-fine-*.json"))), None)
+        if coast is None:
+            return JSONResponse({"message": "The map has not been built."}, 404)
+        try:
+            found = await asyncio.to_thread(meteor.compare, pass_id, name, coast)
+        except SwathError as exc:
+            return JSONResponse({"message": str(exc)}, 409)
+        except (OSError, ValueError):
+            return JSONResponse({"message": gone}, 404)
+        return JSONResponse({"match": found and dataclasses.asdict(found)})
+
+    @app.delete("/api/meteor/{pass_id}")
+    async def delete_pass(pass_id: str) -> Response:
+        try:
+            await asyncio.to_thread(gallery.delete, pass_id)
+        except FileNotFoundError:
+            return JSONResponse({"message": gone}, 404)
+        except OSError as exc:
+            return JSONResponse({"message": f"Could not delete them: {exc.strerror}"}, 500)
+        finally:
+            meteor.deleted()
+        return Response(status_code=204)
+
+
+def _run_meteor_command(meteor: MeteorService | None, cmd: MeteorCommand) -> None:
+    """Carry out a command about weather images (reads files, so not on the event loop)."""
+    if meteor is None:
+        raise EngineError("invalid", "Weather images are not available")
+    try:
+        match cmd:
+            case DecodeMeteor():
+                meteor.decode(cmd.recording)
+            case CancelMeteor():
+                meteor.cancel()
+    except MeteorError as exc:
+        raise EngineError("invalid", str(exc)) from exc
+
+
 def _run_sstv_command(sstv: SstvService | None, cmd: SstvCommand) -> None:
     """Carry out an SSTV command (reads files, so not on the event loop)."""
     if sstv is None:
@@ -267,6 +359,20 @@ def _run_sstv_command(sstv: SstvService | None, cmd: SstvCommand) -> None:
         raise EngineError("invalid", str(exc)) from exc
 
 
+def _run_packet_command(packets: PacketService | None, cmd: PacketCommand) -> None:
+    """Carry out a command about packets (reads files, so not on the event loop)."""
+    if packets is None:
+        raise EngineError("invalid", "Packet radio is not available")
+    try:
+        match cmd:
+            case DecodePackets():
+                packets.decode_file(cmd.recording)
+            case CancelPackets():
+                packets.cancel_file()
+    except JobError as exc:
+        raise EngineError("invalid", str(exc)) from exc
+
+
 def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
     """Carry out a command about passes (may write a file, so not on the event loop)."""
     if passes is None:
@@ -278,7 +384,13 @@ def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
             case SetAutoRecord():
                 passes.set_auto_record(cmd.on, cmd.min_elevation)
             case SetSatellite():
-                passes.set_satellite(cmd.satellite, cmd.shown, cmd.downlink)
+                passes.set_satellite(
+                    cmd.satellite, cmd.shown, cmd.downlink, cmd.auto_record, cmd.min_elevation
+                )
+            case SetSatelliteOrder():
+                passes.set_order(cmd.satellites)
+            case RecordPass():
+                passes.record_pass(cmd.pass_id, cmd.on)
             case UpdateOrbit():
                 passes.update_orbit()
     except ValueError as exc:
@@ -297,7 +409,11 @@ def _request_id(text: str) -> int | None:
 
 
 async def _answer(
-    engine: Engine, passes: PassService | None, text: str, client: ClientChannel
+    engine: Engine,
+    passes: PassService | None,
+    meteor: MeteorService | None,
+    text: str,
+    client: ClientChannel,
 ) -> dict[str, Any] | None:
     """Run one incoming message and build the reply (``None`` for acknowledgements)."""
     try:
@@ -323,6 +439,12 @@ async def _answer(
         if isinstance(cmd, SstvCommand):
             work = asyncio.to_thread(_run_sstv_command, engine.sstv, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        elif isinstance(cmd, MeteorCommand):
+            work = asyncio.to_thread(_run_meteor_command, meteor, cmd)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        elif isinstance(cmd, PacketCommand):
+            work = asyncio.to_thread(_run_packet_command, engine.packets, cmd)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PassCommand):
             work = asyncio.to_thread(_run_pass_command, passes, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
@@ -347,9 +469,10 @@ def create_app(
     extra_hosts: Iterable[str] = (),
     static_dir: Path = STATIC_DIR,
     passes: PassService | None = None,
+    meteor: MeteorService | None = None,
     on_ready: Callable[[], None] | None = None,
 ) -> FastAPI:
-    """Build the application. It launches ``engine`` and ``passes``, and closes them at the end."""
+    """Build the application. It launches the services it is given, and closes them at the end."""
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -358,9 +481,13 @@ def create_app(
             on_ready()
         if passes is not None:
             passes.launch()
+        if meteor is not None:
+            meteor.launch()
         try:
             yield
         finally:
+            if meteor is not None:
+                await asyncio.to_thread(meteor.close)
             if passes is not None:
                 await asyncio.to_thread(passes.close)
             await asyncio.to_thread(engine.close)
@@ -391,7 +518,7 @@ def create_app(
                 if text is None:
                     await ws.close(1003, "text messages only")
                     return
-                reply = await _answer(engine, passes, text, client)
+                reply = await _answer(engine, passes, meteor, text, client)
                 if reply is not None:
                     await client.put_reply(json.dumps(reply))
 
@@ -412,9 +539,11 @@ def create_app(
             if pusher is not None:
                 pusher.cancel()
 
-    _add_recordings_api(app, engine)
+    _add_recordings_api(app, engine, meteor)
     if engine.sstv is not None:
         _add_sstv_api(app, engine.sstv)
+    if meteor is not None:
+        _add_meteor_api(app, meteor, static_dir)
 
     if (static_dir / "index.html").is_file():
         app.mount("/", _Frontend(directory=static_dir, html=True))

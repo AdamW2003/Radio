@@ -2,9 +2,11 @@
 
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
-``state``, ``sstv`` and ``passes`` (on every change), ``satellites`` (on every change, and every ten
-minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and ``ships`` (at
-most once a second, when they have changed) and ``scan`` (at most twice a second, likewise).
+``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``packets`` (likewise, at most
+twice a second), ``satellites`` (on every change,
+and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and
+``ships`` (at most once a second, when they have changed) and ``scan`` (at most twice a second,
+likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -13,7 +15,7 @@ waterfall rows.
 The ``aircraft`` message is the whole picture of the traffic, not a change to the last one. Unknown
 values are ``null``, never 0::
 
-    status        "live": receiving at 1090 MHz; "paused": a space station pass has the radio;
+    status        "live": receiving at 1090 MHz; "paused": a satellite pass has the radio;
                   "playback": the signal comes from a recording; "stopped"
     started_here  tracking was started by the ``track`` command, which can also end it
     source        "rtlsdr", "simulated" or "recording": where these aircraft were received
@@ -70,7 +72,7 @@ can contain any of the characters `` !"#$%&'()*+,-./0-9:;<=>?@A-Z[\\]^_``::
 
 The ``scan`` message is likewise everything the scanner knows::
 
-    status        "scanning"; "paused": a space station pass has the radio; "stopped"
+    status        "scanning"; "paused": a satellite pass has the radio; "stopped"
     problem       why scanning ended by itself, if the radio itself goes on, or null
     threshold_db  how far above the noise a signal has to be
     time          of the latest look, in seconds since 1970, or null
@@ -92,14 +94,18 @@ The ``scan`` message is likewise everything the scanner knows::
       always_on         heard in at least 95% of 20 looks or more
     dropped       there were more than 200; those heard least were left out
 
-The ``satellites`` message is **calculated from orbit data**, not received. It is independent of the
-radio, and empty of passes and paths without a location. The location itself is only in ``passes``,
-which is about the space station alone::
+``meter`` has ``snr_db`` during a satellite pass: how far the signal is above the noise.
 
-    satellites    all that radiokit knows, a list of
+Tracks and passes in the ``satellites`` message are **calculated from orbit data**, not received.
+They don't need the radio, but a location, which itself is only in ``passes``, a message about the
+space station alone::
+
+    satellites    all that radiokit knows, in the user's order: if two pass at the same time, the
+                  first is received. A list of
       id, name, catalog_number, notes
       downlinks             a list of id, name, type ("sstv", "packet", "lrpt"), freq, bandwidth_hz
       shown, downlink       chosen by the user: whether it is shown, and the id of its downlink
+      auto_record, min_elevation   likewise: whether passes at least this high are recorded
       epoch                 time for which the orbit data is right, or null if there is none
       problem               why its last download failed, or null
       track                 null if it isn't shown or nothing is known, else
@@ -109,16 +115,67 @@ which is about the space station alone::
                             latitude, longitude, altitude_km, coverage_km (how far around the point
                             below it the satellite is above the horizon), and its place as seen by
                             the user: km to the east, to the north and up
-    passes        of the satellites that are shown, by the time they rise; at most 40
+    passes        of the satellites that are shown, and others that will have the radio, by the time
+                  they rise; at most 40
       id                    stays the same when the pass is calculated again
       satellite             its id
       rise, culmination, set, max_elevation
       rise_azimuth, culmination_azimuth, set_azimuth
       path                  25 pairs of azimuth and elevation, evenly spaced from rise to set
+      plan                  null if nobody wants to receive it, else what will become of it: status
+        "receiving", "stopped" (its recording was, but the radio is still there)
+        "planned"           requested: the user asked for this pass
+        "skipped"           reason: "overlap" (by: id of the pass that is received instead,
+                            requested), "low", "declined", "failed" or "stopped"
     orbit         next_update: earliest time for a download, or null; updating: one is under way
+    receiving     the pass that has the radio, or null: pass, satellite and downlink (ids), until,
+                  recording (false if the user has stopped it)
+    notice        satellite and message: why its pass is not being recorded, or null
+    bytes_per_s, margin_s   to tell the size of a recording, which begins and ends this much earlier
+                  and later than the pass
 
 Between two points, browsers calculate position, direction, distance and Doppler shift themselves
 (``frontend/src/lib/satellites.ts``).
+
+The ``meteor`` message is about making weather images from recordings, on every change::
+
+    satdump       whether the program that does it is installed
+    gallery_rev   changes when the images from ``GET /api/meteor`` have changed
+    job           the latest one, or null: recording (its id), running, cancelled
+      rate                  72 or 80 (thousand symbols per second); one is tried after the other
+      step, progress        "demodulating", "decoding", "images" or null, and 0 to 1 within it
+      found                 id of the pass in the gallery, or null: there was no image in it
+      problem               why it failed, or null. Finding nothing is not a failure
+      snr_db                best signal while it was recorded, dB above the noise, or null
+
+The ``packets`` message is what was read of packet radio, during a pass or from a recording. A new
+one of these replaces what was there. All of it is what somebody sent, under any name; texts can
+contain any printable character::
+
+    receiving     frequency on which packets are being read, or null
+    from          null if nothing was read yet, else: recording (its id, or null), simulated, freq
+                  (null for a recording of audio), started
+    count         packets so far
+    packets       the latest 60, the newest first: id (counts up), time, source, destination, path
+                  (``*`` after the last station that relayed it)
+      report                "position", "object", "message", "status" or "other"
+      name, to              of an object that is reported on; whom a message is for
+      text                  comment, message or status, or all of it if it isn't understood
+      signal_db (dBFS), offset_hz   null for audio; the offset is measured, and includes both the
+                            Doppler shift and the dongle's error
+    stations      those heard, and objects they report on, at most 200, the latest first
+      id, name, reporter    id: letters, digits and a hyphen; reporter: null for a station itself
+      packets, time, relayed_by (a list)
+      latitude, longitude   as they claim, or null
+      within_km             it can be this far from there, or null: as exact as they come
+      symbol, course, speed_kn, altitude_m, text
+      distance_km, bearing_deg   from the stored location
+    job           the latest recording, or null: recording, running, progress, found, problem, freq
+
+Where a weather image is on the ground comes from ``GET /api/meteor/{pass}/{file}/map``, a grid of
+calculated places (:meth:`radiokit.server.swath.Swath.mesh`), and how far its coastlines are from
+those of the map from ``GET /api/meteor/{pass}/{file}/coast``
+(:class:`radiokit.server.swath.Comparison`, or null if that can't be told).
 
 ``hello`` has the bands and limits on offer in ``scan``, see
 :func:`radiokit.server.scanplan.scan_options`.
@@ -205,15 +262,19 @@ __all__ = [
     "WIRE_DB_MIN",
     "Ack",
     "CancelDecoding",
+    "CancelMeteor",
     "Center",
     "ClearScan",
     "Command",
+    "DecodeMeteor",
     "DecodeRecording",
     "EngineCommand",
     "Listen",
     "ListenTo",
+    "MeteorCommand",
     "PassCommand",
     "Playback",
+    "RecordPass",
     "Scan",
     "ScanCommand",
     "ScanRange",
@@ -224,6 +285,7 @@ __all__ = [
     "SetPpm",
     "SetReceiver",
     "SetSatellite",
+    "SetSatelliteOrder",
     "SetSpectrum",
     "SetSstv",
     "SstvCommand",
@@ -458,6 +520,19 @@ class SetSstv(_Request):
     settings: SstvSettings
 
 
+class DecodeMeteor(_Request):
+    """Make weather images from a recording with SatDump, in the background."""
+
+    cmd: Literal["meteor"]
+    recording: str = Field(max_length=255)
+
+
+class CancelMeteor(_Request):
+    """Stop making weather images."""
+
+    cmd: Literal["meteor_cancel"]
+
+
 class DecodeRecording(_Request):
     """Look for SSTV pictures in a recording, in the background."""
 
@@ -469,6 +544,19 @@ class CancelDecoding(_Request):
     """Stop decoding a recording."""
 
     cmd: Literal["sstv_cancel"]
+
+
+class DecodePackets(_Request):
+    """Read the packets in a recording, in the background."""
+
+    cmd: Literal["packets"]
+    recording: str = Field(max_length=255)
+
+
+class CancelPackets(_Request):
+    """Stop reading packets from a recording."""
+
+    cmd: Literal["packets_cancel"]
 
 
 class Listen(_Request):
@@ -519,12 +607,30 @@ class SetAutoRecord(_Request):
 
 
 class SetSatellite(_Request):
-    """Choose whether a satellite is shown, and which of its downlinks is used."""
+    """Choose whether a satellite is shown, which of its downlinks is used, and which passes are
+    recorded by themselves (``null``: as before)."""
 
     cmd: Literal["satellite"]
     satellite: str = Field(max_length=40)
     shown: bool
     downlink: str = Field(max_length=40)
+    auto_record: bool | None = None
+    min_elevation: float | None = Field(default=None, ge=0, le=90)
+
+
+class SetSatelliteOrder(_Request):
+    """Choose which satellite is received if two pass at the same time. Contains all of them."""
+
+    cmd: Literal["satellite_order"]
+    satellites: list[Annotated[str, Field(max_length=40)]] = Field(max_length=100)
+
+
+class RecordPass(_Request):
+    """Receive one pass, now or when it begins, or don't, which also ends its recording."""
+
+    cmd: Literal["record_pass"]
+    pass_id: str = Field(max_length=80)
+    on: bool
 
 
 class UpdateOrbit(_Request):
@@ -533,25 +639,32 @@ class UpdateOrbit(_Request):
     cmd: Literal["update_orbit"]
 
 
-PassCommand = SetLocation | SetAutoRecord | SetSatellite | UpdateOrbit
+PassCommand = (
+    SetLocation | SetAutoRecord | SetSatellite | SetSatelliteOrder | RecordPass | UpdateOrbit
+)
 ScanCommand = ClearScan
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
-Command = Annotated[
-    EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack,
-    Field(discriminator="cmd"),
-]
+MeteorCommand = DecodeMeteor | CancelMeteor
+PacketCommand = DecodePackets | CancelPackets
+AnyCommand = (
+    EngineCommand
+    | ScanCommand
+    | SstvCommand
+    | MeteorCommand
+    | PacketCommand
+    | PassCommand
+    | Listen
+    | Ack
+)
+Command = Annotated[AnyCommand, Field(discriminator="cmd")]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
 
 
-def parse_command(
-    text: str,
-) -> EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack:
+def parse_command(text: str) -> AnyCommand:
     """Validate one incoming JSON message.
 
     Raises:
         pydantic.ValidationError: For anything that isn't exactly a known command.
     """
-    cmd: EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack = (
-        _commands.validate_json(text)
-    )
+    cmd: AnyCommand = _commands.validate_json(text)
     return cmd

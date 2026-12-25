@@ -53,6 +53,7 @@ __all__ = [
     "coverage_km",
     "fetch",
     "orbit_url",
+    "to_skyfield",
 ]
 
 #: CelesTrak has new data every two hours; asking more often is against its policy.
@@ -119,6 +120,11 @@ def _timescale() -> Any:
     return load.timescale(builtin=True)  # (without this, it would download files)
 
 
+def to_skyfield(times: list[dt.datetime]) -> Any:
+    """Times as Skyfield wants them."""
+    return _timescale().from_datetimes(times)
+
+
 @dataclass(frozen=True)
 class Orbit:
     """Orbital elements of one satellite."""
@@ -142,6 +148,18 @@ class Orbit:
             return cls(satellite, satellite.epoch.utc_datetime())
         except (StopIteration, KeyError, TypeError, ValueError) as exc:
             raise ValueError("the answer contains no orbit data") from exc
+
+    def tle(self) -> str:
+        """The same as a name and two lines, the older form that other programs read."""
+        from sgp4.exporter import export_tle
+
+        model = self.satellite.model
+        return "\n".join((f"SATELLITE {model.satnum}", *export_tle(model), ""))
+
+    def northbound(self, when: dt.datetime) -> bool:
+        """Whether the satellite flies north at that time."""
+        at = _timescale().from_datetime(when)
+        return float(self.satellite.at(at).velocity.km_per_s[2]) > 0
 
 
 @dataclass(frozen=True)
@@ -223,6 +241,11 @@ class OrbitCache:
     def orbit(self) -> Orbit | None:
         """The data, however old, or ``None`` if there has never been any."""
         return self._orbit
+
+    @property
+    def text(self) -> str | None:
+        """The data as it was sent. It is the same for everybody."""
+        return self._saved.text if self._orbit is not None else None
 
     @property
     def fetched(self) -> dt.datetime | None:

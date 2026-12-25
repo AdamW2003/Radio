@@ -65,6 +65,15 @@ notes = """The ISS sends SSTV only during announced events, usually in PD120: se
 https://www.ariss.org. A pass without an event brings no pictures. 5 kHz deviation; up to
 3.4 kHz of Doppler shift fits in the 20 kHz channel. Squelch must stay open."""
 
+[iss_packet]
+description = "Packet radio (APRS) relayed by the ISS, 437.825 MHz FM (decoder: packet)"
+radio = { center_freq = "437.825M", sample_rate = "1.024M", gain = 40, lo_offset_hz = "250k" }
+demod = { mode = "nbfm", bandwidth_hz = "20k" }
+decoder = "packet"
+notes = """The ISS relayed packets on 145.825 MHz for many years. In December 2026 it was being tested on
+437.825 MHz: see https://www.ariss.org/current-status-of-iss-stations.html. If nothing is heard during a high
+pass, try --freq 145.825M. The decoder follows up to 11 kHz of Doppler shift."""
+
 [ham_2m_nbfm]
 description = "2 m amateur FM simplex calling frequency (146.52 MHz, IARU R2), NBFM"
 radio = { center_freq = "146.52M", sample_rate = "1.024M", gain = 35, lo_offset_hz = "200k" }

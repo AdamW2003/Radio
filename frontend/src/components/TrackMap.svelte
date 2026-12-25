@@ -80,6 +80,8 @@
     follow?: boolean;
     /** Show finer coastlines when looking closely. */
     fine?: boolean;
+    /** Under everything, even the coastlines. Not part of the SVG. */
+    beneath?: Snippet<[frame: MapFrame]>;
     /** Lines under the items, in km from the origin. */
     under?: Snippet<[origin: Position]>;
     /** More under the items, in px. */
@@ -87,7 +89,7 @@
   }
   let {
     items, home, highlight, highlighted, live, noun, mark, attribute, minKm, emptyKm, faintTrail, symbol,
-    maxKm = MAX_KM, follow = true, fine = false, under, overlay,
+    maxKm = MAX_KM, follow = true, fine = false, beneath, under, overlay,
   }: Props = $props(); // prettier-ignore
 
   const CLICK_PX = 4; // less movement than this is a click
@@ -204,6 +206,14 @@
     fitted = "";
   }
 
+  /** Look at the part of the map with these places. */
+  export function lookAt(places: Position[]) {
+    if (!origin || !width || !height) return;
+    const from = origin;
+    moved = true;
+    view = fitMap(places.map((p) => project(from, p)), size, minKm / 10, maxKm); // prettier-ignore
+  }
+
   function pan(dx: number, dy: number) {
     if (!origin) return;
     moved = true;
@@ -278,6 +288,7 @@
   onpointercancel={() => (drag = null)}
 >
   {#if origin && width && height}
+    {#if beneath && frame}{@render beneath(frame)}{/if}
     <svg {width} {height} data-testid="map">
       <g class="land" {transform}>
         <path class="coast" d={land?.coast ?? ""} data-testid="coast" />

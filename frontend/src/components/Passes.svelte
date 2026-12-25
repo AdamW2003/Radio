@@ -1,12 +1,13 @@
 <script lang="ts">
   /** When the space station can be heard. Not when it sends pictures: that is announced. */
   import { onMount } from "svelte";
-  import { compass, formatCountdown } from "../lib/format";
+  import { compass, formatCountdown, formatFreqInput } from "../lib/format";
   import { radio } from "../lib/radio.svelte";
   import { formatClock, formatShift, formatWhen } from "../lib/satellites";
   import LocationForm from "./LocationForm.svelte";
   import OrbitData from "./OrbitData.svelte";
 
+  const SSTV_HZ = 145.8e6;
   const ELEVATIONS = [0, 10, 20, 30, 45, 60];
 
   const info = $derived(radio.passes);
@@ -98,6 +99,12 @@
         you were receiving. radiokit has to be running and the computer awake. A recording holds
         pictures only if there was an event.
       </p>
+      {#if Math.abs(info.freq - SSTV_HZ) > 50e3}
+        <p class="bad" data-testid="other-downlink">
+          It records {formatFreqInput(info.freq)} MHz, which is chosen in the Satellites tab. Pictures are sent
+          on 145.800 MHz.
+        </p>
+      {/if}
     {/if}
 
     {#if orbit}
