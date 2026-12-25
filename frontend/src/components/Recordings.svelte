@@ -2,6 +2,8 @@
   import { formatBytes, formatDuration, formatMHz, formatRate } from "../lib/format";
   import type { RecordingEntry } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
+  import { mayHaveImages } from "../lib/meteor";
+  import MeteorStatus from "./MeteorStatus.svelte";
   import SearchStatus from "./SearchStatus.svelte";
 
   let dialog: HTMLDialogElement;
@@ -12,17 +14,36 @@
 
   const list = $derived(radio.recordings);
   const job = $derived(radio.sstv?.job ?? null);
+  const imageJob = $derived(radio.meteor?.job ?? null);
+  /** The recording from which images can't be made because SatDump is missing. */
+  let wanting = $state<string | null>(null);
   const inUse = $derived(radio.engine?.playback ? radio.engine.source.recording : null);
 
-  let { onpictures }: { onpictures: () => void } = $props();
+  interface Props {
+    onpictures: () => void;
+    /** Show the weather images of a pass. */
+    onimages: (pass: string) => void;
+  }
+  let { onpictures, onimages }: Props = $props();
 
   function showPictures() {
     dialog.close();
     onpictures();
   }
 
+  function showImages(pass: string) {
+    dialog.close();
+    onimages(pass);
+  }
+
+  async function makeImages(r: RecordingEntry) {
+    await radio.loadWeather(); // to notice when SatDump has been installed
+    wanting = radio.meteor?.satdump ? null : r.id;
+    if (!wanting) await radio.makeImages(r.id);
+  }
+
   export function open() {
-    problem = null;
+    problem = wanting = null;
     dialog.showModal();
   }
 
@@ -115,11 +136,19 @@
                         Metadata
                       </a>
                     {/if}
-                    <button
-                      aria-label="Find SSTV pictures in {r.name} ({r.kind})"
-                      disabled={r.problem !== null || job?.running}
-                      onclick={() => radio.findPictures(r.id)}>Find pictures</button
-                    >
+                    {#if mayHaveImages(r)}
+                      <button
+                        aria-label="Make weather images from {r.name}"
+                        disabled={imageJob?.running}
+                        onclick={() => makeImages(r)}>Make images</button
+                      >
+                    {:else}
+                      <button
+                        aria-label="Find SSTV pictures in {r.name} ({r.kind})"
+                        disabled={r.problem !== null || job?.running}
+                        onclick={() => radio.findPictures(r.id)}>Find pictures</button
+                      >
+                    {/if}
                     <button
                       aria-label="Delete {r.name} ({r.kind})"
                       disabled={r.id === inUse}
@@ -132,6 +161,13 @@
               {#if job?.recording === r.id}
                 <tr>
                   <td colspan="5"><SearchStatus onpictures={showPictures} /></td>
+                </tr>
+              {/if}
+              {#if wanting === r.id || imageJob?.recording === r.id}
+                <tr>
+                  <td colspan="5">
+                    <MeteorStatus missing={wanting === r.id} onimages={showImages} />
+                  </td>
                 </tr>
               {/if}
               {#if listening === r.id}

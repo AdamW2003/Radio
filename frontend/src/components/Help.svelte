@@ -97,6 +97,10 @@
         For the weather satellites each leg of the antenna is about 52 cm long: flat, opened to 120°, with a
         clear view of the sky.
       </p>
+      <p>
+        <b>Make images,</b> next to a recording of a weather satellite, uses <b>SatDump</b>, a free program that you
+        install yourself. <i>No image found</i> happens often: with a low pass, a poor antenna or the wrong gain.
+      </p>
       <h3 class="next">Scanner tab</h3>
       {@render list(SCANNER_KEYS)}
       <p>

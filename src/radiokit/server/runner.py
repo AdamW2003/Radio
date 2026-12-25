@@ -20,6 +20,7 @@ from radiokit.server.config import SourceConfig, SstvSettings
 from radiokit.server.engine import Engine
 from radiokit.server.gallery import Gallery
 from radiokit.server.hub import Hub
+from radiokit.server.meteor import MeteorGallery, MeteorService
 from radiokit.server.passes import PassService
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
@@ -88,6 +89,7 @@ def make_server(
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))
 
     passes = PassService(hub, engine, sstv)
+    meteor = MeteorService(hub, library, MeteorGallery(library.folder / "meteor"))
     aircraft.location = ships.location = lambda: passes.settings.location
 
     def ready() -> None:
@@ -95,7 +97,13 @@ def make_server(
             engine.start(config)  # a failure is shown in the browser
 
     app = create_app(
-        engine, hub, bind_host=host, extra_hosts=extra_hosts, passes=passes, on_ready=ready
+        engine,
+        hub,
+        bind_host=host,
+        extra_hosts=extra_hosts,
+        passes=passes,
+        meteor=meteor,
+        on_ready=ready,
     )
     server = uvicorn.Server(
         uvicorn.Config(

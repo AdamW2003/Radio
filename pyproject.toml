@@ -84,5 +84,5 @@ files = ["src"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["rtlsdr.*", "sounddevice", "sigmf.*", "scipy.*", "matplotlib.*", "skyfield.*"]
+module = ["rtlsdr.*", "sounddevice", "sigmf.*", "scipy.*", "matplotlib.*", "skyfield.*", "sgp4.*"]
 ignore_missing_imports = true

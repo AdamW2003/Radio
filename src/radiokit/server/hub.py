@@ -218,6 +218,9 @@ class Hub:
     def on_ships(self, state: dict[str, Any]) -> None:
         self._announce("ships", state)
 
+    def on_meteor(self, state: dict[str, Any]) -> None:
+        self._announce("meteor", state)
+
     def on_scan(self, state: dict[str, Any]) -> None:
         self._announce("scan", state)
 

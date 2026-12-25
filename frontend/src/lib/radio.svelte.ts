@@ -13,6 +13,8 @@ import {
   type Hello,
   type Meter,
   type Location,
+  type MeteorGallery,
+  type MeteorState,
   type ModeInfo,
   type PassState,
   type Picture,
@@ -178,6 +180,10 @@ class Radio {
   /** Received pictures, or why they can't be shown. */
   gallery = $state.raw<Gallery | null>(null);
   galleryError = $state<string | null>(null);
+  meteor = $state.raw<MeteorState | null>(null);
+  /** Images of weather satellites, or why they can't be shown. */
+  weather = $state.raw<MeteorGallery | null>(null);
+  weatherError = $state<string | null>(null);
   /** Playback position in seconds. */
   position = $state(0);
   /** The recording problem that the user has dismissed. */
@@ -220,6 +226,7 @@ class Radio {
           this.dismissedProblem = -1; // the server may have been restarted
           void this.loadRecordings();
           void this.loadGallery();
+          void this.loadWeather();
           this.outdated = m.protocol !== PROTOCOL_VERSION;
         } else if (m.type === "state") {
           const changed = this.engine && m.recordings_rev !== this.engine.recordings_rev;
@@ -231,6 +238,10 @@ class Radio {
           const changed = this.sstv && m.gallery_rev !== this.sstv.gallery_rev;
           this.sstv = m;
           if (changed) void this.loadGallery();
+        } else if (m.type === "meteor") {
+          const changed = this.meteor && m.gallery_rev !== this.meteor.gallery_rev;
+          this.meteor = m;
+          if (changed) void this.loadWeather();
         } else if (m.type === "passes") {
           this.passes = m;
         } else if (m.type === "satellites") {
@@ -319,6 +330,16 @@ class Radio {
       this.galleryError = null;
     } catch (e) {
       this.galleryError = `The pictures could not be loaded. ${e instanceof Error ? e.message : ""}`;
+    }
+  }
+
+  /** (This also makes radiokit look again whether SatDump is installed.) */
+  async loadWeather(): Promise<void> {
+    try {
+      this.weather = await getJson<MeteorGallery>("/api/meteor");
+      this.weatherError = null;
+    } catch (e) {
+      this.weatherError = `The images could not be loaded. ${e instanceof Error ? e.message : ""}`;
     }
   }
 
@@ -444,6 +465,15 @@ class Radio {
     return this.send({ cmd: "sstv_cancel" });
   }
 
+  /** Make weather images from a recording, in the background. */
+  makeImages(recording: string): Promise<boolean> {
+    return this.send({ cmd: "meteor", recording });
+  }
+
+  stopMakingImages(): Promise<boolean> {
+    return this.send({ cmd: "meteor_cancel" });
+  }
+
   /** Delete for good. Only call these after the user has confirmed it. They return any problem. */
   deleteRecording(entry: RecordingEntry): Promise<string | null> {
     return this.delete(`/api/recordings/${encodeURIComponent(entry.id)}`);
@@ -451,6 +481,10 @@ class Radio {
 
   deletePicture(picture: Picture): Promise<string | null> {
     return this.delete(pictureUrl(picture.id));
+  }
+
+  deleteWeather(id: string): Promise<string | null> {
+    return this.delete(`/api/meteor/${encodeURIComponent(id)}`);
   }
 
   private async delete(url: string): Promise<string | null> {

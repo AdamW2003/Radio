@@ -11,6 +11,7 @@
   } from "../lib/satellites"; // prettier-ignore
   import LocationForm from "./LocationForm.svelte";
   import MapTab from "./MapTab.svelte";
+  import MeteorStatus from "./MeteorStatus.svelte";
   import OrbitData from "./OrbitData.svelte";
   import PassAction from "./PassAction.svelte";
   import PassTable from "./PassTable.svelte";
@@ -18,6 +19,13 @@
   import SatelliteList from "./SatelliteList.svelte";
   import SatelliteMap, { type Placed } from "./SatelliteMap.svelte";
   import SkyView from "./SkyView.svelte";
+
+  interface Props {
+    /** Show the weather images of all passes, or of one. */
+    onimages: (pass?: string) => void;
+    onrecordings: () => void;
+  }
+  let { onimages, onrecordings }: Props = $props();
 
   let chart = $state<SatelliteMap>();
   export const zoom = (factor: number) => chart?.zoom(factor);
@@ -190,6 +198,16 @@
           <div class="action"><PassAction pass={selected} {info} nameOf={nameOfPass} /></div>
         </section>
       {/if}
+      {#if radio.meteor && radio.weather}
+        <section aria-labelledby="weather-title">
+          <h2 id="weather-title">Weather images</h2>
+          {#if radio.meteor.job}<MeteorStatus {onimages} />{/if}
+          <p class="buttons">
+            <button onclick={() => onimages()}>Gallery ({radio.weather.passes.length})</button>
+            <button onclick={onrecordings}>Make them from a recording…</button>
+          </p>
+        </section>
+      {/if}
       <section aria-labelledby="satellites-title">
         <h2 id="satellites-title">Satellites</h2>
         {#if info}<SatelliteList {info} now={second} />{/if}
@@ -249,6 +267,12 @@
 
   .notice {
     flex: none;
+  }
+
+  .buttons {
+    display: flex;
+    gap: 8px;
+    margin: 6px 0 0;
   }
 
   .sky {

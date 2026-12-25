@@ -480,6 +480,63 @@ export interface Gallery {
   pictures: Picture[];
 }
 
+/** An image of a weather satellite. */
+export interface MeteorImage {
+  file: string;
+  /** 1 to 6; null if it was made from several. */
+  channel: number | null;
+  label: string;
+  width: number;
+  height: number;
+}
+
+/** The images of a pass, from GET /api/meteor. */
+export interface MeteorPass {
+  id: string;
+  /** The id of a satellite, or null if it isn't known which it was. */
+  satellite: string | null;
+  name: string;
+  recording: string;
+  time: string;
+  freq: number;
+  /** Thousands of symbols per second. */
+  rate: number;
+  snr_db: number | null;
+  /** Part of the lines that are missing. */
+  missing: number;
+  /** The first line is the southernmost. */
+  northbound: boolean;
+  images: MeteorImage[];
+}
+
+export interface MeteorGallery {
+  folder: string;
+  passes: MeteorPass[];
+}
+
+/** Making weather images from recordings, which SatDump does. */
+export interface MeteorState {
+  type: "meteor";
+  /** SatDump is installed. */
+  satdump: boolean;
+  gallery_rev: number;
+  /** The latest recording that was worked on. */
+  job: {
+    recording: string;
+    running: boolean;
+    step: "demodulating" | "decoding" | "images" | null;
+    /** 0 to 1, within the step. */
+    progress: number;
+    rate: number | null;
+    /** The pass in the gallery; null if there was no image, which is no failure. */
+    found: string | null;
+    cancelled: boolean;
+    problem: string | null;
+    /** Best signal during the recording, dB above the noise. */
+    snr_db: number | null;
+  } | null;
+}
+
 export interface Hello {
   type: "hello";
   version: string;
@@ -588,6 +645,7 @@ export type ServerMessage =
   | Hello
   | EngineState
   | SstvState
+  | MeteorState
   | PassState
   | SatelliteState
   | AircraftState
@@ -617,6 +675,8 @@ export type Request =
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
   | { cmd: "sstv_cancel" }
+  | { cmd: "meteor"; recording: string }
+  | { cmd: "meteor_cancel" }
   | { cmd: "location"; location: Location | null }
   | { cmd: "auto_record"; on: boolean; min_elevation: number }
   | {

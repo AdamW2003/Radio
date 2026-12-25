@@ -47,7 +47,11 @@ export default defineConfig({
   webServer: {
     command: `uv run radio ui --simulate --no-open --port ${port} --recordings ${recordings}`,
     cwd: "..",
-    env: { XDG_CONFIG_HOME: `${home}/config`, XDG_CACHE_HOME: `${home}/cache` },
+    env: {
+      XDG_CONFIG_HOME: `${home}/config`,
+      XDG_CACHE_HOME: `${home}/cache`,
+      PATH: `${home}/bin:${process.env.PATH}`, // where weather.spec.ts puts its SatDump
+    },
     url: `http://127.0.0.1:${port}/`,
     stdout: "pipe",
   },

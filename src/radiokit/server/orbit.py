@@ -143,6 +143,18 @@ class Orbit:
         except (StopIteration, KeyError, TypeError, ValueError) as exc:
             raise ValueError("the answer contains no orbit data") from exc
 
+    def tle(self) -> str:
+        """The same as a name and two lines, the older form that other programs read."""
+        from sgp4.exporter import export_tle
+
+        model = self.satellite.model
+        return "\n".join((f"SATELLITE {model.satnum}", *export_tle(model), ""))
+
+    def northbound(self, when: dt.datetime) -> bool:
+        """Whether the satellite flies north at that time."""
+        at = _timescale().from_datetime(when)
+        return float(self.satellite.at(at).velocity.km_per_s[2]) > 0
+
 
 @dataclass(frozen=True)
 class _Saved:

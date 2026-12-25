@@ -2,9 +2,10 @@
 
 **Text frames** are JSON. The browser sends :data:`Command` objects, each with an ``id``, and
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
-``state``, ``sstv`` and ``passes`` (on every change), ``satellites`` (on every change, and every ten
-minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and ``ships`` (at
-most once a second, when they have changed) and ``scan`` (at most twice a second, likewise).
+``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``satellites`` (on every change,
+and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and
+``ships`` (at most once a second, when they have changed) and ``scan`` (at most twice a second,
+likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -135,6 +136,17 @@ space station alone::
 Between two points, browsers calculate position, direction, distance and Doppler shift themselves
 (``frontend/src/lib/satellites.ts``).
 
+The ``meteor`` message is about making weather images from recordings, on every change::
+
+    satdump       whether the program that does it is installed
+    gallery_rev   changes when the images from ``GET /api/meteor`` have changed
+    job           the latest one, or null: recording (its id), running, cancelled
+      rate                  72 or 80 (thousand symbols per second); one is tried after the other
+      step, progress        "demodulating", "decoding", "images" or null, and 0 to 1 within it
+      found                 id of the pass in the gallery, or null: there was no image in it
+      problem               why it failed, or null. Finding nothing is not a failure
+      snr_db                best signal while it was recorded, dB above the noise, or null
+
 ``hello`` has the bands and limits on offer in ``scan``, see
 :func:`radiokit.server.scanplan.scan_options`.
 
@@ -220,13 +232,16 @@ __all__ = [
     "WIRE_DB_MIN",
     "Ack",
     "CancelDecoding",
+    "CancelMeteor",
     "Center",
     "ClearScan",
     "Command",
+    "DecodeMeteor",
     "DecodeRecording",
     "EngineCommand",
     "Listen",
     "ListenTo",
+    "MeteorCommand",
     "PassCommand",
     "Playback",
     "RecordPass",
@@ -475,6 +490,19 @@ class SetSstv(_Request):
     settings: SstvSettings
 
 
+class DecodeMeteor(_Request):
+    """Make weather images from a recording with SatDump, in the background."""
+
+    cmd: Literal["meteor"]
+    recording: str = Field(max_length=255)
+
+
+class CancelMeteor(_Request):
+    """Stop making weather images."""
+
+    cmd: Literal["meteor_cancel"]
+
+
 class DecodeRecording(_Request):
     """Look for SSTV pictures in a recording, in the background."""
 
@@ -573,8 +601,9 @@ PassCommand = (
 )
 ScanCommand = ClearScan
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
+MeteorCommand = DecodeMeteor | CancelMeteor
 Command = Annotated[
-    EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack,
+    EngineCommand | ScanCommand | SstvCommand | MeteorCommand | PassCommand | Listen | Ack,
     Field(discriminator="cmd"),
 ]
 _commands: TypeAdapter[Any] = TypeAdapter(Command)
@@ -582,13 +611,13 @@ _commands: TypeAdapter[Any] = TypeAdapter(Command)
 
 def parse_command(
     text: str,
-) -> EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack:
+) -> EngineCommand | ScanCommand | SstvCommand | MeteorCommand | PassCommand | Listen | Ack:
     """Validate one incoming JSON message.
 
     Raises:
         pydantic.ValidationError: For anything that isn't exactly a known command.
     """
-    cmd: EngineCommand | ScanCommand | SstvCommand | PassCommand | Listen | Ack = (
+    cmd: EngineCommand | ScanCommand | SstvCommand | MeteorCommand | PassCommand | Listen | Ack = (
         _commands.validate_json(text)
     )
     return cmd

@@ -298,6 +298,16 @@ solid while you are inside. Directions from *You* are true, so the map tells whe
 running and the computer awake. If two satellites pass at the same time, the one further up in the list of satellites is recorded; the
 arrows change the order. radiokit never deletes recordings, so look at the free space now and then.
 
+**To make images from a recording,** radiokit uses [SatDump](https://github.com/SatDump/SatDump), a free program that you install
+yourself: get it from [its releases page](https://github.com/SatDump/SatDump/releases). radiokit finds it when `satdump version` works in a
+terminal. Everything else works without it.
+
+1. Open **Recordings** and press **Make images** next to a recording of a Meteor-M satellite. The radio can go on meanwhile.
+2. Press **Show images**. Each channel sees something else, such as visible light or heat, and SatDump combines some of them into colors. All
+   images are kept under **Weather images** in the *Satellites* tab.
+
+*No image found* happens often, above all at the beginning. The usual causes are a low pass, the antenna or the gain.
+
 A recording doesn't contain your location, but its times tell somebody who knows about orbits roughly where it was made.
 
 ### Scanner
@@ -497,7 +507,8 @@ src/radiokit/
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml, satellites.toml
   cli/        `radio` (typer)
-  server/     `radio ui`: engine, recorder, SSTV, satellites, aircraft, ships, scanner, WebSocket protocol, web server
+  server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), aircraft, ships, scanner,
+              WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
   pipeline.py run_pipeline, DemodSink, DecoderSink
@@ -560,6 +571,9 @@ with another program (PyEphem) to within a second.
 
 ADS-B decoding has been checked against published messages and, for a few minutes, with a dongle: aircraft appeared in the
 command line and in the browser. Their positions have not been compared with another source.
+
+Making weather images has only been tried with a stand-in for SatDump, written after the source code of versions 1.2.2 and 2: neither the
+real program nor a real pass of a weather satellite has been used yet.
 
 AIS decoding has been checked against published sentences with known contents, and its demodulator only against simulated signals:
 no recording by others was found whose license allows using it. A dongle received on 162 MHz for four

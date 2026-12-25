@@ -233,6 +233,16 @@ times are **calculated from orbit data**. They need no radio and don't mean that
 - **Recordings are labeled** with satellite, frequency and time, such as `meteor-m2-3_137.9MHz_20261225T085441Z`. The metadata also has the
   published orbit data, to place images on a map later. Your location isn't in them, nor elevation or azimuth. But **whoever knows orbits can work
   out roughly where a complete pass was recorded** from when it begins and ends. That can't be avoided; keep it in mind before you share one.
+- **Make images,** next to a recording in *Recordings*, has [SatDump](https://github.com/SatDump/SatDump) decode it. SatDump is a separate program
+  that you install; if it is missing, the page says how to get it. Versions 1.2 and 2 are supported.
+  - It runs in the background with the lowest priority, so the radio isn't disturbed, and can be stopped. After 30 minutes it is stopped anyway.
+  - The satellites send 72 or 80 kbit/s, which is changed now and then. 72 is tried first, and then 80.
+  - It gets the recording and the orbit data stored in it, but not your location. It normally downloads orbit data at every start; radiokit
+    prevents that, and gives it an empty folder for its settings. What it leaves besides the images is deleted.
+  - **No image found** is a normal result. The page lists likely causes, starting from how strong the signal was during the recording.
+- **Weather images** has the images of each pass: the channels that were sent, and the color composites that SatDump makes from them. If the
+  satellite flew north, they are turned so that north is at the top. They are in `meteor/` in the recordings folder, one folder per pass.
+  Decoding a recording again replaces its images.
 - Digital signals such as Meteor's are silent, since they sound like noise. They are 150 kHz wide and are received 250 kHz away from the center,
   clear of the spike that dongles have there.
 - The satellites and their frequencies are in `src/radiokit/config/satellites.toml`, with sources and the date they were checked.
