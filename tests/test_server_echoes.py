@@ -450,6 +450,28 @@ def test_listening_from_a_browser(port: int) -> None:
             assert not request(conn, cmd="echoes", on=True, **bad)["ok"]
 
 
+def test_showers_for_a_place_and_without_one(port: int) -> None:
+    calendar = fetch(port, "showers")
+    assert not calendar["located"]
+    assert calendar["rhythm"] is None
+    assert all(s["sky"] is None and s["begin"] < s["peak"] < s["end"] for s in calendar["showers"])
+    assert "(IMO)" in calendar["credits"][0]["text"]
+    assert "(IAU)" in calendar["credits"][1]["text"]
+    with ws(port) as conn:
+        assert request(conn, cmd="location", location=GREENWICH.model_dump())["ok"]
+        calendar = fetch(port, "showers")
+        assert request(conn, cmd="location", location=None)["ok"]
+    assert calendar["located"]
+    assert len(calendar["rhythm"]) == 48
+    by_code = {s["code"]: s for s in calendar["showers"]}
+    assert by_code["ACE"]["sky"]["highest"] < 0
+    assert by_code["ACE"]["sky"]["best"] is None
+    geminids = by_code["GEM"]["sky"]
+    assert geminids["highest"] > 65
+    assert len(geminids["path"]) == 145
+    assert geminids["best"][0] < geminids["best"][1]
+
+
 def test_transmitters_are_ranked_only_with_a_location(port: int) -> None:
     listed = fetch(port, "transmitters")
     assert listed["problem"] is None

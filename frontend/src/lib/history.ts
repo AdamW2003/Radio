@@ -116,3 +116,51 @@ export function describeHourOf(h: Hour, usual: Usual | null): string {
 }
 
 export const formatRate = (rate: number): string => (rate < 9.95 && rate % 1 ? rate.toFixed(1) : rate.toFixed(0));
+
+/** How the last 24 hours compare with the same hours of earlier days. */
+export interface Activity {
+  /** Days that could be compared, and on how many of them there were fewer. */
+  days: number;
+  fewer: number;
+  /** Times as many as on the median of these days. */
+  ratio: number;
+  above: boolean;
+}
+
+/** With fewer hours than this, a day isn't compared. */
+const ENOUGH_HOURS = 6;
+
+/**
+ * Whether there were more meteors in the last 24 hours than usual, or null while too little is known.
+ *
+ * Only hours listened to on both days are compared, so that the daily rhythm and gaps don't matter.
+ * "Above" needs all of: more than on nine of ten days, a quarter more than the median, and more than
+ * chance explains (twice the square root of what was expected).
+ */
+export function activityOf(days: readonly Day[]): Activity | null {
+  const comparable = (h: Hour | undefined): h is Hour => h !== undefined && h.listened_s >= COMPARABLE_S;
+  const last = lastHours(days).filter(({ hour }) => comparable(hour));
+  const ratios: number[] = [];
+  let probable = 0;
+  for (const { hour } of last) probable += hour.probable;
+  for (let back = 1; back <= USUAL_DAYS; back++) {
+    let [now, now_s, then, then_s, hours] = [0, 0, 0, 0, 0];
+    for (const { day, hour } of last) {
+      const other = days[days.indexOf(day) - back]?.hours[hour.hour];
+      if (!comparable(other)) continue;
+      now += hour.probable;
+      now_s += hour.listened_s;
+      then += other.probable;
+      then_s += other.listened_s;
+      hours++;
+    }
+    // (Half an echo more on both sides, for days without any.)
+    if (hours >= ENOUGH_HOURS) ratios.push((now + 0.5) / now_s / ((then + 0.5) / then_s));
+  }
+  if (ratios.length < ENOUGH_DAYS) return null;
+  const ratio = median(ratios);
+  const fewer = ratios.filter((r) => r > 1).length;
+  const expected = probable / ratio;
+  const above = fewer >= 0.9 * ratios.length && ratio >= 1.25 && probable - expected > 2 * Math.sqrt(expected);
+  return { days: ratios.length, fewer, ratio, above };
+}

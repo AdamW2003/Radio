@@ -109,7 +109,31 @@ It takes about 0.15 to 0.25 kB per echo: with 50 echoes per hour, day and night,
 **CSV.** The *History* view saves two files: every echo with its measurements, and the hours with minutes listened, counts and rate. Times are in UTC. They
 contain the transmitter's frequency, but no location and no name. Keep in mind that a frequency tells the region of the world.
 
-Known limits:
+## Showers
+
+`src/radiokit/config/showers.toml` has 34 showers. **None of this is received**, and one receiver can't tell which shower an echo belongs to.
+
+- **Sources.** The [IMO Meteor Shower Calendar 2027](https://www.imo.net/) (International Meteor Organization): of its working list the showers that usually
+  reach a ZHR of 5 or that vary, and all daytime radio showers. It may be used with credit ([terms](https://www.imo.net/about/using-imo-data/)). The motion of
+  the radiants is from the list of established showers of the [IAU Meteor Data Center](https://www.iaumeteordatacenter.org), updated December 23, 2026.
+  *Meteor shower data provided by the International Astronomical Union (IAU) Meteor Data Center Shower Database.* What radiokit changed is written
+  in the file. Neither organization endorses radiokit.
+- **Dates** are kept as the longitude of the Sun (J2000.0), so they are right in every year. radiokit calculates the Sun by itself, to about
+  0.005 degrees or 8 minutes. Peaks of 13 showers were compared with the calendars from 2020 to 2027.
+- **Strength** (ZHR) is what somebody would see in an hour under a perfect sky with the radiant overhead. It isn't the number of echoes: radio
+  receives much fainter meteors, but only from trails that lie the right way.
+- **Best hours** are those in which the radiant is highest at your place, at three quarters of its greatest effect or more. Reflection also depends on
+  the direction of the transmitter, which this leaves out: with the radiant almost overhead, there can even be a dip. Radiants that stay below 10
+  degrees have no best hours.
+- **Daily rhythm.** Meteors that belong to no shower come mostly from the direction in which the Earth flies. That is highest at about 6 in the morning
+  by the Sun, everywhere, and lowest at about 18.
+- **More than usual** means all of this: more probable meteors than in the same hours of nine of ten earlier days, at least a quarter more than the median,
+  and more than chance explains. Only hours that were listened to on both days are compared, at least 6 of them, on at least 7 days.
+  Active showers are then named as a possible reason, never as the reason. Interference, or another antenna or gain, does the same.
+
+The list isn't updated by itself. The IMO publishes a new calendar every year; most values change little.
+
+## Known limits
 
 - GRAVES sweeps its beam, so one long trail can be counted several times, as it comes and goes every few seconds.
 - An aircraft whose path hardly changes in length looks like a long trail.

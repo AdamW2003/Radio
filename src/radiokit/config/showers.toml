@@ -1,0 +1,434 @@
+# Meteor showers, for the calendar of the Meteors tab. An extract, not the complete lists.
+#
+# What is listed: the showers of the visual working list of the International Meteor Organization
+# (IMO) that usually reach a ZHR of 5 or more, or vary, and all of its daytime radio showers.
+#
+# Source: International Meteor Organization (IMO) - www.imo.net
+#   IMO Meteor Shower Calendar 2027, tables 5 and 7: name, number, activity, solar longitude of the
+#   peak, radiant, speed, population index and ZHR. The IMO doesn't endorse radiokit.
+#   Terms: https://www.imo.net/about/using-imo-data/
+#
+# Meteor shower data provided by the International Astronomical Union (IAU) Meteor Data Center
+# Shower Database. https://www.iaumeteordatacenter.org
+#   Established showers, updated December 23, 2026: "drift" where drift_from is "mdc", and the speed
+#   of daytime showers without a ZHR (velocity VG).
+#   See Jenniskens et al. (2020), Planetary and Space Science 182, 104821.
+#
+# Changed for radiokit: the IMO gives activity in days of 2027. "active" is the longitude of the Sun
+# at 21 h UTC of the first and the last of them, calculated by radiokit: with leap years, this falls on
+# the same dates in other years. (A peak on the first or last day has all of that day.) A drift from
+# "imo" was worked out from the positions in table 6 of the calendar for 2026.
+#
+# active, peak      Longitude of the Sun in degrees, equinox J2000.0. This makes them right in any year.
+# radiant           Right ascension and declination at the peak, in degrees, J2000.0.
+# drift             Its motion, in degrees per degree of the Sun's longitude.
+# speed_km_s        How fast its meteors enter the atmosphere.
+# population        How many fainter meteors there are for each brighter one.
+# zhr               Meteors per hour that somebody would see under a perfect sky with the radiant
+#                   overhead at the usual peak. It isn't the number of radio echoes.
+# variable          Usually nothing, rarely much.
+# daytime           The radiant is close to the Sun, so it is known from radio and hardly ever seen.
+
+[LYR]
+number = 6
+name = "April Lyrids"
+active = [24.3, 39.9]  # Apr 14 to Apr 30
+peak = 32.32
+radiant = [271, 34]
+drift = [0.71, -0.32]
+drift_from = "mdc"
+speed_km_s = 49
+population = 2.1
+zhr = 18
+
+[APS]
+number = 144
+name = "Daytime April Piscids"
+active = [30.2, 35.1]  # Apr 20 to Apr 25
+peak = 32.6
+radiant = [5, 5]
+drift = [0.94, 0.42]
+drift_from = "mdc"
+speed_km_s = 29
+daytime = true
+
+[PPU]
+number = 137
+name = "Pi Puppids"
+active = [25.3, 38.0]  # Apr 15 to Apr 28
+peak = 33.5
+radiant = [110, -45]
+drift = [0.5, -0.1]
+drift_from = "imo"
+speed_km_s = 18
+population = 2.0
+variable = true
+
+[ETA]
+number = 31
+name = "Eta Aquariids"
+active = [29.2, 66.9]  # Apr 19 to May 28
+peak = 45.5
+radiant = [338, -1]
+drift = [0.75, 0.36]
+drift_from = "mdc"
+speed_km_s = 66
+population = 2.4
+zhr = 50
+
+[NOC]
+number = 152
+name = "Northern Daytime Omega Cetids"
+active = [40.9, 56.4]  # May 01 to May 17
+peak = 45.5
+radiant = [9, 17]
+drift = [0.82, 0.35]
+drift_from = "mdc"
+speed_km_s = 41
+daytime = true
+
+[OCE]
+number = 153
+name = "Southern Daytime Omega Cetids"
+active = [40.9, 56.4]  # May 01 to May 17
+peak = 45.5
+radiant = [20, -6]
+drift = [0.93, 0.42]
+drift_from = "mdc"
+speed_km_s = 39
+daytime = true
+
+[SMA]
+number = 156
+name = "Southern Daytime May Arietids"
+active = [40.9, 56.4]  # May 01 to May 17
+peak = 47.1
+radiant = [28, 8]
+drift = [0.92, 0.34]
+drift_from = "mdc"
+speed_km_s = 26
+daytime = true
+
+[ARI]
+number = 171
+name = "Daytime Arietids"
+active = [53.5, 92.8]  # May 14 to Jun 24
+peak = 76.7
+radiant = [43, 24]
+drift = [0.81, 0.11]
+drift_from = "mdc"
+speed_km_s = 38
+population = 2.8
+zhr = 30
+daytime = true
+
+[ZPE]
+number = 172
+name = "Daytime Zeta Perseids"
+active = [68.9, 88.9]  # May 30 to Jun 20
+peak = 78.6
+radiant = [67, 23]
+drift = [0.88, 0.12]
+drift_from = "mdc"
+speed_km_s = 28
+daytime = true
+
+[JBO]
+number = 170
+name = "June Bootids"
+active = [90.0, 100.4]  # Jun 22 to Jul 02
+peak = 90.3
+radiant = [221, 48]
+drift = [0.84, -0.22]
+drift_from = "mdc"
+speed_km_s = 18
+population = 2.2
+variable = true
+
+[BTA]
+number = 173
+name = "Daytime Beta Taurids"
+active = [84.2, 103.2]  # Jun 15 to Jul 05
+peak = 94.0
+radiant = [82, 20]
+drift = [0.81, 0.06]
+drift_from = "mdc"
+speed_km_s = 33
+daytime = true
+
+[GDR]
+number = 184
+name = "July Gamma Draconids"
+active = [122.3, 128.1]  # Jul 25 to Jul 31
+peak = 125.13
+radiant = [280, 51]
+drift = [0.01, 0.07]
+drift_from = "mdc"
+speed_km_s = 27
+population = 3.0
+zhr = 5
+
+[CAP]
+number = 1
+name = "Alpha Capricornids"
+active = [101.3, 142.4]  # Jul 03 to Aug 15
+peak = 128.0
+radiant = [307, -10]
+drift = [0.61, 0.24]
+drift_from = "mdc"
+speed_km_s = 23
+population = 2.5
+zhr = 5
+
+[SDA]
+number = 5
+name = "Southern Delta Aquariids"
+active = [109.9, 150.1]  # Jul 12 to Aug 23
+peak = 128.0
+radiant = [340, -16]
+drift = [0.81, 0.21]
+drift_from = "mdc"
+speed_km_s = 41
+population = 2.5
+zhr = 25
+
+[PER]
+number = 7
+name = "Perseids"
+active = [114.7, 151.1]  # Jul 17 to Aug 24
+peak = 140.0
+radiant = [48, 58]
+drift = [1.45, 0.2]
+drift_from = "mdc"
+speed_km_s = 59
+population = 2.2
+zhr = 110
+
+[AUR]
+number = 206
+name = "Aurigids"
+active = [155.0, 162.7]  # Aug 28 to Sep 05
+peak = 158.6
+radiant = [91, 39]
+drift = [1.15, 0.1]
+drift_from = "mdc"
+speed_km_s = 66
+population = 2.5
+zhr = 6
+
+[SPE]
+number = 208
+name = "September Epsilon Perseids"
+active = [162.7, 178.3]  # Sep 05 to Sep 21
+peak = 166.7
+radiant = [48, 40]
+drift = [1.14, 0.01]
+drift_from = "mdc"
+speed_km_s = 64
+population = 2.5
+zhr = 8
+
+[KLE]
+number = 212
+name = "Daytime Kappa Leonids"
+active = [177.3, 187.1]  # Sep 20 to Sep 30
+peak = 183.0
+radiant = [162, 15]
+drift = [0.57, -0.29]
+drift_from = "mdc"
+speed_km_s = 45
+daytime = true
+
+[DSX]
+number = 221
+name = "Daytime Sextantids"
+active = [177.3, 193.0]  # Sep 20 to Oct 06
+peak = 188.0
+radiant = [156, -2]
+drift = [0.82, -0.44]
+drift_from = "mdc"
+speed_km_s = 32
+population = 2.5
+zhr = 5
+daytime = true
+
+[OCT]
+number = 281
+name = "October Camelopardalids"
+active = [192.0, 193.0]  # Oct 05 to Oct 06
+peak = 192.58
+radiant = [164, 79]
+drift = [0.51, -0.48]
+drift_from = "mdc"
+speed_km_s = 47
+population = 2.5
+zhr = 5
+
+[DRA]
+number = 9
+name = "Draconids"
+active = [193.0, 196.9]  # Oct 06 to Oct 10
+peak = 195.4
+radiant = [263, 56]
+drift = [0.27, 0.04]
+drift_from = "mdc"
+speed_km_s = 20
+population = 2.6
+zhr = 5
+
+[ORI]
+number = 8
+name = "Orionids"
+active = [189.1, 224.8]  # Oct 02 to Nov 07
+peak = 208.0
+radiant = [95, 16]
+drift = [0.78, 0.03]
+drift_from = "mdc"
+speed_km_s = 66
+population = 2.5
+zhr = 20
+
+[STA]
+number = 2
+name = "Southern Taurids"
+active = [177.3, 237.9]  # Sep 20 to Nov 20
+peak = 223.0
+radiant = [52, 15]
+drift = [0.74, 0.16]
+drift_from = "mdc"
+speed_km_s = 27
+population = 2.3
+zhr = 7
+
+[NTA]
+number = 17
+name = "Northern Taurids"
+active = [206.9, 258.2]  # Oct 20 to Dec 10
+peak = 230.0
+radiant = [58, 22]
+drift = [0.83, 0.2]
+drift_from = "mdc"
+speed_km_s = 29
+population = 2.3
+zhr = 5
+
+[LEO]
+number = 13
+name = "Leonids"
+active = [223.8, 248.0]  # Nov 06 to Nov 30
+peak = 235.27
+radiant = [152, 22]
+drift = [0.63, -0.38]
+drift_from = "mdc"
+speed_km_s = 71
+population = 2.5
+zhr = 15
+
+[AMO]
+number = 246
+name = "Alpha Monocerotids"
+active = [232.9, 243.0]  # Nov 15 to Nov 25
+peak = 239.32
+radiant = [117, 1]
+drift = [0.85, -0.1]
+drift_from = "mdc"
+speed_km_s = 65
+population = 2.4
+variable = true
+
+[PHO]
+number = 254
+name = "Phoenicids"
+active = [237.9, 253.1]  # Nov 20 to Dec 05
+peak = 249.5
+radiant = [8, -27]
+drift = [0.6, -0.1]
+drift_from = "imo"
+speed_km_s = 15
+population = 2.8
+variable = true
+
+[AND]
+number = 18
+name = "Andromedids"
+active = [229.9, 258.2]  # Nov 12 to Dec 10
+peak = 254.0
+radiant = [25, 51]
+drift = [0.18, 0.76]
+drift_from = "mdc"
+speed_km_s = 18
+population = 3.0
+zhr = 5
+
+[PUP]
+number = 301
+name = "Puppid-Velids"
+active = [249.0, 263.3]  # Dec 01 to Dec 15
+peak = 255.0
+radiant = [123, -45]
+drift = [0.6, 0.0]
+drift_from = "imo"
+speed_km_s = 44
+population = 2.9
+zhr = 10
+
+[HYD]
+number = 16
+name = "Sigma Hydrids"
+active = [251.1, 268.4]  # Dec 03 to Dec 20
+peak = 257.0
+radiant = [125, 2]
+drift = [0.85, -0.29]
+drift_from = "mdc"
+speed_km_s = 58
+population = 3.0
+zhr = 7
+
+[GEM]
+number = 4
+name = "Geminids"
+active = [252.1, 268.4]  # Dec 04 to Dec 20
+peak = 262.2
+radiant = [112, 33]
+drift = [1.04, -0.16]
+drift_from = "mdc"
+speed_km_s = 35
+population = 2.6
+zhr = 150
+
+[URS]
+number = 15
+name = "Ursids"
+active = [265.3, 274.5]  # Dec 17 to Dec 26
+peak = 270.7
+radiant = [217, 76]
+drift = [0.0, -0.4]
+drift_from = "imo"
+speed_km_s = 33
+population = 2.8
+zhr = 10
+
+[QUA]
+number = 10
+name = "Quadrantids"
+active = [276.5, 292.1]  # Dec 28 to Jan 12
+peak = 283.15
+radiant = [230, 49]
+drift = [0.86, -0.38]
+drift_from = "mdc"
+speed_km_s = 41
+population = 2.1
+zhr = 80
+
+[ACE]
+number = 102
+name = "Alpha Centaurids"
+active = [311.4, 331.6]  # Jan 31 to Feb 20
+peak = 319.4
+radiant = [211, -58]
+drift = [1.19, -0.29]
+drift_from = "imo"
+speed_km_s = 58
+population = 2.0
+zhr = 6
+

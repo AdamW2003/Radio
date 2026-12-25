@@ -125,6 +125,9 @@ the transmitters, ranked for the stored location by calculation, from
 ``GET /api/echoes/transmitters``. ``GET /api/echoes/history?source=&freq=&days=`` has what was heard
 in quarters of an hour, those in which nobody listened left out, and
 ``GET /api/echoes/export/echoes.csv`` and ``hours.csv`` have the same for other programs.
+``GET /api/echoes/showers`` has the calendar of meteor showers, from published lists, and for the
+stored location where their radiants are in the sky and the best hours. It is calculated, not
+received.
 
 ``meter`` has ``snr_db`` during a satellite pass: how far the signal is above the noise.
 

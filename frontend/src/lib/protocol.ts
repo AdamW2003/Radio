@@ -585,6 +585,47 @@ export interface EchoState {
   echoes: Echo[];
 }
 
+/** The radiant of a shower in the sky of the stored location during 24 hours. Calculated. */
+export interface RadiantSky {
+  /** Seconds since 1970, azimuth and elevation, every ten minutes. */
+  path: [number, number, number][];
+  highest: number;
+  lowest: number;
+  /** Between which times it is highest; null if it stays low or never rises. */
+  best: [number, number] | null;
+}
+
+/** A meteor shower, from published lists. Times are seconds since 1970. */
+export interface Shower {
+  code: string;
+  name: string;
+  /** Right ascension and declination at the peak. */
+  radiant: [number, number];
+  speed_km_s: number;
+  /** Meteors per hour that one would see under a perfect sky at the usual peak. */
+  zhr: number | null;
+  /** Usually nothing, rarely much. */
+  variable: boolean;
+  /** Its radiant is close to the Sun. */
+  daytime: boolean;
+  active: boolean;
+  begin: number;
+  peak: number;
+  end: number;
+  /** Of the next 24 hours if it is active, otherwise around its peak. Null without a location. */
+  sky: RadiantSky | null;
+}
+
+/** From `GET /api/echoes/showers`: the active showers, then the others by when they begin. */
+export interface ShowerCalendar {
+  now: number;
+  credits: { text: string; url: string }[];
+  located: boolean;
+  showers: Shower[];
+  /** Height of the point that the Earth flies toward: time and degrees, every half hour. */
+  rhythm: [number, number][] | null;
+}
+
 /** What was heard in the last days, from `GET /api/echoes/history`. */
 export interface EchoHistory {
   source: SourceKind;

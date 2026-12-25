@@ -8,10 +8,12 @@
   import EchoHistory from "./EchoHistory.svelte";
   import EchoList from "./EchoList.svelte";
   import EchoSetup from "./EchoSetup.svelte";
+  import EchoShowers from "./EchoShowers.svelte";
 
   const VIEWS: { id: EchoView; label: string }[] = [
     { id: "echoes", label: "Echoes" },
     { id: "history", label: "History" },
+    { id: "showers", label: "Showers" },
     { id: "setup", label: "Setup" },
   ];
 
@@ -150,6 +152,8 @@
     <EchoList {live} />
   {:else if radio.prefs.echoView === "history"}
     <EchoHistory />
+  {:else if radio.prefs.echoView === "showers"}
+    <EchoShowers {place} />
   {:else if radio.prefs.echoView === "setup"}
     <EchoSetup {list} problem={listProblem} {target} {chosen} />
   {/if}

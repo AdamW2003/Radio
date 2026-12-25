@@ -329,6 +329,10 @@ The **Meteors** tab listens for echoes of a distant transmitter from the trails 
 - **History** has the echoes per hour of the last 24 hours, and a table of days by hours for 30 days, 90 days or a year. Striped fields are gaps, in which
   nobody listened. A dashed line shows what is usual for the hour, once there are 7 earlier days with it. **Save as CSV** exports it without the
   location. The file, its size and how rates are calculated are in [meteors.md](meteors.md#history).
+- **Showers** has three parts. *More than usual?* compares the last 24 hours with the same hours of earlier days, and is inferred from the counts.
+  The calendar lists active and coming showers, and for each the way of its radiant across your sky and the best hours: all calculated. *Every
+  day, without any shower* shows the usual rhythm, so that the morning isn't mistaken for a shower. Without a location, there is only the calendar.
+  How it is worked out and where the lists come from: [meteors.md](meteors.md#showers).
 - **A known satellite** (space station, Meteor-M) is named as the cause if an echo moved in frequency as calculated from its orbit. This is only
   shown and never stored.
 - With the simulated radio, the history is invented, kept in memory only, and marked *Simulated*.

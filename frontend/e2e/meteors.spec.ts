@@ -166,6 +166,36 @@ test("shows a history with gaps, and saves it without the location", async ({ pa
   await button(page, "Stop listening").click();
 });
 
+test("shows the showers of a place, north or south, and none of it as received", async ({ page }) => {
+  await tab(page, "Meteors").click();
+  await tab(page, "Showers").click();
+  const table = page.getByRole("table", { name: "Showers" });
+  const shower = page.getByTestId("shower");
+  await page.getByLabel("Show the whole year").check();
+  await expect(table.locator("tbody tr")).toHaveCount(34);
+  await expect(page.getByText("Store your location in Setup")).toBeVisible();
+  await expect(page.getByTestId("radiant")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /International Meteor Organization/ })).toBeVisible();
+
+  await setLocation(page, ["51.4779", "0"]);
+  await tab(page, "Showers").click();
+  await page.getByLabel("Show the whole year").check();
+  await button(page, "Ursids").focus();
+  await page.keyboard.press("Enter");
+  await expect(shower).toContainText(/Ursids\s*Calculated/);
+  await expect(shower).toContainText("It never sets.");
+  await expect(page.getByTestId("radiant").locator("polyline.best").first()).toHaveAttribute("points", /\d/);
+  await expect(page.getByTestId("rhythm")).toContainText("no sign of a shower");
+
+  await setLocation(page, ["-33.8568", "151.2153"]);
+  await tab(page, "Showers").click();
+  await page.getByLabel("Show the whole year").check();
+  await button(page, "Ursids").click();
+  await expect(shower).toContainText("never rises here");
+  await button(page, "Alpha Centaurids").click();
+  await expect(shower).toContainText("Best from");
+});
+
 test("listens to an FM station on a frequency of one's own", async ({ page }) => {
   await tab(page, "Meteors").click();
   await tab(page, "Setup").click();

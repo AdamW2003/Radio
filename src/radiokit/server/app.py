@@ -308,6 +308,10 @@ def _add_echo_api(app: FastAPI, echoes: EchoService) -> None:
             await asyncio.to_thread(echoes.history, source, freq, days), headers=fresh
         )
 
+    @app.get("/api/echoes/showers")
+    async def showers() -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(echoes.showers), headers=fresh)
+
     @app.get("/api/echoes/export/{what}.csv")
     def export(
         what: Literal["echoes", "hours"],

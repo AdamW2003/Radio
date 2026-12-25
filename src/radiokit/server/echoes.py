@@ -15,6 +15,7 @@ satellite explains an echo. Neither the location nor what follows from it is log
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import itertools
 import logging
 import math
@@ -36,6 +37,7 @@ from radiokit.meteors.echo import Echo
 from radiokit.meteors.geometry import Prospect, dipole_leg_m, rank
 from radiokit.meteors.history import PIECE_S, Entry, History, history_path
 from radiokit.meteors.listener import OVERLOAD, Listener
+from radiokit.meteors.showers import CREDITS, Outlook, daily_rhythm, outlook, sky
 from radiokit.meteors.simulation import simulated_past
 from radiokit.meteors.transmitters import Transmitter, load_transmitters, user_transmitters_path
 from radiokit.server.config import Location, SourceKind
@@ -624,6 +626,18 @@ class EchoService:
         with self._lock:
             return b"".join(self._rows)
 
+    def showers(self) -> dict[str, Any]:
+        """The calendar of meteor showers, and what it means for the stored location."""
+        now = dt.datetime.fromtimestamp(self._clock(), dt.UTC)
+        place = self.location()
+        return {
+            "now": now.timestamp(),
+            "credits": [{"text": text, "url": url} for text, url in CREDITS],
+            "located": place is not None,
+            "showers": [_describe_shower(o, now, place) for o in outlook(now)],
+            "rhythm": place and daily_rhythm(place.latitude, place.longitude, now),
+        }
+
     def transmitters(self) -> dict[str, Any]:
         """All transmitters, the most suitable for the stored location first."""
         problem = None
@@ -644,6 +658,23 @@ class EchoService:
             "problem": problem,
             "transmitters": [_describe(t, p) for t, p in zip(everyone, prospects, strict=True)],
         }
+
+
+def _describe_shower(o: Outlook, now: dt.datetime, place: Location | None) -> dict[str, Any]:
+    active = o.active(now)
+    # The next 24 hours of one that is active, or else those around its peak.
+    begin = now if active else o.peak - dt.timedelta(hours=12)
+    return {
+        **o.shower.model_dump(
+            mode="json",
+            include={"code", "name", "radiant", "speed_km_s", "zhr", "variable", "daytime"},
+        ),
+        "active": active,
+        "begin": o.begin.timestamp(),
+        "peak": o.peak.timestamp(),
+        "end": o.end.timestamp(),
+        "sky": place and asdict(sky(o.shower, place.latitude, place.longitude, begin)),
+    }
 
 
 def _describe(t: Transmitter, prospect: Prospect | None) -> dict[str, Any]:

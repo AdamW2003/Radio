@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  daysOf, describeHourOf, lastHours, median, rateOf, scaleFor, usualAt, type Hour,
+  activityOf, daysOf, describeHourOf, lastHours, median, rateOf, scaleFor, usualAt, type Hour,
 } from "./history"; // prettier-ignore
 import type { EchoHistory } from "./protocol";
 
@@ -104,4 +104,42 @@ it("puts hours into words", () => {
 
 it("has a round scale", () => {
   expect([[], [0], [7, null], [31], [2500]].map(scaleFor)).toEqual([5, 5, 10, 50, 3000]);
+});
+
+describe("more than usual", () => {
+  /** Twenty days with `usual` meteors in a quarter of an hour, and `last` in the last 24 hours. */
+  const history = (usual: number, last: number) => {
+    const h = heard("2026-03-01T00:00Z", "2026-03-21T00:00Z", usual);
+    h.pieces.slice(-96).forEach((p) => (p[2] = last));
+    return h;
+  };
+  const activity = (h: EchoHistory) => activityOf(daysOf(h, "UTC"));
+
+  it("needs a week", () => {
+    expect(activity(heard("2026-03-14T00:00Z", "2026-03-20T12:00Z"))).toBeNull();
+    expect(activity(heard("2026-03-10T00:00Z", "2026-03-20T12:00Z"))).toMatchObject({ above: false });
+    expect(activity(heard("2026-03-10T00:00Z", "2026-03-10T00:00Z"))).toBeNull();
+  });
+
+  it("sees a busy day, and nothing in an ordinary one", () => {
+    expect(activity(history(2, 4))).toMatchObject({ days: 19, fewer: 19, above: true });
+    expect(activity(history(2, 4))!.ratio).toBeCloseTo(2, 1);
+    expect(activity(history(2, 2))).toMatchObject({ above: false });
+    expect(activity(history(0, 0))).toMatchObject({ ratio: 1, above: false });
+  });
+
+  it("doesn't take the morning for a shower", () => {
+    // Listened in the evening until yesterday, and also in the busy morning today.
+    const h = history(1, 1);
+    h.pieces = h.pieces.filter(([t]) => (t % 86400) / 3600 >= 14 || t >= at("2026-03-20T00:00Z"));
+    h.pieces.forEach((p) => (p[2] = (p[0] % 86400) / 3600 < 14 ? 9 : 1));
+    expect(activity(h)).toMatchObject({ above: false, ratio: 1 });
+  });
+
+  it("isn't fooled by chance where there are few", () => {
+    const h = history(0, 0);
+    h.pieces.filter((_, i) => i % 48 === 0).forEach((p) => (p[2] = 1)); // two a day
+    h.pieces.at(-1)![2] = 2; // and four on the last
+    expect(activity(h)).toMatchObject({ above: false });
+  });
 });

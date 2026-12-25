@@ -149,6 +149,11 @@
         <b>History</b> shows the echoes per hour. Striped hours are gaps in which nobody listened, not hours
         without meteors. It is kept on this computer.
       </p>
+      <p>
+        <b>Showers</b> are times of the year in which many meteors come from one direction. The calendar is calculated from
+        published lists. If there are more echoes than usual, an active shower is a possible reason, but not a
+        proven one.
+      </p>
       <p><b>No echoes?</b></p>
       <ul>
         <li>In the evening there are few. Most come in the hours before dawn, all year.</li>

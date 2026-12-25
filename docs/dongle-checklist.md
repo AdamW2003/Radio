@@ -308,6 +308,8 @@ Nothing about real echoes has been confirmed yet: the detector was only tried wi
 - [ ] **History** shows the night. Hours in which radiokit was stopped are striped. After restarting `radio ui`, it is still there.
 - [ ] After a week, the dashed line for what is usual appears, and mornings have more echoes than evenings. If all hours are alike, most of what is
   counted isn't meteors.
+- [ ] **Showers:** with a week or more in the history, *More than usual?* has an answer. Around the peak of a strong shower (Quadrantids, Eta Aquariids,
+  Perseids, Geminids; the page has the dates) it should say *More than usual*. If it does so on ordinary days, look for interference.
 - [ ] A satellite pass recorded meanwhile pauses listening, which then goes on.
 
 If there are none: is the transmitter on the air? (GRAVES is sometimes off for a day or two.) Is the frequency right? Look at it with

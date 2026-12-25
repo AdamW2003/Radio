@@ -355,10 +355,12 @@ short echo, a *ping*. This works day and night, and through clouds.
 
 **What it can't tell:** where a meteor was, where it came from, how bright it was, or which shower it belongs to. It counts echoes and infers what each
 probably was. Click one to see why. **History** shows the echoes per hour, compares them with other days, and marks when nobody was listening.
+**Showers** is a calendar of the meteor showers, with the best hours where you are, and says whether there were more echoes than usual.
 
 **Try it without a dongle:** with `uv run radio ui --simulate`, simulated echoes of all kinds repeat every two minutes.
 
-More, also about adding transmitters of your own: [docs/meteors.md](docs/meteors.md).
+More, also about adding transmitters of your own: [docs/meteors.md](docs/meteors.md). The calendar is an extract from lists of the
+[International Meteor Organization](https://www.imo.net) and the [IAU Meteor Data Center](https://www.iaumeteordatacenter.org).
 
 ### Shortcuts
 
