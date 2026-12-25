@@ -8,6 +8,7 @@
   import {
     checkRange, describeBand, formatChannel, formatPace, isSelected, MODE_LABELS,
   } from "../lib/scanner"; // prettier-ignore
+  import DipoleLeg from "./DipoleLeg.svelte";
   import ScannerGraph from "./ScannerGraph.svelte";
   import ScannerTable from "./ScannerTable.svelte";
 
@@ -66,6 +67,11 @@
   const spacings = $derived(options?.custom.spacings[range.mode] ?? []);
   const spacing = $derived(range.spacing ?? spacings[0] ?? null);
   const mistake = $derived(custom && options ? checkRange(range, options.custom) : null);
+  /** The middle of what is selected. */
+  const middle = $derived.by(() => {
+    const { start, stop } = custom ? range : (preset ?? { start: NaN, stop: NaN });
+    return mistake ? null : (start + stop) / 2 || null;
+  });
   /** The results shown are of the band that is selected. */
   const same = $derived(band !== null && isSelected(band, selected, { ...range, spacing }));
 
@@ -136,6 +142,7 @@
       Signal is clipping, which can invent signals: lower the gain (Receiver tab)
     </p>
   {/if}
+  <DipoleLeg freq={middle} />
   <div class="action">
     {#if status === "stopped" || !same}
       <span class="muted" id="scan-note">

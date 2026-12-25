@@ -1,5 +1,6 @@
 <script lang="ts">
   /** Choosing what to listen to, and where to put and point the antenna. */
+  import { dipoleLeg, formatLeg } from "../lib/antenna";
   import { byRegion, formatFreq, quietChannels } from "../lib/echoes";
   import { compass, formatDistance, formatFreqInput, parseFreq } from "../lib/format";
   import type { Transmitter, TransmitterKind, TransmitterList } from "../lib/protocol";
@@ -51,7 +52,7 @@
   const quiet = $derived(quietChannels(radio.scan));
   const freq = $derived(chosen?.freq ?? own?.freq ?? null);
   /** A quarter of the wavelength, a little shortened, as for the listed ones. */
-  const leg = $derived(chosen?.leg_m ?? (own ? (0.95 * 299.792458e6) / own.freq / 4 : null));
+  const leg = $derived(chosen?.leg_m ?? (own ? dipoleLeg(own.freq) : null));
 </script>
 
 <div class="setup">
@@ -113,7 +114,7 @@
       {#if leg !== null && freq !== null}
         <dl data-testid="antenna">
           <dt>Each leg of a dipole</dt>
-          <dd><b>{(leg * 100).toFixed(0)} cm</b> for {formatFreq(freq)}</dd>
+          <dd><b>{formatLeg(leg)}</b> for {formatFreq(freq)}</dd>
           {#if chosen?.prospect}
             <dt>Broad side toward</dt>
             <dd>

@@ -30,6 +30,9 @@ uv run radio ui -f 145.8M     # start the dongle right away
   therefore tuned to one side of what you listen to. *Center* moves the hardware; the receiver
   stays on its frequency if that is still inside the captured band. Tuning outside the band
   moves the hardware by itself.
+- **Each dipole leg** says how long to make both halves of the antenna for what the page receives: the
+  frequency you listen to, aircraft, ships, the next satellite, the middle of the band to scan, or the
+  transmitter for meteors. Below 30 MHz a dipole gets too long; use a long wire.
 - FFT size, speed, tuning and mode are shared by all open pages. Colors, range, averaging and volume
   belong to each browser.
 

@@ -155,7 +155,8 @@ move the slider just above the level shown when nobody is talking. Leave it off 
 ### Antenna length
 
 Set **each leg** of the dipole to 7130 ÷ frequency in MHz, in centimeters. A few centimeters
-don't matter.
+don't matter, except for aircraft. Every page of the browser interface shows the length for what it receives, as
+*Each dipole leg*.
 
 | Receiving | Frequency | Each leg |
 |---|---|---|
@@ -164,7 +165,7 @@ don't matter.
 | Amateur radio (2 m), space station | 146 MHz | 49 cm |
 | Ships (AIS), marine radio | 162 MHz | 44 cm |
 | Sensors, remote controls, space station (packet radio, 70 cm) | 434 MHz | 16 cm |
-| Aircraft positions (ADS-B) | 1090 MHz | 6.9 cm |
+| Aircraft positions (ADS-B) | 1090 MHz | 6.5 cm |
 
 Near a window or outside is best, away from computers. Hold it upright first, then try it flat.
 
@@ -217,7 +218,7 @@ into the recordings folder.
 Most airliners, and many smaller aircraft, send their position on 1090 MHz (ADS-B). The **Aircraft** tab shows them on
 a map and in a table.
 
-1. Set each leg of the dipole to about 6.9 cm. Hold it upright, near a window or outside: these signals don't pass
+1. Set each leg of the dipole to about 6.5 cm. Hold it upright, near a window or outside: these signals don't pass
    through buildings well.
 2. Open **Aircraft** and press **Start tracking**. This retunes the radio. **Stop tracking** goes back to what you were
    receiving.
@@ -400,7 +401,7 @@ same way. The other keys do nothing in these tabs.
 | *The dongle was disconnected* | Plug it back in and press **Start radio** |
 | *Signal is clipping* | Lower the gain |
 | Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
-| *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.9 cm. Wait a minute |
+| *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.5 cm. Wait a minute |
 | *Nothing heard yet* (Ships) | Each antenna leg about 44 cm, upright, as high as possible, with a view of the water. Wait several minutes |
 | *Nothing heard yet* (Scanner) | Try *FM broadcast* first: it is always busy. Then check the antenna, and move *Sensitivity* to the left |
 | *No echoes yet* (Meteors) | Listen in the hours before dawn. Is the antenna right for the frequency, and outdoors? Try the next transmitter |

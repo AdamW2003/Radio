@@ -3,6 +3,7 @@
   import type { Snippet } from "svelte";
   import { SOURCE_PROBLEMS, type TrackingState } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
+  import DipoleLeg from "./DipoleLeg.svelte";
   import MapTab from "./MapTab.svelte";
 
   interface Props {
@@ -10,8 +11,8 @@
     info: TrackingState | null;
     /** The list has something in it, which is this. */
     count: string | null;
-    /** Where the radio is tuned to, e.g. "1090 MHz". */
-    frequency: string;
+    /** Where the radio is tuned to, MHz. */
+    mhz: number;
     startLabel: string;
     /** How long the list keeps what is no longer heard. */
     silence: string;
@@ -22,9 +23,11 @@
     /** Below the list and the location, given whether commands can be sent, and how to. */
     more: Snippet<[ready: boolean, run: (command: () => Promise<unknown>) => Promise<void>]>;
   }
-  let { what, info, count, frequency, startLabel, silence, hint, map, list, more: below }: Props = $props();
+  let { what, info, count, mhz, startLabel, silence, hint, map, list, more: below }: Props = $props();
 
   let busy = $state(false);
+
+  const frequency = $derived(`${mhz} MHz`);
 
   const engine = $derived(radio.engine);
   const ready = $derived(radio.link === "open" && info !== null && engine !== null && !busy);
@@ -79,6 +82,7 @@
       {#if simulated}<span class="tag">{simulated}</span>{/if}
     </p>
     {#if status.hint}<p class="muted" data-testid="hint">{hint}</p>{/if}
+    <DipoleLeg freq={mhz * 1e6} />
     <div class="action">
       {#if info?.started_here}
         <button disabled={!ready} onclick={() => run(() => radio.setTracking(what, false))}>

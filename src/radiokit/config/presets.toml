@@ -39,7 +39,7 @@ description = "Aircraft positions: ADS-B at 1090 MHz, 2 MS/s (decoder: adsb)"
 radio = { center_freq = "1090M", sample_rate = "2M", gain = 49.6 }
 decoder = "adsb"
 notes = """The decoder needs exactly 2 MS/s with 1090 MHz in the center: half a bit is 0.5 µs, so
-there is one sample for each. Antenna near a window or outside, each leg about 6.9 cm."""
+there is one sample for each. Antenna near a window or outside, each leg about 6.5 cm."""
 
 [ais]
 description = "Ships: AIS on 161.975 and 162.025 MHz, 288 kS/s (decoder: ais)"

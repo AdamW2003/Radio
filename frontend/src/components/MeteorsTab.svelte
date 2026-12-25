@@ -5,6 +5,7 @@
   } from "../lib/echoes"; // prettier-ignore
   import { SOURCE_PROBLEMS, type TransmitterList } from "../lib/protocol";
   import { getJson, radio, type EchoView } from "../lib/radio.svelte";
+  import DipoleLeg from "./DipoleLeg.svelte";
   import EchoHistory from "./EchoHistory.svelte";
   import EchoList from "./EchoList.svelte";
   import EchoSetup from "./EchoSetup.svelte";
@@ -48,6 +49,8 @@
     running !== null &&
       (typeof target === "string" ? target === running.id : target?.freq === running.freq && target.kind === running.kind),
   );
+
+  const freq = $derived(running?.freq ?? chosen?.freq ?? (target && typeof target === "object" ? target.freq : null));
 
   const summary = $derived.by(() => {
     if (!connected) return { word: "Not connected", text: "" };
@@ -104,6 +107,7 @@
   {#if live && echoes?.overloaded}
     <p class="bad" role="alert">The receiver is overloaded: lower the gain (Receiver tab)</p>
   {/if}
+  <DipoleLeg {freq} />
   <div class="action">
     {#if !same}
       <span class="muted" id="echo-note">

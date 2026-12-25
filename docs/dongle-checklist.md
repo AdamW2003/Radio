@@ -155,7 +155,7 @@ allowed, tune the panel to its frequency, and look for the picture. Transmitting
 
 ## 8. Aircraft
 
-Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee isn't needed.
+Set each leg to 6.5 cm, antenna upright, near a window or outside. The bias tee isn't needed.
 
 - [ ] **Command line:** `uv run radio decode adsb --preset adsb_1090 -t 30s` lists messages with callsigns and positions.
 - [ ] **Tab:** *Aircraft → Start tracking* shows aircraft within a minute. *Dropped samples* (Receiver tab) stays at 0.

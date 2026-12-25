@@ -67,9 +67,9 @@
         change what the radio does.
       </p>
       <p>
-        Nothing there? Put the antenna near a window or outside, upright. For aircraft, each leg is about
-        6.9 cm long; for ships about 44 cm, as high as possible and with a view of the water. Ships at
-        anchor report only every 3 minutes.
+        Nothing there? Put the antenna near a window or outside, upright. For ships, as high as
+        possible and with a view of the water. <b>Each dipole leg</b> at the top of every page says how long
+        to make both halves of the antenna for what that page receives. Ships at anchor report only every 3 minutes.
       </p>
       <p>
         On the aircraft map, shapes are kinds of aircraft and colors are altitudes; <b>What the map shows</b>

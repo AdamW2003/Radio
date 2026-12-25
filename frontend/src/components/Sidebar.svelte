@@ -4,6 +4,7 @@
   import type { SourceKind } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
   import BiasTee from "./BiasTee.svelte";
+  import DipoleLeg from "./DipoleLeg.svelte";
   import ReceiverControls from "./ReceiverControls.svelte";
 
   /** Marks recordings among the values of the source list. */
@@ -53,6 +54,14 @@
     return [...list, { rate: current, reliable: true }].sort((a, b) => a.rate - b.rate);
   });
 
+  /** What is listened to, or the band if that is outside it. */
+  const listening = $derived.by(() => {
+    if (!engine) return null;
+    const { center_freq, sample_rate } = engine.source;
+    const freq = radio.receiver?.freq ?? center_freq;
+    return Math.abs(freq - center_freq) <= sample_rate / 2 ? freq : center_freq;
+  });
+
   let speed = $state<number | null>(null); // while the slider is being dragged
 
   function applyPreset(name: string) {
@@ -94,6 +103,7 @@
 <aside>
   <section aria-labelledby="source-title">
     <h2 id="source-title">Radio</h2>
+    <p><DipoleLeg freq={listening} /></p>
     {#if locked === "recording"}
       <p class="lock" data-testid="lock">
         Source, sample rate, center, gain and correction are locked while recording IQ. You can

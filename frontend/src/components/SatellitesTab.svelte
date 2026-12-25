@@ -1,6 +1,7 @@
 <script lang="ts">
   /** Where satellites are and when they pass. All of it is calculated, with or without a radio. */
   import { onDestroy, onMount } from "svelte";
+  import { dipoleLeg, formatLeg } from "../lib/antenna";
   import { compass, formatCountdown, formatFreqInput } from "../lib/format";
   import { satelliteHighlight } from "../lib/highlight.svelte";
   import type { SatellitePass } from "../lib/protocol";
@@ -9,6 +10,7 @@
     dopplerHz, downlinkOf, fixAt, formatClock, formatShift, formatWhen, hasRisen, highlightedPass,
     OLD_ORBIT_S, orbitAge, remaining,
   } from "../lib/satellites"; // prettier-ignore
+  import DipoleLeg from "./DipoleLeg.svelte";
   import ImageControls from "./ImageControls.svelte";
   import LocationForm from "./LocationForm.svelte";
   import MapTab from "./MapTab.svelte";
@@ -88,6 +90,9 @@
     return satellite ? downlinkOf(satellite) : null;
   });
 
+  /** What the antenna is needed for first: what is being received, or else the next pass. */
+  const soonest = $derived(byId.get(info?.receiving?.satellite ?? next?.satellite ?? "") ?? shown[0] ?? null);
+
   const old = $derived(shown.filter((s) => s.epoch && orbitAge(s.epoch, second) > OLD_ORBIT_S));
   const seconds = (iso: string) => (Date.parse(iso) - second) / 1000;
 
@@ -131,6 +136,7 @@
           Old orbit data ({old.map((s) => s.name).join(", ")}): times and positions may be far off.
         </p>
       {/if}
+      {#if soonest}<DipoleLeg freq={downlinkOf(soonest).freq} of={soonest.name} />{/if}
       <span class="tag" title="From orbit data. It doesn't mean that anything is received.">
         {stations.some((s) => s.latitude !== null) ? "Satellites: calculated. ◇ Stations: received" : "Calculated, not received"}
       </span>
@@ -190,6 +196,10 @@
               </dd>
               <dt>Sets</dt>
               <dd>{formatClock(selected.set)} in the {compass(selected.set_azimuth)}</dd>
+              {#if selectedLink}
+                <dt>Antenna</dt>
+                <dd>each leg {formatLeg(dipoleLeg(selectedLink.freq))}</dd>
+              {/if}
             </dl>
             {#if selectedFix && selectedLink}
               <dl class="live" data-testid="now">
