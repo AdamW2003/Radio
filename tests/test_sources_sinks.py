@@ -13,6 +13,7 @@ import sigmf
 
 from helpers import dominant_freq
 from radiokit.dsp import psd
+from radiokit.dsp.power import band_power_db, power_dbfs
 from radiokit.pipeline import run_pipeline
 from radiokit.sinks import NullSink, RawRecorder, SigMFRecorder, WavSink
 from radiokit.sources import (
@@ -24,6 +25,7 @@ from radiokit.sources import (
     Tone,
     read_recording_info,
 )
+from radiokit.sources.synthetic import QpskNoise
 
 
 def _collect(src, block_size: int = 4096) -> np.ndarray:
@@ -252,3 +254,16 @@ def test_committed_samples_are_valid() -> None:
         spec = psd(_collect(FileSource(m), 65536), 250e3, nfft=1024)
         assert spec.num_averages > 10
     assert total < 512 * 1024, "keep committed fixtures small"
+
+
+def test_random_data_fills_the_channel_of_a_weather_satellite() -> None:
+    """The simulated signal has the width and power it says, and no jumps between blocks."""
+    station = QpskNoise(137.9e6, power_dbfs=-20)
+    t = np.arange(200_000) / 1.024e6
+    whole = station.render(t, 138.15e6, 1.024e6)
+    parts = [station.render(p, 138.15e6, 1.024e6) for p in np.split(t, [1, 777, 50_001])]
+    np.testing.assert_allclose(np.concatenate(parts), whole, atol=1e-9)
+    assert power_dbfs(whole) == pytest.approx(-20, abs=1)
+    spec = psd(whole.astype(np.complex64), 1.024e6, nfft=1024)
+    inside = band_power_db(spec, -250e3 - 60e3, -250e3 + 60e3)
+    assert inside == pytest.approx(power_dbfs(whole), abs=0.1)

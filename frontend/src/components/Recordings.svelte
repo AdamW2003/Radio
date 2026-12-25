@@ -90,6 +90,7 @@
                     {:else if r.kind === "audio"}
                       Audio
                     {:else}
+                      {#if r.pass}{r.pass.name}, pass at {date.format(new Date(r.pass.time))}<br />{/if}
                       IQ, {formatRate(r.sample_rate!)} around {formatMHz(r.center_freq!, 1000)} MHz
                     {/if}
                   </span>

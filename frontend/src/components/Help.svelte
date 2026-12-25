@@ -88,6 +88,15 @@
         which it is above the horizon: dashed, or solid while you are inside. In the round sky view the edge is
         the horizon and the middle is overhead. Passes above 30° are the good ones.
       </p>
+      <p>
+        <b>Receive this pass</b> waits until the satellite rises, records until it sets, and goes back to what
+        you were receiving. <b>Record its passes</b> does that by itself. If two pass at the same time, the
+        satellite further up is recorded; the arrows change the order.
+      </p>
+      <p>
+        For the weather satellites each leg of the antenna is about 52 cm long: flat, opened to 120°, with a
+        clear view of the sky.
+      </p>
       <h3 class="next">Scanner tab</h3>
       {@render list(SCANNER_KEYS)}
       <p>

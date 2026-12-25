@@ -197,8 +197,8 @@ the ship's own receiver, and anybody can send anything.
 
 ### Satellites
 
-The **Satellites** tab shows the space station and Meteor-M N2-3 and N2-4 on a map, and lists their passes. Everything in it is **calculated
-from orbit data**. It works with the radio stopped, never changes what the radio does, and doesn't mean that anything is received.
+The **Satellites** tab shows the space station and Meteor-M N2-3 and N2-4 on a map, lists their passes, and records them. Positions and
+times are **calculated from orbit data**. They need no radio and don't mean that anything is received. Opening the tab changes nothing.
 
 - **Your location** is needed first. Without it nothing is calculated and nothing is downloaded. It is the same one as for the other tabs.
 - **The map** is centered on you, and directions from there are true. Farther out it stretches, up to the edge, which is the point on the other
@@ -216,6 +216,25 @@ from orbit data**. It works with the radio stopped, never changes what the radio
   [above](#space-station-passes). If CelesTrak refuses a request, nothing more is requested for *any* satellite until you press **Update
   orbit**, because they ask for that. If the data of one satellite is no use, or it wasn't reached, the others aren't affected. Data older than a week
   brings a warning.
+- **Receive this pass** tunes the radio 20 seconds before the satellite rises, records until 20 seconds after it has set, and goes back to
+  what was being received. A later pass is waited for, until radiokit is closed, and can be called off. The running radio is used, or
+  else the dongle, with the gain and correction last set. Set the gain beforehand: it is locked during the recording.
+- **Record its passes** does the same by itself for all passes of a satellite that get high enough. radiokit has to be running and the computer
+  awake.
+- **One radio receives one satellite at a time.** If two passes overlap, a pass already being recorded is finished. Then come the ones you asked
+  for, and then the order of the satellites, which the arrows change. The list says which are skipped, and why. If one satellite rises just
+  after another has set, both are recorded.
+- **It takes the radio only if it is free:** never during another recording, or while one is played. There is one attempt per pass. Tracking and
+  scanning are *Paused* and go on afterwards. If you stop the recording and use the radio for something else, it stays there.
+- **During a pass** the tab shows the frequency, the calculated Doppler shift, the time left, the size, and how far the signal is above the noise.
+  The last one is measured: it compares the signal's channel with the rest of the band. Interference counts as a signal, too.
+- **Size:** 1.024 million samples per second in 8 bits are 2 MB per second, so 1.8 GB for 15 minutes. The tab states the size before each
+  pass and for the next 24 hours. radiokit never deletes recordings by itself; it stops recording when the disk is almost full.
+- **Recordings are labeled** with satellite, frequency and time, such as `meteor-m2-3_137.9MHz_20261225T085441Z`. The metadata also has the
+  published orbit data, to place images on a map later. Your location isn't in them, nor elevation or azimuth. But **whoever knows orbits can work
+  out roughly where a complete pass was recorded** from when it begins and ends. That can't be avoided; keep it in mind before you share one.
+- Digital signals such as Meteor's are silent, since they sound like noise. They are 150 kHz wide and are received 250 kHz away from the center,
+  clear of the spike that dongles have there.
 - The satellites and their frequencies are in `src/radiokit/config/satellites.toml`, with sources and the date they were checked.
 
 ### Scanner
@@ -334,6 +353,8 @@ flowchart LR
 - **Satellites move without messages.** Every ten minutes browsers get the path of each satellite for the next orbit, one point per minute, and
   calculate the positions between (`frontend/src/lib/satellites.ts`). These are within 1 km and 0.1° of the server's own. The place as seen by the
   user is sent in km east, north and up, because angles change too abruptly when a satellite passes overhead.
+- **Which pass is received** is decided in `server/passplan.py`, once a second, from what is asked for at that moment. A pass that can't be
+  recorded is taken out, so that another one gets its turn.
 - **Settings survive changes of the program.** A part of `station.json` that isn't understood is left out; the location is kept.
 - The message format is documented in `radiokit/server/protocol.py`.
 

@@ -36,6 +36,7 @@ __all__ = [
     "FmTone",
     "Intermittent",
     "OokPwm",
+    "QpskNoise",
     "SimulatedAircraft",
     "SimulatedShip",
     "SstvStation",
@@ -330,6 +331,35 @@ class SyntheticSource(SampleSource):
                 if delay > 0:
                     time.sleep(delay)
             yield block
+
+
+@dataclass
+class QpskNoise(Emitter):
+    """Random data in QPSK. It looks like a weather satellite's signal, with nothing to decode."""
+
+    freq: float
+    power_dbfs: float = -35.0
+    symbol_rate: float = 72e3
+    rolloff: float = 0.6
+    seed: int = 1
+
+    def __post_init__(self) -> None:
+        self.bandwidth = (1 + self.rolloff) * self.symbol_rate
+        turns = np.random.default_rng(self.seed).integers(4, size=4096)
+        self._symbols = np.exp(1j * (math.pi / 4 + math.pi / 2 * turns))
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        x = t * self.symbol_rate
+        first = np.floor(x)
+        out = np.zeros(t.size, dtype=np.complex128)
+        for near in range(-3, 5):  # raised cosine pulses, which are short with this rolloff
+            k = first + near
+            d = x - k
+            edge = 1 - (2 * self.rolloff * d) ** 2
+            edge[np.abs(edge) < 1e-6] = 1e-6
+            pulse = np.sinc(d) * np.cos(math.pi * self.rolloff * d) / edge
+            out += pulse * self._symbols[k.astype(np.int64) % self._symbols.size]
+        return out
 
 
 @dataclass
@@ -804,6 +834,7 @@ def default_scene() -> list[Emitter]:
     * an AM airband carrier at 121.5 MHz,
     * five invented airband stations that transmit now and then, two of them on neighboring
       8.33 kHz channels,
+    * random data at 137.9 MHz that looks like a weather satellite,
     * an SSTV station at 145.8 MHz that repeats a test card in PD120,
     * an NBFM carrier at 146.52 MHz,
     * an OOK/PWM ISM sensor at 433.92 MHz,
@@ -820,6 +851,7 @@ def default_scene() -> list[Emitter]:
         FmTone(104.3e6, audio_hz=[349.2, 440.0, 523.3], power_dbfs=-28),
         AmTone(121.5e6, audio_hz=800.0, mod_index=0.6, power_dbfs=-30),
         *_airband_traffic(),
+        QpskNoise(137.9e6),
         SstvStation(145.8e6, power_dbfs=-30),
         FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),

@@ -43,6 +43,7 @@ from radiokit.server.protocol import (
     ListenTo,
     PassCommand,
     Playback,
+    RecordPass,
     Scan,
     SetAutoRecord,
     SetBiasTee,
@@ -51,6 +52,7 @@ from radiokit.server.protocol import (
     SetPpm,
     SetReceiver,
     SetSatellite,
+    SetSatelliteOrder,
     SetSpectrum,
     SetSstv,
     SstvCommand,
@@ -278,7 +280,13 @@ def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
             case SetAutoRecord():
                 passes.set_auto_record(cmd.on, cmd.min_elevation)
             case SetSatellite():
-                passes.set_satellite(cmd.satellite, cmd.shown, cmd.downlink)
+                passes.set_satellite(
+                    cmd.satellite, cmd.shown, cmd.downlink, cmd.auto_record, cmd.min_elevation
+                )
+            case SetSatelliteOrder():
+                passes.set_order(cmd.satellites)
+            case RecordPass():
+                passes.record_pass(cmd.pass_id, cmd.on)
             case UpdateOrbit():
                 passes.update_orbit()
     except ValueError as exc:

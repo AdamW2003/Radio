@@ -151,7 +151,9 @@ export interface PassState {
   location: Location | null;
   auto_record: boolean;
   min_elevation: number;
-  /** A pass is being recorded automatically. */
+  /** What is recorded: the frequency chosen in the Satellites tab. */
+  freq: number;
+  /** A pass is being recorded. */
   recording: boolean;
   notice: string | null;
   orbit: {
@@ -199,14 +201,36 @@ export interface Satellite {
   catalog_number: number;
   notes: string;
   downlinks: Downlink[];
-  /** Chosen by the user, as is `downlink`, an id. */
+  /** Chosen by the user, as are the next three; `downlink` is an id. */
   shown: boolean;
   downlink: string;
+  /** Record passes that get at least this high by themselves. */
+  auto_record: boolean;
+  min_elevation: number;
   /** Time for which the orbit data is right. */
   epoch: string | null;
   /** Why the last download of it failed. */
   problem: string | null;
   track: SatelliteTrack | null;
+}
+
+/** What will become of a pass. Reasons other than "overlap" and "low" are of this pass alone. */
+export type PassPlan =
+  | { status: "receiving" | "stopped" }
+  | { status: "planned"; requested: boolean }
+  /** `by` is the pass in the way. */
+  | { status: "skipped"; reason: "overlap"; by: string; requested: boolean }
+  | { status: "skipped"; reason: "low" | "declined" | "failed" | "stopped" };
+
+/** The pass that has the radio. */
+export interface Receiving {
+  pass: string;
+  satellite: string;
+  downlink: string;
+  /** When the radio goes back to what it received before. */
+  until: string;
+  /** False if the user has stopped the recording. */
+  recording: boolean;
 }
 
 /** One pass of any satellite; angles in degrees, azimuth clockwise from north. */
@@ -222,14 +246,23 @@ export interface SatellitePass {
   set_azimuth: number;
   /** Evenly spaced in time from rise to set. */
   path: [azimuth: number, elevation: number][];
+  /** null: nobody wants to receive it. */
+  plan: PassPlan | null;
 }
 
-/** Everything in it is calculated from orbit data. Nothing says that a satellite was received. */
+/** Positions and passes are calculated from orbit data and don't say that anything was received. */
 export interface SatelliteState {
   type: "satellites";
+  /** In the user's order: the first is received if two pass at the same time. */
   satellites: Satellite[];
   passes: SatellitePass[];
   orbit: { next_update: string | null; updating: boolean };
+  receiving: Receiving | null;
+  /** Why a pass of this satellite is not received. */
+  notice: { satellite: string; message: string } | null;
+  /** Size of a recording. It begins and ends this many seconds before and after the pass. */
+  bytes_per_s: number;
+  margin_s: number;
 }
 
 /** One aircraft. null means unknown. */
@@ -502,6 +535,16 @@ export interface RecordingEntry {
   sample_rate: number | null;
   /** Why it can't be played. */
   problem: string | null;
+  /** Of a recorded pass: the satellite, what it sends and when it rose. */
+  pass: RecordedPass | null;
+}
+
+export interface RecordedPass {
+  satellite: string;
+  name: string;
+  type: Downlink["type"];
+  freq: number;
+  time: string;
 }
 
 export interface RecordingList {
@@ -530,6 +573,8 @@ export interface Meter {
   squelched: boolean;
   /** Fraction of samples at full scale. */
   clipped: number;
+  /** During a satellite pass: how far its signal is above the noise. */
+  snr_db: number | null;
 }
 
 export interface Reply {
@@ -574,7 +619,16 @@ export type Request =
   | { cmd: "sstv_cancel" }
   | { cmd: "location"; location: Location | null }
   | { cmd: "auto_record"; on: boolean; min_elevation: number }
-  | { cmd: "satellite"; satellite: string; shown: boolean; downlink: string }
+  | {
+      cmd: "satellite";
+      satellite: string;
+      shown: boolean;
+      downlink: string;
+      auto_record?: boolean;
+      min_elevation?: number;
+    }
+  | { cmd: "satellite_order"; satellites: string[] }
+  | { cmd: "record_pass"; pass_id: string; on: boolean }
   | { cmd: "update_orbit" }
   | { cmd: "spectrum"; settings: SpectrumSettings };
 

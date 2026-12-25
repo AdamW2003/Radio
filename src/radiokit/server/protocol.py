@@ -13,7 +13,7 @@ waterfall rows.
 The ``aircraft`` message is the whole picture of the traffic, not a change to the last one. Unknown
 values are ``null``, never 0::
 
-    status        "live": receiving at 1090 MHz; "paused": a space station pass has the radio;
+    status        "live": receiving at 1090 MHz; "paused": a satellite pass has the radio;
                   "playback": the signal comes from a recording; "stopped"
     started_here  tracking was started by the ``track`` command, which can also end it
     source        "rtlsdr", "simulated" or "recording": where these aircraft were received
@@ -70,7 +70,7 @@ can contain any of the characters `` !"#$%&'()*+,-./0-9:;<=>?@A-Z[\\]^_``::
 
 The ``scan`` message is likewise everything the scanner knows::
 
-    status        "scanning"; "paused": a space station pass has the radio; "stopped"
+    status        "scanning"; "paused": a satellite pass has the radio; "stopped"
     problem       why scanning ended by itself, if the radio itself goes on, or null
     threshold_db  how far above the noise a signal has to be
     time          of the latest look, in seconds since 1970, or null
@@ -92,14 +92,18 @@ The ``scan`` message is likewise everything the scanner knows::
       always_on         heard in at least 95% of 20 looks or more
     dropped       there were more than 200; those heard least were left out
 
-The ``satellites`` message is **calculated from orbit data**, not received. It is independent of the
-radio, and empty of passes and paths without a location. The location itself is only in ``passes``,
-which is about the space station alone::
+``meter`` has ``snr_db`` during a satellite pass: how far the signal is above the noise.
 
-    satellites    all that radiokit knows, a list of
+Tracks and passes in the ``satellites`` message are **calculated from orbit data**, not received.
+They don't need the radio, but a location, which itself is only in ``passes``, a message about the
+space station alone::
+
+    satellites    all that radiokit knows, in the user's order: if two pass at the same time, the
+                  first is received. A list of
       id, name, catalog_number, notes
       downlinks             a list of id, name, type ("sstv", "packet", "lrpt"), freq, bandwidth_hz
       shown, downlink       chosen by the user: whether it is shown, and the id of its downlink
+      auto_record, min_elevation   likewise: whether passes at least this high are recorded
       epoch                 time for which the orbit data is right, or null if there is none
       problem               why its last download failed, or null
       track                 null if it isn't shown or nothing is known, else
@@ -109,13 +113,24 @@ which is about the space station alone::
                             latitude, longitude, altitude_km, coverage_km (how far around the point
                             below it the satellite is above the horizon), and its place as seen by
                             the user: km to the east, to the north and up
-    passes        of the satellites that are shown, by the time they rise; at most 40
+    passes        of the satellites that are shown, and others that will have the radio, by the time
+                  they rise; at most 40
       id                    stays the same when the pass is calculated again
       satellite             its id
       rise, culmination, set, max_elevation
       rise_azimuth, culmination_azimuth, set_azimuth
       path                  25 pairs of azimuth and elevation, evenly spaced from rise to set
+      plan                  null if nobody wants to receive it, else what will become of it: status
+        "receiving", "stopped" (its recording was, but the radio is still there)
+        "planned"           requested: the user asked for this pass
+        "skipped"           reason: "overlap" (by: id of the pass that is received instead,
+                            requested), "low", "declined", "failed" or "stopped"
     orbit         next_update: earliest time for a download, or null; updating: one is under way
+    receiving     the pass that has the radio, or null: pass, satellite and downlink (ids), until,
+                  recording (false if the user has stopped it)
+    notice        satellite and message: why its pass is not being recorded, or null
+    bytes_per_s, margin_s   to tell the size of a recording, which begins and ends this much earlier
+                  and later than the pass
 
 Between two points, browsers calculate position, direction, distance and Doppler shift themselves
 (``frontend/src/lib/satellites.ts``).
@@ -214,6 +229,7 @@ __all__ = [
     "ListenTo",
     "PassCommand",
     "Playback",
+    "RecordPass",
     "Scan",
     "ScanCommand",
     "ScanRange",
@@ -224,6 +240,7 @@ __all__ = [
     "SetPpm",
     "SetReceiver",
     "SetSatellite",
+    "SetSatelliteOrder",
     "SetSpectrum",
     "SetSstv",
     "SstvCommand",
@@ -519,12 +536,30 @@ class SetAutoRecord(_Request):
 
 
 class SetSatellite(_Request):
-    """Choose whether a satellite is shown, and which of its downlinks is used."""
+    """Choose whether a satellite is shown, which of its downlinks is used, and which passes are
+    recorded by themselves (``null``: as before)."""
 
     cmd: Literal["satellite"]
     satellite: str = Field(max_length=40)
     shown: bool
     downlink: str = Field(max_length=40)
+    auto_record: bool | None = None
+    min_elevation: float | None = Field(default=None, ge=0, le=90)
+
+
+class SetSatelliteOrder(_Request):
+    """Choose which satellite is received if two pass at the same time. Contains all of them."""
+
+    cmd: Literal["satellite_order"]
+    satellites: list[Annotated[str, Field(max_length=40)]] = Field(max_length=100)
+
+
+class RecordPass(_Request):
+    """Receive one pass, now or when it begins, or don't, which also ends its recording."""
+
+    cmd: Literal["record_pass"]
+    pass_id: str = Field(max_length=80)
+    on: bool
 
 
 class UpdateOrbit(_Request):
@@ -533,7 +568,9 @@ class UpdateOrbit(_Request):
     cmd: Literal["update_orbit"]
 
 
-PassCommand = SetLocation | SetAutoRecord | SetSatellite | UpdateOrbit
+PassCommand = (
+    SetLocation | SetAutoRecord | SetSatellite | SetSatelliteOrder | RecordPass | UpdateOrbit
+)
 ScanCommand = ClearScan
 SstvCommand = SetSstv | DecodeRecording | CancelDecoding
 Command = Annotated[

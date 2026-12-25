@@ -338,9 +338,26 @@ class Radio {
     return this.send({ cmd: "auto_record", on, min_elevation });
   }
 
-  /** Show or hide a satellite, or choose what to receive from it. */
-  setSatellite({ id, shown, downlink }: Pick<Satellite, "id" | "shown" | "downlink">): Promise<boolean> {
-    return this.send({ cmd: "satellite", satellite: id, shown, downlink });
+  /** Show or hide a satellite, or choose what to receive from it and when. */
+  setSatellite(
+    satellite: Satellite,
+    changes: Partial<Pick<Satellite, "shown" | "downlink" | "auto_record" | "min_elevation">>,
+  ): Promise<boolean> {
+    const { id, shown, downlink } = satellite;
+    return this.send({ cmd: "satellite", satellite: id, shown, downlink, ...changes });
+  }
+
+  /** Move a satellite up in the order that decides between overlapping passes, or down. */
+  moveSatellite(id: string, by: -1 | 1): Promise<boolean> {
+    const ids = (this.satellites?.satellites ?? []).map((s) => s.id);
+    const from = ids.indexOf(id);
+    ids.splice(from + by, 0, ...ids.splice(from, 1));
+    return this.send({ cmd: "satellite_order", satellites: ids });
+  }
+
+  /** Receive a pass, now or when it begins, or don't, which also ends its recording. */
+  receivePass(id: string, on: boolean): Promise<boolean> {
+    return this.send({ cmd: "record_pass", pass_id: id, on });
   }
 
   updateOrbit(): Promise<boolean> {

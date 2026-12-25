@@ -17,7 +17,9 @@ import threading
 import wave
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.convert import bytes_per_sample
@@ -29,7 +31,13 @@ from radiokit.sources.file import (
     read_recording_info,
 )
 
-__all__ = ["MIN_FREE_BYTES", "RecordingLibrary", "receiver_from_recording", "regular_files"]
+__all__ = [
+    "MIN_FREE_BYTES",
+    "PassInfo",
+    "RecordingLibrary",
+    "receiver_from_recording",
+    "regular_files",
+]
 
 WAV_EXT = ".wav"
 #: Recording doesn't start, and stops, when the disk has less room than this.
@@ -38,6 +46,32 @@ MIN_FREE_BYTES = 500_000_000
 _MIN_RATE = 8e3
 #: The end of names made by radiokit, e.g. ``145.8MHz_nbfm_20260102T030405Z``.
 _NAME_TIME = re.compile(r"_(\d{8}T\d{6})Z(?:-\d+)?$")
+
+
+class PassInfo(BaseModel):
+    """What a recording of a satellite pass says about it, and nothing about where that was.
+
+    ``time`` is when the satellite rose, to the minute.
+    """
+
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
+
+    satellite: str = Field(pattern=r"^[a-z0-9-]{1,40}$")
+    name: str = Field(max_length=60)
+    catalog_number: int = Field(gt=0, le=999_999_999)
+    downlink: str = Field(max_length=40)
+    type: Literal["sstv", "packet", "lrpt"]
+    freq: float = Field(gt=0)
+    bandwidth_hz: float = Field(gt=0)
+    time: dt.datetime
+
+    @classmethod
+    def of(cls, info: RecordingInfo) -> PassInfo | None:
+        """The pass that was recorded, if it was one."""
+        try:
+            return cls.model_validate(info.global_meta.get("radiokit:pass"))
+        except ValidationError:
+            return None
 
 
 def _stem(name: str) -> str:
@@ -110,14 +144,17 @@ class RecordingLibrary:
             path = path.parent
         return shutil.disk_usage(path).free
 
-    def reserve(self, receiver: ReceiverSettings, kinds: Iterable[str]) -> dict[str, Path]:
+    def reserve(
+        self, receiver: ReceiverSettings, kinds: Iterable[str], label: str | None = None
+    ) -> dict[str, Path]:
         """Choose names for new files (``kinds``: ``"iq"``, ``"audio"``).
 
-        They are left out of the list until :meth:`release`.
+        They begin with ``label``, or else with what is being listened to. They are left out of the
+        list until :meth:`release`.
         """
         self.folder.mkdir(parents=True, exist_ok=True)
         ts = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
-        base = f"{receiver.freq / 1e6:.10g}MHz_{receiver.mode}_{ts}"
+        base = f"{label or f'{receiver.freq / 1e6:.10g}MHz_{receiver.mode}'}_{ts}"
         extensions = {"iq": SIGMF_META_EXT, "audio": WAV_EXT}
         with self._lock:
             n = 1
@@ -215,6 +252,7 @@ class RecordingLibrary:
             "center_freq": None,
             "sample_rate": None,
             "problem": None,
+            "pass": None,
         }
         try:
             if audio:
@@ -229,6 +267,8 @@ class RecordingLibrary:
                     "center_freq": info.center_freq,
                     "sample_rate": info.sample_rate,
                 }
+                received = PassInfo.of(info)
+                out["pass"] = received.model_dump(mode="json") if received else None
         except wave.Error:
             pass  # e.g. floating point: we can't tell its length, but a browser can play it
         except (OSError, EOFError, ValueError, ZeroDivisionError) as exc:

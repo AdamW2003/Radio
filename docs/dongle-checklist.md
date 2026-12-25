@@ -223,8 +223,18 @@ The map and the list are calculated, so they need no dongle. Use your own locati
 - [ ] **Orbit data:** less than two days old for all satellites, with no error shown.
 - [ ] **A day:** satellites still move, and passed ones have left the list.
 
-For receiving Meteor-M (137.9 or 137.1 MHz), which this tab can't do yet: each leg about 52 cm, the dipole flat, opened to 120°, with a
-clear view of the sky. The bias tee isn't needed.
+**Receiving passes.** For Meteor-M (137.9 or 137.1 MHz): each leg about 52 cm, the dipole flat, opened to 120°, with a clear view of the
+sky. The bias tee isn't needed; leave it off.
+
+- [ ] **Gain (person):** at 137.9 MHz, before the pass, the highest one at which *Signal is clipping* doesn't appear.
+- [ ] **A requested pass (person):** choose a Meteor-M pass above 40° and press *Receive this pass* ahead of time, while listening to FM. The radio
+  changes to the satellite 20 seconds before it rises, and is back on FM 20 seconds after it has set, with the same sound.
+- [ ] **Signal:** *Signal* rises with the satellite, and is at least 5 dB for a few minutes around the highest point. In the *Receiver* tab the
+  waterfall shows a band about 120 kHz wide, whose middle moves by less than 4 kHz. If there is nothing on 137.900 MHz, try 137.100.
+- [ ] **No samples lost:** the recording is as long as the pass and 40 seconds, and *samples missing* never appears.
+- [ ] **Label:** the name has satellite, frequency and time. The `.sigmf-meta` file contains neither your location nor an elevation or azimuth.
+- [ ] **Tracking:** track aircraft during a recorded pass. It is *Paused*, and goes on afterwards.
+- [ ] **By themselves (person):** switch on *Record its passes* for a night. In the morning each planned pass has a recording.
 
 ## 12. When everything is ticked
 

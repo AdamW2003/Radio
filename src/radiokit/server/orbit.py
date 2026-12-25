@@ -225,6 +225,11 @@ class OrbitCache:
         return self._orbit
 
     @property
+    def text(self) -> str | None:
+        """The data as it was sent. It is the same for everybody."""
+        return self._saved.text if self._orbit is not None else None
+
+    @property
     def fetched(self) -> dt.datetime | None:
         """When the data was downloaded."""
         return self._saved.fetched

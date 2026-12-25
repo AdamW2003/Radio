@@ -20,7 +20,7 @@ from radiokit.dsp import psd
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.aircraft import AircraftService
 from radiokit.server.config import SourceConfig, build_source
-from radiokit.server.engine import Engine, EngineError
+from radiokit.server.engine import Engine, EngineError, PassTarget
 from radiokit.server.hub import Hub
 from radiokit.server.protocol import ListenTo, Scan, parse_command
 from radiokit.server.receiver import ReceiverSettings
@@ -780,7 +780,7 @@ def test_a_pass_interrupts_scanning(radio: Radio, out: ScanRecorder) -> None:
     radio.engine.start(FM).result(5)
     radio.scan()
     wait_for(lambda: radio.looks >= 1)
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     assert radio.state["recording"]["iq"]
     assert not radio.state["scanning"]
     assert radio.status == "paused"
@@ -803,14 +803,14 @@ def test_a_pass_interrupts_scanning(radio: Radio, out: ScanRecorder) -> None:
 def test_stopping_and_interfering_during_a_pass(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.scan()
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     radio.stop()
     assert radio.state["recording"]["iq"]
     assert radio.status == "stopped"
     radio.engine.end_pass().result(5)
     assert radio.tuned == BEFORE
     radio.scan()
-    radio.engine.begin_pass(145.8e6).result(5)
+    radio.engine.begin_pass(PassTarget(145.8e6)).result(5)
     radio.engine.stop_recording().result(5)
     radio.engine.start(FM, STATION).result(5)
     assert radio.status == "stopped"

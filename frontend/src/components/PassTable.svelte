@@ -3,17 +3,19 @@
   import { compass } from "../lib/format";
   import { satelliteHighlight } from "../lib/highlight.svelte";
   import type { SatellitePass } from "../lib/protocol";
-  import { formatClock, formatWhen, hasRisen, HIGH_DEG } from "../lib/satellites";
+  import { describePlan, formatClock, formatWhen, hasRisen, HIGH_DEG } from "../lib/satellites";
   import TrackTable from "./TrackTable.svelte";
 
   interface Props {
     passes: SatellitePass[];
     nameOf: (pass: SatellitePass) => string;
+    /** The same for the id of a pass. */
+    nameOfPass: (id: string) => string;
     /** Id of a pass. */
     highlighted: string | null;
     now: number;
   }
-  let { passes, nameOf, highlighted, now }: Props = $props();
+  let { passes, nameOf, nameOfPass, highlighted, now }: Props = $props();
 
   type Row = SatellitePass & { stale: boolean };
   const rows = $derived(passes.map((p): Row => ({ ...p, stale: false })));
@@ -24,7 +26,7 @@
   <th scope="col">Rises</th>
   <th scope="col">Sets</th>
   <th scope="col">Highest</th>
-  <th scope="col">From – to</th>
+  <th scope="col" class="plan">Recording</th>
 {/snippet}
 
 {#snippet cells(p: Row)}
@@ -36,7 +38,12 @@
     {#if p.max_elevation >= HIGH_DEG}<span class="tag">high</span>{/if}
     {p.max_elevation.toFixed(0)}° {compass(p.culmination_azimuth).padEnd(2, "\u00a0")}
   </td>
-  <td>{compass(p.rise_azimuth)} – {compass(p.set_azimuth)}</td>
+  {#each [describePlan(p.plan, nameOfPass)] as plan}
+    <td
+      class={["plan", { will: p.plan?.status === "planned", on: p.plan?.status === "receiving" }]}
+      title={plan?.sentence}>{plan?.word ?? ""}</td
+    >
+  {/each}
 {/snippet}
 
 <TrackTable
@@ -61,6 +68,23 @@
 
   td:not(.high) {
     color: var(--muted);
+  }
+
+  .plan {
+    max-width: 150px;
+    padding-right: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: system-ui, sans-serif;
+  }
+
+  td.plan.will {
+    color: var(--text);
+  }
+
+  td.plan.on {
+    color: var(--accent);
+    font-weight: 700;
   }
 
   .tag {

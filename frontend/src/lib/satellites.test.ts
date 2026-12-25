@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 import { distanceKm, HALF_WAY_KM, mapLine, project, type Position } from "./geo";
-import type { SatellitePass, SatelliteTrack } from "./protocol";
+import type { PassPlan, SatellitePass, SatelliteTrack } from "./protocol";
 import {
-  coverageOutline, dopplerHz, fixAt, formatShift, hasRisen, highlightedPass, pathAhead, remaining, skyPoint,
+  coverageOutline, describePlan, dopplerHz, fixAt, formatShift, hasRisen, highlightedPass, isWanted, pathAhead,
+  recordingBytes, remaining, skyPoint,
 } from "./satellites"; // prettier-ignore
 import fixture from "./tracks.fixture.json";
 
@@ -113,7 +114,7 @@ test("the round plot has north up, east right, and overhead in the middle", () =
 
 const pass = (id: string, rise: string, set: string): SatellitePass => ({
   id, satellite: id.split(" ")[0]!, rise, culmination: rise, set, max_elevation: 40, rise_azimuth: 0,
-  culmination_azimuth: 90, set_azimuth: 180, path: [],
+  culmination_azimuth: 90, set_azimuth: 180, path: [], plan: null,
 }); // prettier-ignore
 
 test("pointing at a satellite means its next pass, and at a pass its satellite", () => {
@@ -136,4 +137,31 @@ test("pointing at a satellite means its next pass, and at a pass its satellite",
 test("shifts have a sign", () => {
   expect(formatShift(3123)).toBe("+3.1 kHz");
   expect(formatShift(-3123)).toBe("-3.1 kHz");
+});
+
+test("the size of a recording follows from the length of the pass", () => {
+  const long = pass("meteor 1", "2026-12-24T11:00:00Z", "2026-12-24T11:14:20Z");
+  expect(recordingBytes(long, { bytes_per_s: 2.048e6, margin_s: 20 })).toBe(900 * 2.048e6); // 1.8 GB
+});
+
+test("says what will become of a pass, and why", () => {
+  const nameOf = (id: string) => (id === "iss 1" ? "ISS" : "?");
+  const say = (plan: PassPlan | null) => describePlan(plan, nameOf);
+  expect(say(null)).toBeNull();
+  expect(say({ status: "planned", requested: true })!.sentence).toContain("you asked for it");
+  expect(say({ status: "planned", requested: false })!.sentence).not.toContain("you asked");
+  const blocked: PassPlan = { status: "skipped", reason: "overlap", by: "iss 1", requested: false };
+  expect(say(blocked)).toEqual({
+    word: "skipped: ISS",
+    sentence: "It is not recorded: the radio will be receiving ISS.",
+  });
+  for (const reason of ["low", "declined", "failed", "stopped"] as const) {
+    expect(say({ status: "skipped", reason })!.sentence).toMatch(/not|stopped/);
+    expect(isWanted({ status: "skipped", reason })).toBe(false);
+  }
+  expect(isWanted(null)).toBe(false);
+  expect(isWanted(blocked)).toBe(false);
+  expect(isWanted({ ...blocked, requested: true })).toBe(true); // can be cancelled
+  expect(isWanted({ status: "receiving" })).toBe(true);
+  expect(isWanted({ status: "stopped" })).toBe(false); // can begin again
 });

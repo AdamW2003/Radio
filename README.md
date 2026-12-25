@@ -268,10 +268,11 @@ receive this, and what you may do with it, depends on where you live: see the [l
 
 ### Satellites
 
-The **Satellites** tab shows where the space station and the weather satellites Meteor-M N2-3 and N2-4 are, and when they pass over you.
+The **Satellites** tab shows where the space station and the weather satellites Meteor-M N2-3 and N2-4 are, when they pass over you, and
+records their passes.
 
-> **Calculated, not received.** Positions and times come from orbit data, not from the radio, so this works without a dongle. A pass means
-> that a satellite could be heard, not that it sends anything.
+> **Positions are calculated, not received.** They come from orbit data, so the map works without a dongle. A pass means that a satellite
+> could be heard, not that it sends anything.
 
 1. Open **Satellites** and type in your location (such as `51.5` and `-0.13`). It is stored only on this computer and never sent anywhere.
    radiokit then downloads the orbits from [CelesTrak](https://celestrak.org), about twice a day.
@@ -283,8 +284,21 @@ The **Satellites** tab shows where the space station and the weather satellites 
 On the map, dots show the path of the next orbit. The line around a satellite is the area in which it is above the horizon: dashed, or
 solid while you are inside. Directions from *You* are true, so the map tells where to point an antenna.
 
-Under **Satellites** you choose which ones to show and on which frequency. Receiving them from this tab isn't possible yet; for
-pictures from the space station, see [above](#space-station-pictures-and-passes).
+**To receive a pass:**
+
+1. Prepare the antenna. For Meteor-M (137 MHz), each leg of the dipole is about 52 cm long. Lay it flat, open it to 120°, and give it a clear
+   view of the sky. For the space station (145.8 MHz) each leg is about 49 cm.
+2. Start the radio and set the [gain](#gain): it can't be changed during the pass.
+3. Choose the pass in the list and press **Receive this pass**. radiokit waits until the satellite rises, records until it sets, and goes
+   back to what you were receiving. Next to the button is the size: about 1.8 GB for 15 minutes.
+4. During the pass, watch **Signal**. *Nothing above the noise* in the middle of a high pass means that the antenna, the frequency or the
+   satellite is silent.
+
+**To record passes by themselves,** tick **Record its passes** for a satellite and choose how high they have to get. radiokit must be
+running and the computer awake. If two satellites pass at the same time, the one further up in the list of satellites is recorded; the
+arrows change the order. radiokit never deletes recordings, so look at the free space now and then.
+
+A recording doesn't contain your location, but its times tell somebody who knows about orbits roughly where it was made.
 
 ### Scanner
 

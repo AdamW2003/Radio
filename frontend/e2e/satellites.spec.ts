@@ -143,7 +143,7 @@ test("satellites can be hidden and their frequency chosen, which is remembered",
   await locate(page);
   const frequency = page.getByLabel("Frequency of Meteor-M N2-4");
   await frequency.selectOption("137.100 MHz, Weather images, alternate");
-  await page.getByRole("checkbox", { name: "ISS" }).uncheck();
+  await page.getByRole("checkbox", { name: "ISS", exact: true }).uncheck();
   await expect(page.locator("g.satellite")).toHaveCount(2);
   await expect(rows(page).filter({ hasText: "ISS" })).toHaveCount(0);
   await expect(page.getByLabel("Frequency of ISS")).toBeDisabled();
@@ -153,7 +153,7 @@ test("satellites can be hidden and their frequency chosen, which is remembered",
   await expect(page.locator("g.satellite")).toHaveCount(2);
   await expect(frequency).toHaveValue("lrpt-137.1");
 
-  await page.getByRole("checkbox", { name: "ISS" }).check();
+  await page.getByRole("checkbox", { name: "ISS", exact: true }).check();
   await frequency.selectOption("lrpt-137.9");
   await expect(page.locator("g.satellite")).toHaveCount(3);
 });
