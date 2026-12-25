@@ -542,11 +542,12 @@ src/radiokit/
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
   packet/     1200 baud AFSK demodulator, AX.25 frames, APRS reports, encoder for simulation
-  meteors/    echoes of meteors: narrow band, detector, transmitters, simulated echoes
+  meteors/    echoes of meteors: narrow band, detector, transmitters, history, showers, clips,
+              simulated echoes
   hdlc.py     frames with flags, stuffed bits and a checksum, for AIS and packet radio
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
-  config/     pydantic models, presets.toml, satellites.toml, meteors.toml
+  config/     pydantic models, presets.toml, satellites.toml, meteors.toml, showers.toml
   cli/        `radio` (typer)
   server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), packet radio,
               aircraft, ships, scanner, meteors (echoes),
