@@ -110,6 +110,8 @@ The ``echoes`` message is about listening for meteors (not for Meteor-M satellit
     usual_shift_hz   where most trails are, or null while there were too few: how wrong the
                   receiver's frequency is
     last_hour     probable: number of probable meteors, others, and listened_s of 3600
+    clips         on, limit_mb, count and used_mb (of what was saved), folder, and problem: why none
+                  are being saved, or null
     echoes        the latest 150, the oldest first
       id, time              seconds since 1970, by this computer's clock
       length_s, peak_db (over the noise in 25 Hz), shift_hz, drift_hz_s, width_hz, decay_db_s,
@@ -118,6 +120,7 @@ The ``echoes`` message is about listening for meteors (not for Meteor-M satellit
                             satellite), "interference" or "unclear", and why
       probable              counts as a probable meteor
       detailed              ``GET /api/echoes/{id}`` has more; not for those from before a restart
+      clip                  ``GET /api/echoes/{id}/clip.wav`` has its sound
 
 One receiver can't tell where a meteor was, nor which shower it belongs to. Browsers must not imply
 that. What was measured of one echo, with a small spectrum, comes from ``GET /api/echoes/{id}``, and
@@ -293,6 +296,7 @@ from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
 from radiokit.meteors.transmitters import TransmitterKind
 from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
+from radiokit.server.echoclips import ClipSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
 from radiokit.server.scanplan import (
     BANDS,
@@ -333,6 +337,7 @@ __all__ = [
     "ScanRange",
     "SetAutoRecord",
     "SetBiasTee",
+    "SetClips",
     "SetGain",
     "SetLocation",
     "SetPpm",
@@ -573,6 +578,13 @@ class ListenForMeteors(_Request):
         return self
 
 
+class SetClips(_Request):
+    """Choose whether clips of probable meteors are saved. Stops at the limit, deletes nothing."""
+
+    cmd: Literal["clips"]
+    settings: ClipSettings
+
+
 class ClearScan(_Request):
     """Forget what the scanner has found."""
 
@@ -727,6 +739,7 @@ AnyCommand = (
     | MeteorCommand
     | PacketCommand
     | PassCommand
+    | SetClips
     | Listen
     | Ack
 )

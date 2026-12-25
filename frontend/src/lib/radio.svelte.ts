@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   SOURCE_PROBLEMS,
   type AircraftState,
+  type ClipSettings,
   type EchoRow,
   type EchoState,
   type EngineState,
@@ -460,6 +461,11 @@ class Radio {
   startEchoes(target: EchoTarget): Promise<boolean> {
     if (typeof target === "string") return this.send({ cmd: "echoes", on: true, transmitter: target });
     return this.send({ cmd: "echoes", on: true, ...target });
+  }
+
+  /** Choose whether clips of probable meteors are saved. */
+  setClips(settings: ClipSettings): Promise<boolean> {
+    return this.send({ cmd: "clips", settings });
   }
 
   /** Go back to what the radio received before. */

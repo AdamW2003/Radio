@@ -92,7 +92,8 @@ dongle's frequency is never quite right.
 ## History
 
 Everything that is heard with a dongle is kept in `~/.local/share/radiokit/meteors.sqlite3`: of each echo the time, what was measured, the
-type and its reason, and separately when radiokit was listening. There are no pictures, no sound and no location in it. **Nothing is ever deleted.** To
+type and its reason, and separately when radiokit was listening. There are no pictures, no sound and no location in it
+([clips](ui.md#meteors) are separate files, if you want them). **Nothing is ever deleted.** To
 start again, move the file away while radiokit isn't running. Simulated echoes never get into it.
 
 It takes about 0.15 to 0.25 kB per echo: with 50 echoes per hour, day and night, **60 to 110 MB per year**. A few echoes per hour need less than 10 MB.

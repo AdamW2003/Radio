@@ -304,6 +304,8 @@ Nothing about real echoes has been confirmed yet: the detector was only tried wi
   in the spectrum, and *Noise* in the status line.
 - [ ] **Play** brings steady noise, and a ping when an echo is marked.
 - [ ] **Stop listening** goes back to the station from before.
+- [ ] The sound in the details of an echo is a ping between a second of noise before it and after it. With *Save a clip of every probable meteor* on
+  in **Setup**, files appear in `recordings/echoes/`.
 - [ ] After a night with the page closed, the list has the echoes of the morning, and the last hour was listened to completely.
 - [ ] **History** shows the night. Hours in which radiokit was stopped are striped. After restarting `radio ui`, it is still there.
 - [ ] After a week, the dashed line for what is usual appears, and mornings have more echoes than evenings. If all hours are alike, most of what is

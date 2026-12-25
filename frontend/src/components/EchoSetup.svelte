@@ -4,6 +4,7 @@
   import { compass, formatDistance, formatFreqInput, parseFreq } from "../lib/format";
   import type { Transmitter, TransmitterKind, TransmitterList } from "../lib/protocol";
   import { radio, type EchoTarget } from "../lib/radio.svelte";
+  import EchoClips from "./EchoClips.svelte";
   import EchoMap from "./EchoMap.svelte";
   import LocationForm from "./LocationForm.svelte";
   import Origin from "./Origin.svelte";
@@ -150,6 +151,8 @@
         <div><button onclick={() => (editing = true)}>Change location</button></div>
       {/if}
     </section>
+
+    <EchoClips />
 
     <section aria-labelledby="own-title">
       <h2 id="own-title">Another frequency</h2>

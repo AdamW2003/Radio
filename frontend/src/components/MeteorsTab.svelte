@@ -134,6 +134,10 @@
   <p class="problem bad" role="alert">{echoes.history_problem}</p>
 {/if}
 
+{#if echoes?.clips.problem}
+  <p class="problem bad" role="alert">{echoes.clips.problem} You can raise the limit in Setup, or delete some yourself.</p>
+{/if}
+
 <div class="views" role="tablist" aria-label="Meteors view" tabindex="-1" onkeydown={onViewKey}>
   {#each VIEWS as v (v.id)}
     <button

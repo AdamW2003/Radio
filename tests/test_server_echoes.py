@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import io
 import json
+import re
 import threading
 import urllib.request
+import wave
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -21,6 +24,7 @@ from radiokit.meteors.history import history_path
 from radiokit.meteors.simulation import EchoTraffic, SimulatedEcho
 from radiokit.meteors.transmitters import Transmitter, load_transmitters
 from radiokit.server.config import Location, SourceConfig, build_source
+from radiokit.server.echoclips import ClipSettings
 from radiokit.server.echoes import ECHO_GAIN_DB, ECHO_ROW_HEADER, EchoService
 from radiokit.server.engine import Engine, EngineError, PassTarget
 from radiokit.server.orbit import Observer, Orbit, Predictor
@@ -65,10 +69,10 @@ class EchoRecorder(Recorder):
 class Bench:
     """The service without an engine. Time goes by as fast as samples are given to it."""
 
-    def __init__(self, history: Path | None = None) -> None:
+    def __init__(self, history: Path | None = None, clips: Path = Path("nowhere")) -> None:
         self.now = T0
         self.out = EchoRecorder()
-        self.service = EchoService(self.out, clock=lambda: self.now, history=history)
+        self.service = EchoService(self.out, clock=lambda: self.now, history=history, clips=clips)
         self.service.launch()
         self.epoch = 0
         self.index = 0
@@ -496,3 +500,100 @@ def test_a_mistake_in_the_own_file_is_explained(port: int) -> None:
     listed = fetch(port, "transmitters")
     assert "meteors.toml" in listed["problem"]
     assert listed["transmitters"]
+
+
+# -- clips -----------------------------------------------------------------------------------------
+@pytest.fixture
+def clips(tmp_path: Path) -> Iterator[tuple[Bench, Path]]:
+    folder = tmp_path / "echoes"
+    b = Bench(clips=folder)
+    yield b, folder
+    b.service.close()
+
+
+def test_the_latest_echoes_can_be_heard_and_nothing_is_saved(clips: tuple[Bench, Path]) -> None:
+    bench, folder = clips
+    bench.begin()
+    bench.send(12, (SimulatedEcho("short", 6.0, 0.5, 30.0, 12.0),))
+    (echo,) = bench.state["echoes"]
+    assert echo["clip"]
+    name, wav = bench.service.clip(echo["id"])  # type: ignore[misc]
+    assert re.fullmatch(r"2027-01-15T08-00-0[56]\.\d\dZ_143\.050MHz\.wav", name)
+    with wave.open(io.BytesIO(wav)) as w:
+        assert w.getnframes() / w.getframerate() == pytest.approx(2.5, abs=0.4)
+        sound = np.frombuffer(w.readframes(w.getnframes()), "<i2")
+    # In the noise, only the echo is a tone, of 1012 Hz.
+    middle = sound[w.getframerate() : round(1.4 * w.getframerate())]
+    before = sound[: middle.size]
+    tone, noise = (np.abs(np.fft.rfft(x * np.hanning(x.size))) for x in (middle, before))
+    assert np.argmax(tone) * w.getframerate() / middle.size == pytest.approx(1012, abs=6)
+    assert np.max(tone) > 3 * np.max(noise)
+    assert bench.service.clip(99) is None
+    assert not folder.exists()  # off unless the user wants it
+    assert not bench.state["clips"]["on"]
+
+
+def test_clips_of_probable_meteors_are_saved_up_to_the_limit(clips: tuple[Bench, Path]) -> None:
+    bench, folder = clips
+    bench.service.set_clips(ClipSettings(on=True, limit_mb=10))
+    bench.begin()
+    plane = SimulatedEcho("aircraft", 14.0, 12.0, 18.0, shift_hz=60, sweep_hz=320)
+    bench.send(30, (SHORT, plane))
+    state = bench.state
+    assert [e["probable"] for e in state["echoes"]] == [True, False]
+    (first,) = folder.iterdir()
+    assert first.suffix == ".wav"
+    assert state["clips"]["count"] == 1
+    assert state["clips"]["problem"] is None
+    # Now it is as good as full.
+    (folder / "2020-01-01T00-00-00.00Z_143.050MHz.wav").write_bytes(b"x" * 9_800_000)
+    bench.service.set_clips(ClipSettings(on=True, limit_mb=10))
+    bench.send(12, (SHORT,))
+    state = bench.state
+    assert len(state["echoes"]) == 3
+    assert "limit of 10 MB" in state["clips"]["problem"]
+    assert "Nothing is deleted" in state["clips"]["problem"]
+    assert len(list(folder.iterdir())) == 2
+    bench.service.set_clips(ClipSettings(on=True, limit_mb=20))
+    assert bench.state["clips"]["problem"] is None
+
+
+def test_the_choice_and_saved_clips_survive_a_restart(tmp_path: Path) -> None:
+    folder, history = tmp_path / "echoes", tmp_path / "h.sqlite3"
+    first = Bench(history, folder)
+    first.service.set_clips(ClipSettings(on=True, limit_mb=50))
+    first.begin()
+    first.send(12, (SHORT,))
+    first.service.close()
+    again = Bench(history, folder)
+    again.now = first.now
+    again.begin()
+    again.send(4)
+    state = again.state
+    assert (state["clips"]["on"], state["clips"]["limit_mb"]) == (True, 50)
+    (echo,) = state["echoes"]
+    assert (echo["detailed"], echo["clip"]) == (False, True)
+    assert again.service.clip(echo["id"])[1][:4] == b"RIFF"  # type: ignore[index]
+    for path in folder.iterdir():
+        path.unlink()
+    assert again.service.clip(echo["id"]) is None  # deleted by the user meanwhile
+    again.service.close()
+
+
+def test_simulated_clips_are_kept_apart(clips: tuple[Bench, Path]) -> None:
+    bench, folder = clips
+    bench.service.set_clips(ClipSettings(on=True))
+    bench.begin(source="simulated")
+    bench.send(12, (SHORT,))
+    assert bench.state["clips"]["count"] == 1
+    assert [p.name for p in folder.iterdir()] == ["simulated"]
+
+
+def test_choosing_clips_from_a_browser(port: int) -> None:
+    with ws(port) as conn:
+        assert request(conn, cmd="clips", settings={"on": True, "limit_mb": 100})["ok"]
+        while not until(conn, "echoes")["clips"]["on"]:
+            pass
+        assert request(conn, cmd="clips", settings={"on": False, "limit_mb": 100})["ok"]
+        assert not request(conn, cmd="clips", settings={"on": True, "limit_mb": 1})["ok"]
+    assert get(port, "/api/echoes/12345/clip.wav")[0] == 404

@@ -30,6 +30,7 @@ from radiokit.server.config import (
     preset_summary,
     rate_options,
 )
+from radiokit.server.echoclips import ClipSettings
 from radiokit.server.echoes import EchoService
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.filejob import JobError
@@ -60,6 +61,7 @@ from radiokit.server.protocol import (
     Scan,
     SetAutoRecord,
     SetBiasTee,
+    SetClips,
     SetGain,
     SetLocation,
     SetPpm,
@@ -327,6 +329,15 @@ def _add_echo_api(app: FastAPI, echoes: EchoService) -> None:
             headers=fresh | {"content-disposition": f'attachment; filename="{name}"'},
         )
 
+    @app.get("/api/echoes/{echo_id}/clip.wav")
+    async def clip(echo_id: int) -> Response:
+        found = await asyncio.to_thread(echoes.clip, echo_id)
+        if found is None:
+            return JSONResponse({"message": "Its sound is no longer kept."}, 404)
+        name, wav = found
+        as_file = {"content-disposition": f'inline; filename="{name}"'}
+        return Response(wav, media_type="audio/wav", headers=fresh | as_file)
+
     @app.get("/api/echoes/{echo_id}")
     async def details(echo_id: int) -> JSONResponse:
         found = await asyncio.to_thread(echoes.details, echo_id)
@@ -442,6 +453,16 @@ def _run_packet_command(packets: PacketService | None, cmd: PacketCommand) -> No
         raise EngineError("invalid", str(exc)) from exc
 
 
+def _set_clips(echoes: EchoService | None, settings: ClipSettings) -> None:
+    """Choose whether clips of echoes are saved (writes a file, so not on the event loop)."""
+    if echoes is None:
+        raise EngineError("invalid", "Listening for meteors is not available")
+    try:
+        echoes.set_clips(settings)
+    except OSError as exc:
+        raise EngineError("invalid", f"It could not be saved: {exc.strerror}") from exc
+
+
 def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
     """Carry out a command about passes (may write a file, so not on the event loop)."""
     if passes is None:
@@ -513,6 +534,9 @@ async def _answer(
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PacketCommand):
             work = asyncio.to_thread(_run_packet_command, engine.packets, cmd)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        elif isinstance(cmd, SetClips):
+            work = asyncio.to_thread(_set_clips, engine.echoes, cmd.settings)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PassCommand):
             work = asyncio.to_thread(_run_pass_command, passes, cmd)

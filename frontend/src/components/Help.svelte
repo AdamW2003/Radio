@@ -138,7 +138,8 @@
       <p>
         <b>What it sounds like.</b> Press <b>Play</b>. Most echoes are a short <i>ping</i>, a tone of about 1 kHz
         that fades within a second. Long trails sound like a tone that wavers for several seconds. A whistle
-        that falls quickly is the meteor itself. Aircraft make a tone that slides slowly.
+        that falls quickly is the meteor itself. Aircraft make a tone that slides slowly. The details of an echo
+        play it again.
       </p>
       <p>
         <b>The antenna.</b> <b>Setup</b> shows how long each leg of the dipole should be, and which way its broad

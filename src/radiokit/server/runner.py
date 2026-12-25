@@ -78,7 +78,7 @@ def make_server(
     sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
     aircraft, ships = AircraftService(hub), ShipService(hub)
     packets = PacketService(hub, library)
-    echoes = EchoService(hub)
+    echoes = EchoService(hub, clips=library.folder / "echoes")
     engine = Engine(
         hub,
         config=config,

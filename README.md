@@ -355,6 +355,7 @@ short echo, a *ping*. This works day and night, and through clouds.
 
 **What it can't tell:** where a meteor was, where it came from, how bright it was, or which shower it belongs to. It counts echoes and infers what each
 probably was. Click one to see why. **History** shows the echoes per hour, compares them with other days, and marks when nobody was listening.
+The details of an echo have its sound, and **Setup** can save a clip of every probable meteor.
 **Showers** is a calendar of the meteor showers, with the best hours where you are, and says whether there were more echoes than usual.
 
 **Try it without a dongle:** with `uv run radio ui --simulate`, simulated echoes of all kinds repeat every two minutes.
@@ -382,6 +383,7 @@ same way. The other keys do nothing in these tabs.
 
 | What | Where |
 |---|---|
+| Clips of meteor echoes, if you switch that on | `recordings/echoes/`. At the limit you choose, saving stops; nothing is deleted |
 | History of meteor echoes | `~/.local/share/radiokit/meteors.sqlite3`. Nothing in it is ever deleted by itself |
 | Recordings | `recordings/` in the folder where you started it, or `--recordings DIR` |
 | Pictures | `sstv/` inside the recordings folder |

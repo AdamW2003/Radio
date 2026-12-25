@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 const frequency = (page: Page) => page.getByLabel("Frequency", { exact: true });
@@ -80,6 +80,17 @@ test("listens to a transmitter, explains an echo, and gives the radio back", asy
   await expect(details.getByTestId("echo-curve")).toHaveAttribute("points", /\d/);
   await expect(details.getByTestId("echo-picture")).toBeVisible();
   await expect(details).toContainText("can't tell where this was");
+  const sound = details.getByLabel("Sound of this echo");
+  await sound.evaluate((audio: HTMLAudioElement) => {
+    audio.muted = true;
+    return audio.play();
+  });
+  expect(await sound.evaluate((audio: HTMLAudioElement) => audio.duration)).toBeGreaterThan(2);
+  const [clip] = await Promise.all([
+    page.waitForEvent("download"),
+    details.getByRole("link", { name: "Save it" }).click(),
+  ]);
+  expect(clip.suggestedFilename()).toMatch(/^\d{4}-\d\d-\d\dT[\d-]+\.\d\dZ_143\.050MHz\.wav$/);
   await page.mouse.move(5, 5);
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
@@ -194,6 +205,32 @@ test("shows the showers of a place, north or south, and none of it as received",
   await expect(shower).toContainText("never rises here");
   await button(page, "Alpha Centaurids").click();
   await expect(shower).toContainText("Best from");
+});
+
+test("saves clips only when that is switched on, and says how many", async ({ page }) => {
+  await tab(page, "Meteors").click();
+  await tab(page, "Setup").click();
+  const box = page.getByLabel("Save a clip of every probable meteor");
+  const saved = async () => parseInt((await page.getByTestId("clips").textContent())!);
+  await expect(page.getByTestId("clips")).toContainText("saved");
+  await box.setChecked(false); // (a run that was interrupted may have left it on)
+  const before = await saved();
+  await box.check();
+  await page.getByLabel("Keep at most").selectOption("100 MB");
+  await page.getByRole("radio", { name: /GRAVES/ }).check();
+  await button(page, "Start listening").click();
+  await expect(rows(page).first()).toBeVisible({ timeout: 20_000 });
+  await tab(page, "Setup").click();
+  await expect.poll(saved, { timeout: 20_000 }).toBeGreaterThan(before);
+  await page.reload();
+  await expect(box).toBeChecked();
+  await expect(page.getByLabel("Keep at most")).toHaveValue("100");
+  await box.uncheck();
+  await expect(box).not.toBeChecked();
+  await button(page, "Stop listening").click();
+  // Where playwright.config.ts has the recordings of this run.
+  const own = process.env.E2E_PORT ? `-${process.env.E2E_PORT}` : "";
+  await rm(`../out/e2e-recordings${own}/echoes`, { recursive: true });
 });
 
 test("listens to an FM station on a frequency of one's own", async ({ page }) => {

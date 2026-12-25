@@ -11,12 +11,14 @@
 
   let details = $state.raw<EchoDetails | null>(null);
   let problem = $state<string | null>(null);
+  let unplayable = $state(false);
 
   const id = $derived(echo.id);
   const kept = $derived(echo.detailed);
   $effect(() => {
     const wanted = id;
     problem = null;
+    unplayable = false;
     if (!kept) return;
     getJson<EchoDetails>(`/api/echoes/${wanted}`).then(
       (d) => wanted === id && (details = d),
@@ -38,6 +40,28 @@
   <p>
     {echo.probable ? "It counts as a probable meteor." : "It isn't counted as a meteor."}
   </p>
+
+  <h3>Sound <Origin of="received" /></h3>
+  {#if echo.clip && !unplayable}
+    {#key echo.id}
+      <!-- svelte-ignore a11y_media_has_caption -->
+      <audio
+        controls
+        preload="none"
+        src="/api/echoes/{echo.id}/clip.wav"
+        aria-label="Sound of this echo"
+        onerror={() => (unplayable = true)}
+      ></audio>
+    {/key}
+    <p>
+      From a second before it to a second after, at most 20 s. Made louder.
+      <a href="/api/echoes/{echo.id}/clip.wav" download>Save it</a>
+    </p>
+  {:else}
+    <p>
+      It is no longer kept. {echo.probable ? "Clips of probable meteors can be saved: see Setup." : ""}
+    </p>
+  {/if}
 
   <h3>Measured <Origin of="received" /></h3>
   {#if details?.id === echo.id}
@@ -94,6 +118,15 @@
 
   .reason {
     color: var(--text);
+  }
+
+  audio {
+    width: 100%;
+    height: 34px;
+  }
+
+  a {
+    color: var(--accent);
   }
 
   dl {

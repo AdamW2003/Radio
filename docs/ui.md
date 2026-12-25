@@ -333,6 +333,11 @@ The **Meteors** tab listens for echoes of a distant transmitter from the trails 
   The calendar lists active and coming showers, and for each the way of its radiant across your sky and the best hours: all calculated. *Every
   day, without any shower* shows the usual rhythm, so that the morning isn't mistaken for a shower. Without a location, there is only the calendar.
   How it is worked out and where the lists come from: [meteors.md](meteors.md#showers).
+- **Sound.** The details of an echo play it again, from a second before it to a second after, at most 20 s. An echo exactly on the transmitter's
+  frequency is a tone of 1 kHz. This is kept in memory for the latest few hundred echoes. *Save it* downloads one.
+- **Clips.** In *Setup*, *Save a clip of every probable meteor* is off until you switch it on. Clips go to `recordings/echoes/` as WAV files of
+  about 0.1 MB, named by time (UTC) and frequency only. At the limit, or when the disk is almost full, saving stops and the page says so:
+  **nothing is deleted**. After you have made room or raised the limit, it goes on. Clips of simulated echoes go to `simulated/` in that folder.
 - **A known satellite** (space station, Meteor-M) is named as the cause if an echo moved in frequency as calculated from its orbit. This is only
   shown and never stored.
 - With the simulated radio, the history is invented, kept in memory only, and marked *Simulated*.

@@ -7,7 +7,7 @@ import { parseEchoRow, parseEchoRows, type Echo, type EchoRow, type EchoState, t
 
 const echo = (id: number, probable: boolean): Echo => ({
   id, time: 1000 + id, length_s: 0.3, peak_db: 20, shift_hz: 5, drift_hz_s: null, width_hz: null,
-  decay_db_s: null, sweep_hz: null, sweep_s: 0, type: probable ? "short" : "unclear", reason: "", probable, detailed: true,
+  decay_db_s: null, sweep_hz: null, sweep_s: 0, type: probable ? "short" : "unclear", reason: "", probable, detailed: true, clip: true,
 }); // prettier-ignore
 
 const transmitter = (id: string, score: number | null, region = "Europe"): Transmitter => ({
@@ -22,7 +22,8 @@ const transmitter = (id: string, score: number | null, region = "Europe"): Trans
 const state = (changes: Partial<EchoState>): EchoState => ({
   type: "echoes", status: "live", problem: null, history_problem: null, transmitter: null, source: "rtlsdr", ready: true,
   noise_db: -90, overloaded: false, following: 0, usual_shift_hz: null,
-  last_hour: { probable: 0, others: 0, listened_s: 3600 }, echoes: [], ...changes,
+  last_hour: { probable: 0, others: 0, listened_s: 3600 },
+  clips: { on: false, limit_mb: 500, count: 0, used_mb: 0, folder: "", problem: null }, echoes: [], ...changes,
 }); // prettier-ignore
 
 /** A row as the server packs it. */

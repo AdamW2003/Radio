@@ -542,6 +542,8 @@ export interface Echo {
   probable: boolean;
   /** Its spectrum and curve are still there. */
   detailed: boolean;
+  /** Its sound is still there, or was saved. */
+  clip: boolean;
 }
 
 export interface EchoDetails extends Echo {
@@ -563,6 +565,12 @@ export interface EchoDetails extends Echo {
   } | null;
 }
 
+export interface ClipSettings {
+  on: boolean;
+  /** Nothing more is saved beyond this. Nothing is deleted, either. */
+  limit_mb: number;
+}
+
 /** About listening for meteors. (`MeteorState` is about Meteor-M satellites.) */
 export interface EchoState {
   type: "echoes";
@@ -581,6 +589,15 @@ export interface EchoState {
   following: number;
   usual_shift_hz: number | null;
   last_hour: { probable: number; others: number; listened_s: number };
+  /** Clips of probable meteors. */
+  clips: ClipSettings & {
+    /** How many were saved, and their size. */
+    count: number;
+    used_mb: number;
+    folder: string;
+    /** Why none are being saved, although that is on. */
+    problem: string | null;
+  };
   /** The latest, the oldest first. */
   echoes: Echo[];
 }
@@ -934,6 +951,7 @@ export type Request =
   | { cmd: "echoes"; on: true; transmitter: string }
   | { cmd: "echoes"; on: true; freq: number; kind: TransmitterKind }
   | { cmd: "echoes"; on: false }
+  | { cmd: "clips"; settings: ClipSettings }
   | { cmd: "listen"; settings: ReceiverSettings }
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }

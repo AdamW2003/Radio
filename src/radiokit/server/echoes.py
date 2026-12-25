@@ -31,6 +31,7 @@ from typing import Any, Literal, Protocol
 
 from radiokit.meteors.channel import LISTEN_RATE, listening_center
 from radiokit.meteors.classify import Judge
+from radiokit.meteors.clips import TONE_HZ, ClipFolder, Tape, as_wav
 from radiokit.meteors.clock import StreamClock
 from radiokit.meteors.detector import ROW_DB, ROW_FLOOR_DB, ROW_S, Row
 from radiokit.meteors.echo import Echo
@@ -41,6 +42,7 @@ from radiokit.meteors.showers import CREDITS, Outlook, daily_rhythm, outlook, sk
 from radiokit.meteors.simulation import simulated_past
 from radiokit.meteors.transmitters import Transmitter, load_transmitters, user_transmitters_path
 from radiokit.server.config import Location, SourceKind
+from radiokit.server.echoclips import ClipSettings, EchoClips
 from radiokit.server.orbit import Observer, Orbit
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.reflections import satellite_behind
@@ -61,8 +63,6 @@ log = logging.getLogger(__name__)
 #: Gain while listening, unless the user has chosen one: VHF has strong neighbors. Never automatic,
 #: because that would turn the gain down when an echo comes.
 ECHO_GAIN_DB = 40.0
-#: An echo exactly on the transmitter's frequency is heard as this tone.
-TONE_HZ = 1000.0
 
 #: Blocks waiting (~4 s) before some are skipped; a skipped block is a gap.
 _QUEUE = 128
@@ -213,6 +213,8 @@ class _Run:
     source: SourceKind
     epoch: int
     listener: Listener
+    #: What was heard lately.
+    tape: Tape
     clock: StreamClock = field(default_factory=StreamClock)
     #: Index of the next sample.
     expected: int = 0
@@ -233,6 +235,7 @@ class EchoService:
         orbits: Orbits of known satellites by name. Likewise.
         clock: Seconds since 1970 (a hook for tests).
         history: The file for what is received.
+        clips: The folder for clips, if the user wants them.
     """
 
     def __init__(
@@ -242,12 +245,14 @@ class EchoService:
         orbits: Callable[[], Mapping[str, Orbit]] = dict,
         clock: Callable[[], float] = time.time,
         history: Path | None = None,
+        clips: Path = Path("recordings/echoes"),
     ) -> None:
         self.location = location
         self.orbits = orbits
         self._publish = publish
         self._clock = clock
         self._histories = _Histories(history or history_path())
+        self._clips = EchoClips(clips)
         self._lock = threading.Lock()  # guards everything up to the next comment
         self._target: Transmitter | None = None
         self._status: Listening = "stopped"
@@ -346,6 +351,15 @@ class EchoService:
             self._worker.call(self._end_run)
         self._dirty.set()
 
+    def set_clips(self, settings: ClipSettings) -> None:
+        """Choose whether clips of probable meteors are saved, and how much.
+
+        Raises:
+            OSError: The choice could not be stored.
+        """
+        self._clips.configure(settings)
+        self._dirty.set()
+
     def report(self, problem: str) -> None:
         """Listening has ended by itself, and why."""
         with self._lock:
@@ -381,9 +395,15 @@ class EchoService:
             self._send_row(run, rows.popleft())
 
     def _start_run(self, target: Transmitter, block: IqBlock) -> _Run:
-        listener = Listener(LISTEN_RATE, target.freq - block.center_freq, target.kind)
+        tape = Tape(target.kind)
+        listener = Listener(
+            LISTEN_RATE,
+            target.freq - block.center_freq,
+            target.kind,
+            on_narrow=lambda narrow: tape.add(narrow, listener.detector.position_s),
+        )
         source = self._next_source
-        run = _Run(target, source, block.epoch, listener)
+        run = _Run(target, source, block.epoch, listener, tape)
         self._run = run
         if self._judge is None or self._judge[0] != target:
             self._judge = (target, Judge(target.freq, target.kind))
@@ -397,6 +417,7 @@ class EchoService:
 
     def _recall(self, target: Transmitter, source: SourceKind) -> None:
         """Begin the list with what the history has."""
+        self._clips.forget()
         now = self._clock()
         heard: list[Heard] = []
         listened: list[tuple[float, float]] = []
@@ -440,6 +461,8 @@ class EchoService:
             except sqlite3.Error as exc:
                 self._histories.fail(exc)
                 number = next(self._ids)
+            sound = as_wav(run.tape.cut(echo.start_s, echo.end_s))
+            self._clips.keep(number, run.source, when, run.target.freq, sound, entry.probable)
             with self._lock:
                 self._heard.append(Heard(number, entry, run.target.freq, echo, satellite))
                 self._recent.append((when, entry.probable))
@@ -582,8 +605,25 @@ class EchoService:
                     # In steps, so that nothing is sent only because time goes by.
                     "listened_s": 10 * round(listened / 10),
                 },
-                "echoes": [h.summary() for h in list(self._heard)[-_SHOWN:]],
+                "clips": self._clips.state(self._source or "rtlsdr"),
+                "echoes": [
+                    h.summary() | {"clip": self._clips.has(*self._where(h))}
+                    for h in list(self._heard)[-_SHOWN:]
+                ],
             }
+
+    def _where(self, h: Heard) -> tuple[int, SourceKind, float, float]:
+        return h.id, self._source or "rtlsdr", h.entry.time, h.freq
+
+    def clip(self, echo_id: int) -> tuple[str, bytes] | None:
+        """The sound of an echo in the list as a WAV file, and its name, while there is one."""
+        with self._lock:
+            heard = next((h for h in self._heard if h.id == echo_id), None)
+            if heard is None:
+                return None
+            where = self._where(heard)
+        wav = self._clips.get(*where)
+        return (ClipFolder.name(heard.entry.time, heard.freq), wav) if wav else None
 
     def details(self, echo_id: int) -> dict[str, Any] | None:
         """Everything that was measured of one echo, while it is kept."""
