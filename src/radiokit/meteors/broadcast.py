@@ -89,7 +89,8 @@ class BroadcastDetector:
         size = _BATCH * _STEP
         while self._pending.size >= size:
             piece, self._pending = self._pending[:size], self._pending[size:]
-            power = np.mean(np.abs(piece.reshape(_BATCH, _STEP)) ** 2, axis=1, dtype=np.float64)
+            strength = np.abs(piece.reshape(_BATCH, _STEP)) ** 2
+            power = np.asarray(np.mean(strength, axis=1, dtype=np.float64))
             self._show(piece)
             found += self._analyze(power)
         return found

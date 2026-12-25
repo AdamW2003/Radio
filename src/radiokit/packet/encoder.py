@@ -105,4 +105,4 @@ def modulate(
     """The FM transmission of a frame, around 0 Hz and with amplitude 1."""
     sound = audio(data, sample_rate, **options)  # type: ignore[arg-type]
     phase = 2 * np.pi * deviation_hz * np.cumsum(sound) / sample_rate
-    return np.exp(1j * phase).astype(np.complex64)
+    return np.asarray(np.exp(1j * phase), dtype=np.complex64)
