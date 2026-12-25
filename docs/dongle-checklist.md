@@ -298,6 +298,15 @@ Nothing about real echoes has been confirmed yet: the detector was only tried wi
 - [ ] **Types (person):** most echoes are short trails. For some that are called *aircraft or satellite*, a flight tracking site shows an aircraft
   between you and the transmitter.
 
+**The page.** Close `radio meteors` first: only one program can use the dongle.
+
+- [ ] Start `uv run radio ui`, open **Meteors**, choose the transmitter in **Setup** and press **Start listening**. After a few seconds, noise appears
+  in the spectrum, and *Noise* in the status line.
+- [ ] **Play** brings steady noise, and a ping when an echo is marked.
+- [ ] **Stop listening** goes back to the station from before.
+- [ ] After a night with the page closed, the list has the echoes of the morning, and the last hour was listened to completely.
+- [ ] A satellite pass recorded meanwhile pauses listening, which then goes on.
+
 If there are none: is the transmitter on the air? (GRAVES is sometimes off for a day or two.) Is the frequency right? Look at it with
 `uv run radio spectrum -f 143.05M -r 256k --live` while an echo should come. Is there a strong, steady line, or a noise level that falls when a device
 in the house is switched off? Then move the antenna. Too strong a neighbor? Lower the gain. Keep the recording: it can tell.

@@ -22,6 +22,7 @@ from starlette.types import Scope
 
 from radiokit import __version__
 from radiokit.config.presets import load_presets
+from radiokit.meteors.transmitters import Transmitter, load_transmitters
 from radiokit.server.config import (
     FFT_SIZES,
     MAX_ROWS_PER_S,
@@ -29,6 +30,7 @@ from radiokit.server.config import (
     preset_summary,
     rate_options,
 )
+from radiokit.server.echoes import EchoService
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.filejob import JobError
 from radiokit.server.hub import ClientChannel, Hub
@@ -48,6 +50,7 @@ from radiokit.server.protocol import (
     DecodeRecording,
     EngineCommand,
     Listen,
+    ListenForMeteors,
     ListenTo,
     MeteorCommand,
     PacketCommand,
@@ -137,6 +140,19 @@ def _hello() -> str:
     )
 
 
+def _transmitter(cmd: ListenForMeteors) -> Transmitter:
+    """What to listen to for echoes."""
+    if cmd.freq is not None:
+        name = f"{cmd.freq / 1e6:.3f} MHz"
+        return Transmitter(id="own", name=name, freq=cmd.freq, kind=cmd.kind)
+    try:
+        return load_transmitters()[cmd.transmitter or ""]
+    except KeyError:
+        raise EngineError("invalid", "There is no such transmitter.") from None
+    except ValueError as exc:
+        raise EngineError("invalid", str(exc)) from exc
+
+
 def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
     match cmd:
         case Start():
@@ -167,6 +183,8 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
             if cmd.on:
                 return engine.start_scanning(cmd.scan_band, cmd.threshold_db)
             return engine.stop_scanning()
+        case ListenForMeteors():
+            return engine.start_echoes(_transmitter(cmd)) if cmd.on else engine.stop_echoes()
         case ListenTo():
             return engine.listen_to(cmd.settings)
 
@@ -264,6 +282,28 @@ def _add_sstv_api(app: FastAPI, sstv: SstvService) -> None:
         finally:
             sstv.deleted(picture_id)
         return Response(status_code=204)
+
+
+def _add_echo_api(app: FastAPI, echoes: EchoService) -> None:
+    """Echoes of meteors: transmitters, details, and the latest spectrum."""
+    fresh = {"cache-control": "no-store"}
+
+    @app.get("/api/echoes/transmitters")
+    async def transmitters() -> JSONResponse:
+        """Contains distances and directions from the stored location: only for this browser."""
+        return JSONResponse(await asyncio.to_thread(echoes.transmitters), headers=fresh)
+
+    @app.get("/api/echoes/spectrum")
+    async def spectrum() -> Response:
+        rows = await asyncio.to_thread(echoes.rows)
+        return Response(rows, media_type="application/octet-stream", headers=fresh)
+
+    @app.get("/api/echoes/{echo_id}")
+    async def details(echo_id: int) -> JSONResponse:
+        found = await asyncio.to_thread(echoes.details, echo_id)
+        if found is None:
+            return JSONResponse({"message": "This echo is no longer kept."}, 404)
+        return JSONResponse(found, headers=fresh)
 
 
 def _add_meteor_api(app: FastAPI, meteor: MeteorService, static_dir: Path) -> None:
@@ -542,6 +582,8 @@ def create_app(
     _add_recordings_api(app, engine, meteor)
     if engine.sstv is not None:
         _add_sstv_api(app, engine.sstv)
+    if engine.echoes is not None:
+        _add_echo_api(app, engine.echoes)
     if meteor is not None:
         _add_meteor_api(app, meteor, static_dir)
 

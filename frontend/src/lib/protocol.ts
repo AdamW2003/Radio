@@ -4,9 +4,11 @@ export const PROTOCOL_VERSION = 1;
 const FRAME_ROW = 1;
 const FRAME_AUDIO = 2;
 const FRAME_SSTV = 3;
+const FRAME_ECHO_ROW = 4;
 const ROW_HEADER_BYTES = 48;
 const AUDIO_HEADER_BYTES = 16;
 const SSTV_HEADER_BYTES = 16;
+const ECHO_HEADER_BYTES = 32;
 
 export type SourceKind = "simulated" | "rtlsdr" | "recording";
 
@@ -466,6 +468,119 @@ export interface ScanState {
 }
 
 /** A picture in the gallery, from GET /api/sstv. */
+/** How a transmitter sends: a steady carrier, or an FM broadcast. */
+export type TransmitterKind = "carrier" | "fm";
+
+/** A distant transmitter whose echoes from meteors can be heard. */
+export interface Transmitter {
+  id: string;
+  name: string;
+  freq: number;
+  kind: TransmitterKind;
+  latitude: number | null;
+  longitude: number | null;
+  region: string;
+  /** Azimuths between which it radiates, clockwise; null = all. */
+  beam: [number, number] | null;
+  coverage: string;
+  notes: string;
+  on_air: boolean;
+  source: string;
+  checked: string | null;
+  /** From the user's own file. */
+  own: boolean;
+  /** Length of each leg of a dipole, calculated. */
+  leg_m: number;
+  /** How well it suits the stored location, calculated; null without a location. */
+  prospect: Prospect | null;
+}
+
+export interface Prospect {
+  score: number;
+  sentence: string;
+  distance_km: number | null;
+  bearing_deg: number | null;
+  /** Where the broad side of the antenna should face; null = it doesn't matter. */
+  face_deg: number | null;
+  /** Above which part of the Earth echoes can come from. */
+  area: {
+    center: [number, number];
+    outline: [number, number][];
+    size_km2: number;
+  } | null;
+}
+
+export interface TransmitterList {
+  /** The user's own file, and what is wrong with it. */
+  file: string;
+  problem: string | null;
+  /** The most suitable first, if a location is stored. */
+  transmitters: Transmitter[];
+}
+
+export type EchoType = "short" | "long" | "head" | "moving" | "interference" | "unclear";
+
+export interface Echo {
+  id: number;
+  /** Seconds since 1970. */
+  time: number;
+  length_s: number;
+  /** Over the noise in 25 Hz. */
+  peak_db: number;
+  /** From the transmitter's frequency. */
+  shift_hz: number | null;
+  drift_hz_s: number | null;
+  width_hz: number | null;
+  decay_db_s: number | null;
+  /** How far a head echo rushed at the beginning, and for how long. */
+  sweep_hz: number | null;
+  sweep_s: number;
+  /** Inferred, like what follows. */
+  type: EchoType;
+  reason: string;
+  /** Counts as a probable meteor. */
+  probable: boolean;
+}
+
+export interface EchoDetails extends Echo {
+  freq: number;
+  /** Strength from `start_s` after its beginning, in steps. */
+  curve: { start_s: number; step_s: number; db: number[] };
+  /** Seconds after its beginning, and the shift then. */
+  path: [number, number][];
+  picture: {
+    /** Base64: a row per time, each with `width` frequencies. */
+    data: string;
+    width: number;
+    low_hz: number;
+    high_hz: number;
+    start_s: number;
+    step_s: number;
+    floor_db: number;
+    db_per_step: number;
+  } | null;
+}
+
+/** About listening for meteors. (`MeteorState` is about Meteor-M satellites.) */
+export interface EchoState {
+  type: "echoes";
+  status: "live" | "paused" | "stopped";
+  /** Why listening ended by itself. */
+  problem: string | null;
+  transmitter: Pick<Transmitter, "id" | "name" | "freq" | "kind"> | null;
+  source: SourceKind | null;
+  /** The noise is known, and echoes are found. */
+  ready: boolean;
+  noise_db: number | null;
+  overloaded: boolean;
+  /** How many echoes are going on. */
+  following: number;
+  usual_shift_hz: number | null;
+  last_hour: { probable: number; others: number; listened_s: number };
+  /** The latest, the oldest first. */
+  echoes: Echo[];
+}
+
 export interface Picture {
   id: string;
   time: string;
@@ -728,6 +843,7 @@ export type ServerMessage =
   | AircraftState
   | ShipState
   | ScanState
+  | EchoState
   | Stats
   | Meter
   | Reply;
@@ -748,6 +864,9 @@ export type Request =
   | { cmd: "scan"; on: true; band: string | ScanRange; threshold_db: number }
   | { cmd: "scan"; on: false }
   | { cmd: "scan_clear" }
+  | { cmd: "echoes"; on: true; transmitter: string }
+  | { cmd: "echoes"; on: true; freq: number; kind: TransmitterKind }
+  | { cmd: "echoes"; on: false }
   | { cmd: "listen"; settings: ReceiverSettings }
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
@@ -854,4 +973,46 @@ export function parsePictureLines(buffer: ArrayBuffer): PictureLines | null {
     count,
     rgb: new Uint8Array(buffer, SSTV_HEADER_BYTES, bytes),
   };
+}
+
+/** Strengths around the transmitter's frequency in a quarter of a second. */
+export interface EchoRow {
+  seq: number;
+  /** When it ended, seconds since 1970. */
+  time: number;
+  /** Distance of the first and last value from the transmitter's frequency, Hz. */
+  halfWidth: number;
+  /** Of a value of 0; the noise is at 0 dB. */
+  floorDb: number;
+  dbPerStep: number;
+  bins: Uint8Array;
+}
+
+/** Decode a binary frame if it holds a row of the spectrum of echoes, from `offset` on. */
+export function parseEchoRow(buffer: ArrayBuffer, offset = 0): EchoRow | null {
+  if (buffer.byteLength < offset + ECHO_HEADER_BYTES) return null;
+  const v = new DataView(buffer, offset);
+  const width = v.getUint16(2, true);
+  if (v.getUint8(0) !== FRAME_ECHO_ROW || v.getUint8(1) !== PROTOCOL_VERSION) return null;
+  if (v.byteLength < ECHO_HEADER_BYTES + width) return null;
+  return {
+    seq: v.getUint32(4, true),
+    time: v.getFloat64(8, true),
+    halfWidth: v.getFloat32(16, true),
+    floorDb: v.getFloat32(20, true),
+    dbPerStep: v.getFloat32(24, true),
+    bins: new Uint8Array(buffer, offset + ECHO_HEADER_BYTES, width),
+  };
+}
+
+/** The same for many rows, one after the other. */
+export function parseEchoRows(buffer: ArrayBuffer): EchoRow[] {
+  const rows: EchoRow[] = [];
+  let offset = 0;
+  for (;;) {
+    const row = parseEchoRow(buffer, offset);
+    if (!row) return rows;
+    rows.push(row);
+    offset += ECHO_HEADER_BYTES + row.bins.length;
+  }
 }

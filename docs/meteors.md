@@ -93,5 +93,6 @@ Known limits:
 
 - GRAVES sweeps its beam, so one long trail can be counted several times, as it comes and goes every few seconds.
 - An aircraft whose path hardly changes in length looks like a long trail.
+- Only satellites whose orbit radiokit knows (the space station and Meteor-M N2-3 and N2-4) can be named as the cause of an echo.
 - Two trails on the same frequency at the same time are one.
 - While the computer sleeps, nothing is received. Switch off its automatic sleep to listen for longer.

@@ -32,7 +32,8 @@ _ROW_QUEUE = 32
 _ROW_BATCH = 4
 #: Unsent answers after which a client's commands are no longer read.
 _MAX_REPLIES = 64
-#: Pieces of an SSTV picture waiting per client (over a minute's worth), and sent at once.
+#: Pieces of an SSTV picture, or rows of the spectrum of echoes, waiting per client (over a minute's
+#: worth), and sent at once.
 _PICTURE_QUEUE = 256
 _PICTURE_BATCH = 16
 #: Audio waiting per client, in seconds; older audio is discarded.
@@ -101,7 +102,7 @@ class ClientChannel:
             self._wake()
 
     def put_picture(self, frame: bytes) -> None:
-        """Queue some lines of an SSTV picture."""
+        """Queue some lines of an SSTV picture, or a row of the spectrum of echoes."""
         with self._lock:
             self._picture.append(frame)
             self._wake()
@@ -227,10 +228,19 @@ class Hub:
     def on_scan(self, state: dict[str, Any]) -> None:
         self._announce("scan", state)
 
+    def on_echoes(self, state: dict[str, Any]) -> None:
+        self._announce("echoes", state)
+
+    def on_echo_row(self, frame: bytes) -> None:
+        self._show(frame)
+
     def on_sstv(self, state: dict[str, Any]) -> None:
         self._announce("sstv", state)
 
     def on_sstv_lines(self, frame: bytes) -> None:
+        self._show(frame)
+
+    def _show(self, frame: bytes) -> None:
         with self._lock:
             for c in self._clients:
                 c.put_picture(frame)

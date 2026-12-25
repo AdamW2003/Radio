@@ -5,8 +5,8 @@ gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``
 ``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``packets`` (likewise, at most
 twice a second), ``satellites`` (on every change,
 and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and
-``ships`` (at most once a second, when they have changed) and ``scan`` (at most twice a second,
-likewise).
+``ships`` and ``echoes`` (at most once a second, when they have changed) and ``scan`` (at most twice
+a second, likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -93,6 +93,34 @@ The ``scan`` message is likewise everything the scanner knows::
       active            heard in the latest look, and the radio is scanning
       always_on         heard in at least 95% of 20 looks or more
     dropped       there were more than 200; those heard least were left out
+
+The ``echoes`` message is about listening for meteors (not for Meteor-M satellites, which is
+``meteor``)::
+
+    status        "live"; "paused": a satellite pass has the radio; "stopped"
+    problem       why listening ended by itself, or null
+    transmitter   the one listened to, or the last one, or null: id, name, freq, kind ("carrier" or
+                  "fm")
+    source        "rtlsdr" or "simulated": where the echoes were received
+    ready         the noise is known, and echoes are found
+    noise_db      noise per Hz relative to full scale, or null
+    overloaded    the receiver was overloaded in the last 10 s
+    following     how many echoes are going on
+    usual_shift_hz   where most trails are, or null while there were too few: how wrong the
+                  receiver's frequency is
+    last_hour     probable: number of probable meteors, others, and listened_s of 3600
+    echoes        the latest 150, the oldest first
+      id, time              seconds since 1970, by this computer's clock
+      length_s, peak_db (over the noise in 25 Hz), shift_hz, drift_hz_s, width_hz, decay_db_s,
+      sweep_hz, sweep_s     received; null if it couldn't be measured
+      type, reason          inferred: "short" or "long" trail, "head" echo, "moving" (aircraft or
+                            satellite), "interference" or "unclear", and why
+      probable              counts as a probable meteor
+
+One receiver can't tell where a meteor was, nor which shower it belongs to. Browsers must not imply
+that. What was measured of one echo, with a small spectrum, comes from ``GET /api/echoes/{id}``, and
+the transmitters, ranked for the stored location by calculation, from
+``GET /api/echoes/transmitters``.
 
 ``meter`` has ``snr_db`` during a satellite pass: how far the signal is above the noise.
 
@@ -220,6 +248,22 @@ SSTV picture lines (type 3): a 16-byte header followed by ``count * width`` RGB 
     12      4 B   reserved, zero
     16      u8[]  R, G, B, ...
 
+Row of the spectrum of echoes (type 4), about four times a second: a 32-byte header followed by
+``width`` bytes::
+
+    0       u8    frame type = 4
+    1       u8    protocol version = 1
+    2       u16   width
+    4       u32   sequence number (mod 2**32)
+    8       f64   when it ended, seconds since 1970
+    16      f32   distance of the first and last byte from the transmitter's frequency, Hz
+    20      f32   dB value of byte 0; 0 dB is the noise at that frequency
+    24      f32   dB per step
+    28      4 B   reserved, zero
+    32      u8[]  greatest strength per frequency since the row before, ascending frequency
+
+The last ten minutes of them, one after the other, come from ``GET /api/echoes/spectrum``.
+
 A browser that connects in the middle of a picture gets what came before from
 ``GET /api/sstv/live``.
 
@@ -240,6 +284,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
+from radiokit.meteors.transmitters import TransmitterKind
 from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
 from radiokit.server.scanplan import (
@@ -270,6 +315,7 @@ __all__ = [
     "DecodeRecording",
     "EngineCommand",
     "Listen",
+    "ListenForMeteors",
     "ListenTo",
     "MeteorCommand",
     "PassCommand",
@@ -500,6 +546,26 @@ class Scan(_Request):
         return BANDS[b]
 
 
+class ListenForMeteors(_Request):
+    """Start listening for meteors, which retunes the radio, or stop and go back.
+
+    To echoes of one of the transmitters of ``GET /api/echoes/transmitters``, or of whatever
+    transmits on ``freq``.
+    """
+
+    cmd: Literal["echoes"]
+    on: bool
+    transmitter: str | None = Field(default=None, max_length=40)
+    freq: float | None = Field(default=None, ge=TUNER_FREQ_RANGE[0], le=TUNER_FREQ_RANGE[1])
+    kind: TransmitterKind = "carrier"
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.on and (self.transmitter is None) == (self.freq is None):
+            raise ValueError("choose a transmitter or a frequency")
+        return self
+
+
 class ClearScan(_Request):
     """Forget what the scanner has found."""
 
@@ -587,6 +653,7 @@ EngineCommand = (
     | Playback
     | Track
     | Scan
+    | ListenForMeteors
     | ListenTo
 )
 

@@ -91,15 +91,15 @@ def built_in_transmitters() -> dict[str, Transmitter]:
     return _parse(tomllib.loads(text), "built-in meteors.toml", own=False)
 
 
-def load_transmitters() -> dict[str, Transmitter]:
-    """All transmitters by id: the built-in ones, and those of the user.
+def load_transmitters(own: bool = True) -> dict[str, Transmitter]:
+    """All transmitters by id: the built-in ones, and with ``own`` those of the user.
 
     Raises:
         ValueError: If the user's file can't be read. The message says why.
     """
     transmitters = dict(built_in_transmitters())
     path = user_transmitters_path()
-    if path.is_file():
+    if own and path.is_file():
         try:
             data = tomllib.loads(path.read_text("utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:

@@ -39,7 +39,7 @@ from radiokit.server.config import (
     read_settings,
 )
 from radiokit.server.engine import PASS_BYTES_PER_S, Engine, EngineError, PassTarget
-from radiokit.server.orbit import Observer, OrbitStore, Pass, Predictor, coverage_km
+from radiokit.server.orbit import Observer, Orbit, OrbitStore, Pass, Predictor, coverage_km
 from radiokit.server.packets import PacketService
 from radiokit.server.passplan import Wish, choose
 from radiokit.server.recordings import PassInfo
@@ -216,6 +216,11 @@ class PassService:
     def settings(self) -> PassSettings:
         """Settings in force."""
         return self._settings
+
+    def orbits(self) -> dict[str, Orbit]:
+        """The orbits that are known, by the satellite's name."""
+        found = {s.name: self._orbits[key].orbit for key, s in self._satellites.items()}
+        return {name: orbit for name, orbit in found.items() if orbit is not None}
 
     def set_location(self, location: Location | None) -> None:
         """Set or forget where the antenna is.

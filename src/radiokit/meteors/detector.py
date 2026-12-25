@@ -31,7 +31,7 @@ from scipy import ndimage, signal
 
 from radiokit.dsp.types import ComplexArray, Float64Array
 from radiokit.meteors.channel import NARROW_RATE
-from radiokit.meteors.echo import Echo
+from radiokit.meteors.echo import PICTURE_DB, PICTURE_FLOOR_DB, Echo
 from radiokit.meteors.measure import Path, Sweep, db, find_sweep, measure, refine
 
 __all__ = [
@@ -100,8 +100,8 @@ _DISTURBED = 2.0
 ROW_S = _BATCH * HOP_S
 #: ...and has one byte per frequency: so many dB per step above this level. 0 dB is the noise.
 ROW_BINS = 2 * _HALF_BINS + 1
-ROW_DB = 0.2
-ROW_FLOOR_DB = -5.0
+ROW_DB = PICTURE_DB
+ROW_FLOOR_DB = PICTURE_FLOOR_DB
 #: Rows that are kept if nobody takes them.
 _MOST_ROWS = 256
 
@@ -478,7 +478,7 @@ class EchoDetector:
         until = (trail.end_s if lasts else origin + sweep.end_s + 0.03) - begin / NARROW_RATE
         within = (sweep.begin_s - shift_s - 0.02, until)
         peak = max(t.peak for t, _ in pieces) * noise * _BIN_HZ * 1.5
-        whole = measure(x, begin / NARROW_RATE, path, noise, peak, within)
+        whole = measure(x, begin / NARROW_RATE, path, noise, peak, within, fast=True)
         merged = replace(
             whole,
             shift_hz=trail.shift_hz if not lasts else _mean_after(path, sweep, shift_s),

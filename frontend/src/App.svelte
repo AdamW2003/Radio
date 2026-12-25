@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import AircraftTab from "./components/AircraftTab.svelte";
   import Gallery from "./components/Gallery.svelte";
+  import MeteorsTab from "./components/MeteorsTab.svelte";
   import MeteorGallery from "./components/MeteorGallery.svelte";
   import Help from "./components/Help.svelte";
   import Notices from "./components/Notices.svelte";
@@ -16,7 +17,7 @@
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
-  import { channelHighlight, highlight, satelliteHighlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
+  import { channelHighlight, echoHighlight, highlight, satelliteHighlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
   import { radio, type Tab } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
@@ -87,6 +88,7 @@
       ships: map(ships, shipHighlight),
       satellites: map(satellites, satelliteHighlight),
       scanner,
+      meteors: { Escape: () => echoHighlight.clear() },
     };
     const keys: Record<string, () => void> = { ...common, ...byTab[radio.prefs.tab] };
     const action = keys[e.key];
@@ -157,6 +159,16 @@
   >
     {#if radio.prefs.tab === "scanner"}<ScannerTab />{/if}
   </div>
+
+  <div
+    class="meteors"
+    role="tabpanel"
+    id="view-meteors"
+    aria-labelledby="tab-meteors"
+    hidden={radio.prefs.tab !== "meteors"}
+  >
+    {#if radio.prefs.tab === "meteors"}<MeteorsTab />{/if}
+  </div>
 </div>
 <Help bind:this={help} />
 <Recordings
@@ -179,6 +191,7 @@
   .ships,
   .satellites,
   .scanner,
+  .meteors,
   .column {
     display: flex;
     flex: 1;
@@ -190,6 +203,7 @@
   .ships,
   .satellites,
   .scanner,
+  .meteors,
   .column {
     flex-direction: column;
   }

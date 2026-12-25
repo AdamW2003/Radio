@@ -10,7 +10,13 @@ from scipy import signal
 
 from radiokit.dsp.types import ComplexArray, Float64Array
 from radiokit.meteors.channel import NARROW_RATE
-from radiokit.meteors.echo import REFERENCE_HZ, Echo
+from radiokit.meteors.echo import (
+    PICTURE_DB,
+    PICTURE_FLOOR_DB,
+    REFERENCE_HZ,
+    Echo,
+    Picture,
+)
 
 __all__ = ["Path", "Sweep", "db", "find_sweep", "measure", "refine", "thin"]
 
@@ -29,6 +35,10 @@ _SHORT_LIMIT = 12.0
 _SWEEP_HZ = 250.0
 #: ...within at least this time and at most that time.
 _SWEEP_S = (0.012, 0.8)
+
+#: Most times and frequencies in a picture.
+_PICTURE_ROWS = 90
+_PICTURE_WIDTH = 64
 
 
 def db(ratio: float) -> float:
@@ -148,6 +158,7 @@ def measure(
     noise: float,
     peak: float,
     within: tuple[float, float],
+    fast: bool = False,
 ) -> Echo:
     """Measure an echo.
 
@@ -158,6 +169,7 @@ def measure(
         noise: Power per Hz.
         peak: Its approximate greatest strength, as a power.
         within: Between which seconds of ``x`` it is.
+        fast: Its frequency rushes, so the picture needs short spectra.
     """
     t = np.arange(x.size) / NARROW_RATE
     y = x * np.exp(-2j * np.pi * np.cumsum(np.interp(t, path.times, path.shifts)) / NARROW_RATE)
@@ -201,6 +213,41 @@ def measure(
         curve=curve,
         curve_start_s=curve_from - start,
         curve_step_s=curve_step,
+        picture=_picture(x, start, stop, [f for _, f in points], noise, 256 if fast else _NFFT),
+    )
+
+
+def _picture(
+    x: ComplexArray, start: float, stop: float, shifts: list[float], noise: float, size: int
+) -> Picture:
+    """A small spectrum from a little before until a little after the echo."""
+    begin = max(0, round((start - 0.4) * NARROW_RATE) - size // 2)
+    last = min(x.size - size, round((stop + 0.4) * NARROW_RATE) - size // 2)
+    hop = max(size // 8, math.ceil((last - begin) / _PICTURE_ROWS))
+    at = begin + hop * np.arange(max(1, (last - begin) // hop + 1))
+    # Each row shows the strongest of a few spectra, so that nothing short is missed.
+    parts = min(8, max(1, hop // (size // 4)))
+    window = signal.get_window("hann", size)
+    scale = 1 / (NARROW_RATE * float(np.sum(window**2)) * noise)
+    middle, reach = (min(shifts) + max(shifts)) / 2, max(200.0, np.ptp(shifts) / 2 + 150)
+    freqs = (np.arange(size) - size // 2) * NARROW_RATE / size
+    chosen = np.flatnonzero(np.abs(freqs - middle) <= reach)
+    group = math.ceil(chosen.size / _PICTURE_WIDTH)
+    chosen = chosen[: chosen.size // group * group]
+    level = np.zeros((at.size, chosen.size // group))
+    for part in range(parts):
+        starts = np.minimum(at + part * hop // parts, x.size - size).clip(0)
+        spectra = np.fft.fft(x[starts[:, None] + np.arange(size)] * window, axis=1)
+        power = np.abs(np.fft.fftshift(spectra, axes=1)[:, chosen]) ** 2 * scale
+        np.maximum(level, power.reshape(at.size, -1, group).max(axis=2), out=level)
+    steps = (10 * np.log10(np.maximum(level, 1e-3)) - PICTURE_FLOOR_DB) / PICTURE_DB
+    return Picture(
+        data=np.clip(np.rint(steps), 0, 255).astype(np.uint8).tobytes(),
+        width=level.shape[1],
+        low_hz=float(freqs[chosen[0]]),
+        high_hz=float(freqs[chosen[-1]]),
+        start_s=round((float(at[0]) + size / 2) / NARROW_RATE - start, 4),
+        step_s=hop / NARROW_RATE,
     )
 
 

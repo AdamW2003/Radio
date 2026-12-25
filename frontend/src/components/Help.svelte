@@ -37,6 +37,11 @@
     ["Esc", "Let go of it"],
     ["Space, M, R, ?", "As in the Receiver tab"],
   ];
+  const METEOR_KEYS: [string, string][] = [
+    ["Click", "Select an echo, in the spectrum or the list; again to let go"],
+    ["Esc", "Let go of it"],
+    ["Space, M, R, ?", "As in the Receiver tab"],
+  ];
 </script>
 
 {#snippet list(keys: [string, string][])}
@@ -122,6 +127,40 @@
         in use.
       </p>
     </div>
+    <div>
+      <h3>Meteors tab</h3>
+      {@render list(METEOR_KEYS)}
+      <p>
+        When a meteor burns up about 100 km high, its trail reflects radio waves for a moment. A distant
+        transmitter, which the horizon hides, is then heard as a short echo. <b>Start listening</b> retunes the
+        radio, and goes on when you leave the page.
+      </p>
+      <p>
+        <b>What it sounds like.</b> Press <b>Play</b>. Most echoes are a short <i>ping</i>, a tone of about 1 kHz
+        that fades within a second. Long trails sound like a tone that wavers for several seconds. A whistle
+        that falls quickly is the meteor itself. Aircraft make a tone that slides slowly.
+      </p>
+      <p>
+        <b>The antenna.</b> <b>Setup</b> shows how long each leg of the dipole should be, and which way its broad
+        side should face. Lay it level, outdoors or at a window, with a free view, and far from computers,
+        chargers and LED lamps. This is calculated, so try other positions, too.
+      </p>
+      <p><b>No echoes?</b></p>
+      <ul>
+        <li>In the evening there are few. Most come in the hours before dawn, all year.</li>
+        <li>The transmitter may be off, or too near or far. Try the next one in the list.</li>
+        <li>
+          Steady lines or a high noise level come from electronics nearby. Move the antenna, and switch
+          things off one by one.
+        </li>
+        <li>The gain may be too low, or so high that the receiver is overloaded. Try 30 to 45 dB.</li>
+        <li>The computer went to sleep. Switch off automatic sleep.</li>
+      </ul>
+      <p>
+        <b>What it can't tell:</b> where a meteor was, how bright it was, or which shower it belongs to. It only
+        counts echoes and says what each probably was.
+      </p>
+    </div>
   </div>
   <form method="dialog"><button>Close</button></form>
 </dialog>
@@ -147,6 +186,12 @@
 
   p {
     margin: 10px 0 0;
+    color: var(--muted);
+  }
+
+  ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
     color: var(--muted);
   }
 

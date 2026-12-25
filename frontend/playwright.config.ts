@@ -45,7 +45,8 @@ export default defineConfig({
     launchOptions: { args: ["--enable-unsafe-swiftshader"] }, // WebGL without a GPU
   },
   webServer: {
-    command: `uv run radio ui --simulate --no-open --port ${port} --recordings ${recordings}`,
+    // (Any dongle that is plugged in stays hidden.)
+    command: `uv run python scripts/radio_without_dongle.py ui --simulate --no-open --port ${port} --recordings ${recordings}`,
     cwd: "..",
     env: {
       XDG_CONFIG_HOME: `${home}/config`,
