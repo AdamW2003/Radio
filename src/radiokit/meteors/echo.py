@@ -1,0 +1,42 @@
+"""What is known about one echo."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+__all__ = ["Echo"]
+
+
+@dataclass(frozen=True)
+class Echo:
+    """An echo as it was received. Nothing here is a guess about what caused it.
+
+    Attributes:
+        start_s: When it began, in seconds of the stream.
+        length_s: How long it could be followed.
+        peak_db: Greatest strength over the noise in 25 Hz.
+        shift_hz: Its mean distance from the carrier's nominal frequency.
+        drift_hz_s: How fast that changed, or ``None`` if it was too short to tell.
+        width_hz: Bandwidth at half its strength.
+        decay_db_s: How fast it faded after its peak, or ``None`` if it didn't fade evenly.
+        path: Seconds since the start and the shift then, for up to 60 moments.
+        curve: Strength over the noise in dB, every :attr:`curve_step_s` from :attr:`curve_start_s`.
+        curve_start_s: Relative to :attr:`start_s`; negative.
+        curve_step_s: Seconds from one value to the next.
+    """
+
+    start_s: float
+    length_s: float
+    peak_db: float
+    shift_hz: float
+    drift_hz_s: float | None = None
+    width_hz: float = 0.0
+    decay_db_s: float | None = None
+    path: tuple[tuple[float, float], ...] = field(default=(), repr=False)
+    curve: tuple[float, ...] = field(default=(), repr=False)
+    curve_start_s: float = 0.0
+    curve_step_s: float = 0.0
+
+    @property
+    def end_s(self) -> float:
+        return self.start_s + self.length_s

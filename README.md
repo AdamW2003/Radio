@@ -407,6 +407,8 @@ More detail and how it works inside: [docs/ui.md](docs/ui.md).
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
 | `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb`, `packet` (AX.25 and APRS at 1200 baud; also reads WAV) or `ais` (`--nmea` prints AIVDM sentences for other programs) |
 | `radio decoders` | List decoders and their options |
+| `radio meteors --list` | List transmitters whose echoes meteors cause |
+| `radio meteors -T ID \| -f 143.05M [-t 1h] [--save band] [--json]` | Listen for meteors: print short echoes of a distant transmitter. `--save` keeps the narrow band around it (230 MB per hour); `--file REC` looks for echoes in a recording |
 | `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft and ship maps, scanner and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
@@ -516,10 +518,11 @@ src/radiokit/
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
   packet/     1200 baud AFSK demodulator, AX.25 frames, APRS reports, encoder for simulation
+  meteors/    echoes of meteors: narrow band, detector, transmitters, simulated echoes
   hdlc.py     frames with flags, stuffed bits and a checksum, for AIS and packet radio
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
-  config/     pydantic models, presets.toml, satellites.toml
+  config/     pydantic models, presets.toml, satellites.toml, meteors.toml
   cli/        `radio` (typer)
   server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), packet radio,
               aircraft, ships, scanner,

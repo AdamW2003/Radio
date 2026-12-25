@@ -1,9 +1,10 @@
 """``radio``: command-line interface.
 
-Commands that take live input (``record``, ``listen``, ``spectrum``, ``scan``, ``decode``)
-accept ``--simulate`` to use a virtual radio instead of a dongle.
+Commands that take live input (``record``, ``listen``, ``spectrum``, ``scan``, ``decode`` and
+``meteors``) accept ``--simulate`` to use a virtual radio instead of a dongle.
 """
 
+import contextlib
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -25,10 +26,11 @@ from radiokit.cli.common import (
     radio_settings,
     setup_logging,
 )
-from radiokit.units import format_duration, format_freq
+from radiokit.units import format_duration, format_freq, parse_freq
 
 if TYPE_CHECKING:
     from radiokit.decoders import Decoder, Detection
+    from radiokit.meteors.transmitters import Transmitter
 
 app = typer.Typer(
     name="radio",
@@ -844,6 +846,127 @@ def decode(
             f"{len(sink.detections)} detection(s) in "
             f"{format_duration(res.samples / source.sample_rate)} of signal"
         )
+
+
+# --- meteors ---------------------------------------------------------------------------------
+#: As for ships: VHF has strong neighbors. A fixed gain, because an automatic one would hide echoes.
+_METEOR_GAIN = "40"
+
+
+def _choose_transmitter(transmitter: str | None, freq: str | None) -> "Transmitter":
+    """What to listen to: an entry of the file, or just a frequency."""
+    from radiokit.meteors.transmitters import Transmitter, load_transmitters
+
+    if (transmitter is None) == (freq is None):
+        fail("choose a transmitter with --transmitter ID (see --list), or give its --freq")
+    if freq is not None:
+        try:
+            return Transmitter(id="own", name=format_freq(parse_freq(freq)), freq=freq)
+        except ValueError as exc:
+            fail(f"invalid frequency: {exc}")
+    try:
+        known = load_transmitters()
+    except ValueError as exc:
+        fail(str(exc))
+    if transmitter not in known:
+        fail(f"unknown transmitter {transmitter!r}; available: {', '.join(known)}")
+    return known[transmitter]
+
+
+def _list_transmitters() -> None:
+    from radiokit.meteors.transmitters import load_transmitters
+
+    try:
+        known = load_transmitters()
+    except ValueError as exc:
+        fail(str(exc))
+    table = Table(title="Transmitters that meteors reflect")
+    table.add_column("ID", style="bold", no_wrap=True)
+    for col in ("Name", "Frequency", "Region"):
+        table.add_column(col, no_wrap=True)
+    table.add_column("Received in", overflow="fold")
+    for t in known.values():
+        name = t.name if t.on_air else f"{t.name} (reported off the air)"
+        table.add_row(t.id, name, format_freq(t.freq), t.region, t.coverage)
+    console.print(table)
+
+
+@app.command()
+def meteors(
+    transmitter: Annotated[
+        str | None, typer.Option("--transmitter", "-T", help="Transmitter to listen to.")
+    ] = None,
+    list_them: Annotated[bool, typer.Option("--list", help="List the transmitters.")] = False,
+    freq: Annotated[
+        str | None, typer.Option("--freq", "-f", help="Or just a carrier's frequency.")
+    ] = None,
+    duration: Annotated[
+        str | None, typer.Option("--duration", "-t", help="e.g. 1h (default: until Ctrl+C).")
+    ] = None,
+    save: Annotated[
+        Path | None,
+        typer.Option("--save", help="Save the narrow band around the carrier (230 MB per hour)."),
+    ] = None,
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Look for echoes in a recording instead.")
+    ] = None,
+    gain: GainOpt = _METEOR_GAIN,
+    ppm: PpmOpt = None,
+    device: DeviceOpt = None,
+    json_out: Annotated[bool, typer.Option("--json", help="One JSON object per line.")] = False,
+    simulate: SimOpt = False,
+) -> None:
+    """Listen for meteors: short echoes of a distant transmitter."""
+    from radiokit.cli.meteors import EchoPrinter, NarrowSaver
+    from radiokit.meteors.channel import LISTEN_RATE, listening_center
+    from radiokit.pipeline import run_pipeline
+    from radiokit.sources.base import SampleSource
+    from radiokit.sources.file import FileSource
+
+    if list_them:
+        _list_transmitters()
+        return
+    chosen = _choose_transmitter(transmitter, freq)
+    seconds = duration_opt(duration)
+    source: SampleSource
+    if file is not None:
+        if save is not None:
+            fail("--save is for listening, not for a recording")
+        try:
+            source = FileSource(file)
+        except (FileNotFoundError, ValueError) as exc:
+            fail(str(exc))
+    else:
+        settings = radio_settings(
+            None, freq=str(listening_center(chosen.freq)), rate=str(LISTEN_RATE), gain=gain,
+            ppm=ppm, device=device,
+        )  # fmt: skip
+        source = live_source(settings, simulate, realtime=True)
+    try:
+        printer = EchoPrinter(source, chosen, console, json_out=json_out)
+    except ValueError as exc:
+        fail(f"can't look for echoes in this: {exc}")
+    if file is None:
+        open_source_or_fail(source)
+    saver = NarrowSaver(save, chosen, source.info()) if save is not None else None
+    printer.on_narrow = saver
+    if not json_out:
+        where = f"[bold]{chosen.name}[/] on {format_freq(chosen.freq)}"
+        console.print(f"Listening for echoes of {where}  (Ctrl+C to stop)")
+        console.print("The first seconds are used to measure the noise.")
+    try:
+        with contextlib.ExitStack() as stack:
+            if saver is not None:
+                stack.enter_context(saver)
+            result = run_pipeline(source, [printer], duration_s=seconds, block_size=16_384)
+    except FileExistsError as exc:
+        fail(f"{exc}")
+    finally:
+        source.close()
+    if not json_out:
+        printer.print_summary(result)
+        if saver is not None:
+            console.print(f"Saved the narrow band to {saver.path}")
 
 
 @app.command()

@@ -1,0 +1,138 @@
+"""Simulated echoes with known times, for tests and ``--simulate``."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Literal
+
+import numpy as np
+
+from radiokit.dsp.types import Float64Array
+from radiokit.sources.synthetic import Emitter
+
+__all__ = ["EchoTraffic", "SimulatedEcho", "amplitude_for", "echo_traffic"]
+
+EchoShape = Literal["short", "long", "head", "aircraft", "satellite", "carrier", "lightning"]
+
+#: Power of the simulated radio's noise in 1 Hz, relative to full scale, at 256 kS/s.
+_NOISE_DB_HZ = -42.0 - 10 * math.log10(256e3)
+_RISE_S = 0.01
+
+
+def amplitude_for(strength_db: float, noise_db_hz: float = _NOISE_DB_HZ) -> float:
+    """Amplitude of a signal this far above the noise in 25 Hz."""
+    return float(10 ** ((strength_db + noise_db_hz) / 20) * math.sqrt(25.0))
+
+
+@dataclass(frozen=True)
+class SimulatedEcho:
+    """One echo.
+
+    Attributes:
+        shape: How its strength and frequency change.
+        start_s: When it begins.
+        length_s: How long it lasts, down to a hundredth of its greatest strength for trails.
+        strength_db: Greatest strength over the noise in 25 Hz.
+        shift_hz: Distance from the carrier: of a trail always, of a head echo at its end, of an
+            aircraft or satellite in the middle.
+        sweep_hz: How far the frequency moves meanwhile (head echoes, aircraft, satellites).
+    """
+
+    shape: EchoShape
+    start_s: float
+    length_s: float
+    strength_db: float
+    shift_hz: float = 0.0
+    sweep_hz: float = 0.0
+
+    def envelope(self, t: Float64Array) -> Float64Array:
+        """Amplitude between 0 and 1 at ``t`` seconds after the start."""
+        inside = (t >= 0) & (t < self.length_s)
+        rise = np.clip(t / min(_RISE_S, self.length_s / 4), 0, 1)
+        if self.shape == "short":  # a trail that spreads: fades evenly from the start
+            level = np.exp(-math.log(10) * t / self.length_s)
+        elif self.shape == "long":  # stays strong while it flickers, and then fades
+            fading = 0.75 + 0.25 * np.cos(2 * np.pi * 1.7 * t)
+            level = fading * np.exp(-math.log(10) * np.clip(t / self.length_s - 0.5, 0, 1) * 2)
+            rise = np.clip(t / min(0.15, self.length_s / 4), 0, 1)
+        elif self.shape in ("aircraft", "satellite"):
+            level = np.sin(np.pi * np.clip(t / self.length_s, 0, 1)) ** 0.5
+        else:
+            level = np.ones_like(t)
+        return np.asarray(np.where(inside, level * rise, 0.0))
+
+    def cycles(self, t: Float64Array) -> Float64Array:
+        """Phase in turns at ``t`` seconds after the start."""
+        if self.shape == "head":
+            return np.asarray(
+                (self.shift_hz - self.sweep_hz) * t + self.sweep_hz / self.length_s * t**2 / 2
+            )
+        if self.shape in ("aircraft", "satellite"):
+            # Falls slowly, quickly at the closest point, and slowly again.
+            middle = t - self.length_s / 2
+            pace = self.length_s / (4 if self.shape == "satellite" else 1.5)
+            curve = pace * np.sqrt(1 + (middle / pace) ** 2)
+            return np.asarray(self.shift_hz * t - self.sweep_hz / 2 * curve)
+        return np.asarray(self.shift_hz * t)
+
+    def signal(self, t: Float64Array) -> np.ndarray:
+        """Its complex signal at these times, before the strength is applied."""
+        since = t - self.start_s
+        if self.shape == "lightning":  # a burst of short pulses: all frequencies at once
+            inside = (since >= 0) & (since < self.length_s)
+            return np.asarray(inside & ((since * 97.0) % 1.0 < 0.004), dtype=np.complex128) * 60
+        return np.asarray(self.envelope(since) * np.exp(2j * np.pi * self.cycles(since)))
+
+
+@dataclass
+class EchoTraffic(Emitter):
+    """Echoes of a transmitter at ``freq``, repeated every ``period_s`` seconds."""
+
+    freq: float
+    echoes: Sequence[SimulatedEcho]
+    period_s: float = math.inf
+    noise_db_hz: float = _NOISE_DB_HZ
+    power_dbfs: float = 0.0
+    bandwidth: float = 16e3
+    _amplitudes: list[float] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._amplitudes = [amplitude_for(e.strength_db, self.noise_db_hz) for e in self.echoes]
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        out = np.zeros(t.size, dtype=np.complex128)
+        if not t.size:
+            return out
+        rounds = [0]
+        if math.isfinite(self.period_s):
+            rounds = list(range(int(t[0] // self.period_s), int(t[-1] // self.period_s) + 1))
+        for n in rounds:
+            now = t - n * self.period_s if n else t
+            for echo, amplitude in zip(self.echoes, self._amplitudes, strict=True):
+                if echo.start_s <= now[-1] and echo.start_s + echo.length_s >= now[0]:
+                    out += amplitude * echo.signal(now)
+        return out
+
+
+#: Two minutes with one of everything.
+_TRAFFIC = (
+    SimulatedEcho("short", 6.0, 0.4, 24, shift_hz=-12),
+    SimulatedEcho("short", 11.0, 0.15, 23, shift_hz=20),
+    SimulatedEcho("long", 15.0, 4.0, 32, shift_hz=15),
+    SimulatedEcho("head", 26.0, 0.35, 36, shift_hz=10, sweep_hz=-1500),
+    SimulatedEcho("short", 26.35, 0.9, 30, shift_hz=10),
+    SimulatedEcho("short", 33.0, 0.6, 21, shift_hz=-25),
+    SimulatedEcho("aircraft", 40.0, 30.0, 18, shift_hz=60, sweep_hz=320),
+    SimulatedEcho("short", 52.0, 0.5, 26, shift_hz=-150),
+    SimulatedEcho("satellite", 78.0, 9.0, 20, shift_hz=300, sweep_hz=3000),
+    SimulatedEcho("lightning", 94.0, 0.3, 30),
+    SimulatedEcho("long", 99.0, 8.0, 27, shift_hz=-8),
+    SimulatedEcho("short", 113.0, 0.25, 23, shift_hz=5),
+)
+
+
+def echo_traffic(freq: float) -> EchoTraffic:
+    """The echoes that the simulated radio receives of a transmitter at ``freq``."""
+    return EchoTraffic(freq, _TRAFFIC, period_s=120.0)

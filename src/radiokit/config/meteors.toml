@@ -1,0 +1,88 @@
+# Transmitters whose signal meteors reflect, for `radio meteors` and the Meteors tab of `radio ui`.
+#
+# To add your own, write entries like these to ~/.config/radiokit/meteors.toml (an entry with the
+# same id replaces the one here).
+#
+# Checked on 2026-12-25 against the pages named in "source". These things change without notice.
+# Whoever edits this file: check, and update "checked" and "source".
+#
+# kind       "carrier": a steady unmodulated signal. "fm": an FM broadcast station.
+# region     For choosing without a location. Where the transmitter is.
+# beam       If it doesn't radiate in all directions: the azimuths between which it does, clockwise,
+#            in degrees.
+# coverage   Where its echoes are usually received.
+# on_air     false: reported as switched off when this was checked.
+
+[graves]
+name = "GRAVES"
+freq = 143.050e6
+kind = "carrier"
+latitude = 47.348
+longitude = 5.515
+region = "Europe"
+beam = [90, 270]
+coverage = "Much of western and central Europe. Heard from places north of it, too."
+notes = "French space radar near Dijon. Very strong. It sweeps its beam, so a long echo comes and goes every few seconds. Now and then it is off for a day or two."
+source = "https://pe1itr.com/pdf/The%20143.050MHz%20Graves%20Radar%20a%20VHF%20Beacon.pdf (beam, frequency); https://en.wikipedia.org/wiki/Graves_(system) (position)"
+checked = 2026-12-25
+
+[brams]
+name = "BRAMS Dourbes"
+freq = 49.970e6
+kind = "carrier"
+latitude = 50.0972
+longitude = 4.5847
+region = "Europe"
+coverage = "Belgium and its neighbors, up to several hundred kilometers away."
+notes = "Beacon of the Royal Belgian Institute for Space Aeronomy, built for meteors. It radiates upward with about 120 W."
+source = "https://brams.aeronomie.be/brams-network/dourbes-beacon"
+checked = 2026-12-25
+
+[gb3mba]
+name = "UK Meteor Beacon GB3MBA"
+freq = 50.408e6
+kind = "carrier"
+latitude = 53.1142
+longitude = -1.2222
+region = "Europe"
+coverage = "Great Britain, Ireland and the nearest parts of the continent."
+notes = "Amateur radio beacon built for meteors. It radiates upward with about 80 W and sends its call sign every 10 minutes."
+source = "https://ukmeteorbeacon.org/Tx"
+checked = 2026-12-25
+
+[ja2sda]
+name = "JA2SDA"
+freq = 53.100e6
+kind = "carrier"
+latitude = 34.83
+longitude = 137.28
+region = "East Asia"
+coverage = "Japan."
+notes = "Amateur radio beacon for meteors in Toyokawa, 50 W."
+source = "https://hro-ogaki.org/hro/HTML/hro_info.html"
+checked = 2026-12-25
+
+[jj1rlq]
+name = "JJ1RLQ"
+freq = 52.905e6
+kind = "carrier"
+latitude = 35.77
+longitude = 139.47
+region = "East Asia"
+coverage = "Japan."
+notes = "Amateur radio beacon for meteors in Higashimurayama, 50 W."
+source = "https://hro-ogaki.org/hro/HTML/hro_info.html"
+checked = 2026-12-25
+
+[jh9yya]
+name = "JH9YYA"
+freq = 53.755e6
+kind = "carrier"
+latitude = 36.1098
+longitude = 136.2767
+region = "East Asia"
+on_air = false
+coverage = "Japan."
+notes = "Amateur radio beacon for meteors at Fukui Prefectural University, 50 W. Reported silent since August 2024."
+source = "http://www.meteoradio.net/JH9YYA_main.html (position); https://jpn.iprmo.org/about-hro/step/hro2a1_j.html (off the air)"
+checked = 2026-12-25
