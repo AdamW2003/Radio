@@ -129,7 +129,7 @@ def _dot(a: Floats, b: Floats) -> Floats:
 
 
 def _unit(a: Floats) -> Floats:
-    return a / np.linalg.norm(a, axis=-1, keepdims=True)
+    return np.asarray(a / np.linalg.norm(a, axis=-1, keepdims=True))
 
 
 def _turn(a: Floats, axis: Floats, degrees: float) -> Floats:
@@ -245,7 +245,7 @@ class Swath:
         """Of a pixel, to the left of straight down, radians."""
         g = self.geometry
         off = (np.asarray(x, float) - (WIDTH / 2 - 1)) / WIDTH * g.scan
-        return np.radians(off + g.roll + _COMMON_ROLL)
+        return np.asarray(np.radians(off + g.roll + _COMMON_ROLL))
 
     def ground(self, x: Any, line: Any) -> tuple[Floats, Floats]:
         """Latitude and longitude of points of the image. NaN if they are past the horizon."""
@@ -364,7 +364,7 @@ def _edges(image: NDArray[Any]) -> Floats:
     from scipy import ndimage
 
     gray = image.astype(np.float32)
-    empty = ~image.any(axis=1)
+    empty = np.asarray(~image.any(axis=1))
     missing = np.zeros(image.shape, bool)
     missing[empty] = True
     if empty.any() and not empty.all():  # no edges where lines are missing

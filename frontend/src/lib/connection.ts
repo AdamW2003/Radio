@@ -1,6 +1,8 @@
 import {
+  parseEchoRow,
   parsePictureLines,
   parseRow,
+  type EchoRow,
   type PictureLines,
   type Reply,
   type Request,
@@ -24,6 +26,7 @@ export class RequestError extends Error {
 interface Handlers {
   row(row: Row): void;
   picture(lines: PictureLines): void;
+  echoRow(row: EchoRow): void;
   message(message: Exclude<ServerMessage, Reply>): void;
   status(status: LinkStatus): void;
 }
@@ -71,6 +74,8 @@ export class Connection {
     if (!row) {
       const lines = parsePictureLines(data);
       if (lines) this.on.picture(lines);
+      const echoes = lines ? null : parseEchoRow(data);
+      if (echoes) this.on.echoRow(echoes);
       return;
     }
     this.on.row(row);

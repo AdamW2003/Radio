@@ -4,9 +4,11 @@ export const PROTOCOL_VERSION = 1;
 const FRAME_ROW = 1;
 const FRAME_AUDIO = 2;
 const FRAME_SSTV = 3;
+const FRAME_ECHO_ROW = 4;
 const ROW_HEADER_BYTES = 48;
 const AUDIO_HEADER_BYTES = 16;
 const SSTV_HEADER_BYTES = 16;
+const ECHO_HEADER_BYTES = 32;
 
 export type SourceKind = "simulated" | "rtlsdr" | "recording";
 
@@ -466,6 +468,203 @@ export interface ScanState {
 }
 
 /** A picture in the gallery, from GET /api/sstv. */
+/** How a transmitter sends: a steady carrier, or an FM broadcast. */
+export type TransmitterKind = "carrier" | "fm";
+
+/** A distant transmitter whose echoes from meteors can be heard. */
+export interface Transmitter {
+  id: string;
+  name: string;
+  freq: number;
+  kind: TransmitterKind;
+  latitude: number | null;
+  longitude: number | null;
+  region: string;
+  /** Azimuths between which it radiates, clockwise; null = all. */
+  beam: [number, number] | null;
+  coverage: string;
+  notes: string;
+  on_air: boolean;
+  source: string;
+  checked: string | null;
+  /** From the user's own file. */
+  own: boolean;
+  /** Length of each leg of a dipole, calculated. */
+  leg_m: number;
+  /** How well it suits the stored location, calculated; null without a location. */
+  prospect: Prospect | null;
+}
+
+export interface Prospect {
+  score: number;
+  sentence: string;
+  distance_km: number | null;
+  bearing_deg: number | null;
+  /** Where the broad side of the antenna should face; null = it doesn't matter. */
+  face_deg: number | null;
+  /** Above which part of the Earth echoes can come from. */
+  area: {
+    center: [number, number];
+    outline: [number, number][];
+    size_km2: number;
+  } | null;
+}
+
+export interface TransmitterList {
+  /** The user's own file, and what is wrong with it. */
+  file: string;
+  problem: string | null;
+  /** The most suitable first, if a location is stored. */
+  transmitters: Transmitter[];
+}
+
+export type EchoType = "short" | "long" | "head" | "moving" | "interference" | "unclear";
+
+export interface Echo {
+  id: number;
+  /** Seconds since 1970. */
+  time: number;
+  length_s: number;
+  /** Over the noise in 25 Hz. */
+  peak_db: number;
+  /** From the transmitter's frequency. */
+  shift_hz: number | null;
+  drift_hz_s: number | null;
+  width_hz: number | null;
+  decay_db_s: number | null;
+  /** How far a head echo rushed at the beginning, and for how long. */
+  sweep_hz: number | null;
+  sweep_s: number;
+  /** Inferred, like what follows. */
+  type: EchoType;
+  reason: string;
+  /** Counts as a probable meteor. */
+  probable: boolean;
+  /** Its spectrum and curve are still there. */
+  detailed: boolean;
+  /** Its sound is still there, or was saved. */
+  clip: boolean;
+}
+
+export interface EchoDetails extends Echo {
+  freq: number;
+  /** Strength from `start_s` after its beginning, in steps. */
+  curve: { start_s: number; step_s: number; db: number[] };
+  /** Seconds after its beginning, and the shift then. */
+  path: [number, number][];
+  picture: {
+    /** Base64: a row per time, each with `width` frequencies. */
+    data: string;
+    width: number;
+    low_hz: number;
+    high_hz: number;
+    start_s: number;
+    step_s: number;
+    floor_db: number;
+    db_per_step: number;
+  } | null;
+}
+
+export interface ClipSettings {
+  on: boolean;
+  /** Nothing more is saved beyond this. Nothing is deleted, either. */
+  limit_mb: number;
+}
+
+/** About listening for meteors. (`MeteorState` is about Meteor-M satellites.) */
+export interface EchoState {
+  type: "echoes";
+  status: "live" | "paused" | "stopped";
+  /** Why listening ended by itself. */
+  problem: string | null;
+  /** Why echoes aren't being saved. */
+  history_problem: string | null;
+  transmitter: Pick<Transmitter, "id" | "name" | "freq" | "kind"> | null;
+  source: SourceKind | null;
+  /** The noise is known, and echoes are found. */
+  ready: boolean;
+  noise_db: number | null;
+  overloaded: boolean;
+  /** How many echoes are going on. */
+  following: number;
+  usual_shift_hz: number | null;
+  last_hour: { probable: number; others: number; listened_s: number };
+  /** Clips of probable meteors. */
+  clips: ClipSettings & {
+    /** How many were saved, and their size. */
+    count: number;
+    used_mb: number;
+    folder: string;
+    /** Why none are being saved, although that is on. */
+    problem: string | null;
+  };
+  /** The latest, the oldest first. */
+  echoes: Echo[];
+}
+
+/** The radiant of a shower in the sky of the stored location during 24 hours. Calculated. */
+export interface RadiantSky {
+  /** Seconds since 1970, azimuth and elevation, every ten minutes. */
+  path: [number, number, number][];
+  highest: number;
+  lowest: number;
+  /** Between which times it is highest; null if it stays low or never rises. */
+  best: [number, number] | null;
+}
+
+/** A meteor shower, from published lists. Times are seconds since 1970. */
+export interface Shower {
+  code: string;
+  name: string;
+  /** Right ascension and declination at the peak. */
+  radiant: [number, number];
+  speed_km_s: number;
+  /** Meteors per hour that one would see under a perfect sky at the usual peak. */
+  zhr: number | null;
+  /** Usually nothing, rarely much. */
+  variable: boolean;
+  /** Its radiant is close to the Sun. */
+  daytime: boolean;
+  active: boolean;
+  begin: number;
+  peak: number;
+  end: number;
+  /** Of the next 24 hours if it is active, otherwise around its peak. Null without a location. */
+  sky: RadiantSky | null;
+}
+
+/** From `GET /api/echoes/showers`: the active showers, then the others by when they begin. */
+export interface ShowerCalendar {
+  now: number;
+  credits: { text: string; url: string }[];
+  located: boolean;
+  showers: Shower[];
+  /** Height of the point that the Earth flies toward: time and degrees, every half hour. */
+  rhythm: [number, number][] | null;
+}
+
+/** What was heard in the last days, from `GET /api/echoes/history`. */
+export interface EchoHistory {
+  source: SourceKind;
+  /** Seconds since 1970, like all times. */
+  now: number;
+  piece_s: number;
+  days: number;
+  /** Transmitters that were listened to, the latest first. */
+  channels: {
+    freq: number;
+    kind: TransmitterKind;
+    transmitter: string;
+    first: number;
+    last: number;
+    listened_s: number;
+  }[];
+  /** The one that `pieces` is about. */
+  freq: number | null;
+  /** Start, seconds listened, probable meteors, others. When nobody listened is left out. */
+  pieces: [number, number, number, number][];
+}
+
 export interface Picture {
   id: string;
   time: string;
@@ -728,6 +927,7 @@ export type ServerMessage =
   | AircraftState
   | ShipState
   | ScanState
+  | EchoState
   | Stats
   | Meter
   | Reply;
@@ -748,6 +948,10 @@ export type Request =
   | { cmd: "scan"; on: true; band: string | ScanRange; threshold_db: number }
   | { cmd: "scan"; on: false }
   | { cmd: "scan_clear" }
+  | { cmd: "echoes"; on: true; transmitter: string }
+  | { cmd: "echoes"; on: true; freq: number; kind: TransmitterKind }
+  | { cmd: "echoes"; on: false }
+  | { cmd: "clips"; settings: ClipSettings }
   | { cmd: "listen"; settings: ReceiverSettings }
   | { cmd: "sstv"; settings: SstvSettings }
   | { cmd: "sstv_file"; recording: string }
@@ -854,4 +1058,46 @@ export function parsePictureLines(buffer: ArrayBuffer): PictureLines | null {
     count,
     rgb: new Uint8Array(buffer, SSTV_HEADER_BYTES, bytes),
   };
+}
+
+/** Strengths around the transmitter's frequency in a quarter of a second. */
+export interface EchoRow {
+  seq: number;
+  /** When it ended, seconds since 1970. */
+  time: number;
+  /** Distance of the first and last value from the transmitter's frequency, Hz. */
+  halfWidth: number;
+  /** Of a value of 0; the noise is at 0 dB. */
+  floorDb: number;
+  dbPerStep: number;
+  bins: Uint8Array;
+}
+
+/** Decode a binary frame if it holds a row of the spectrum of echoes, from `offset` on. */
+export function parseEchoRow(buffer: ArrayBuffer, offset = 0): EchoRow | null {
+  if (buffer.byteLength < offset + ECHO_HEADER_BYTES) return null;
+  const v = new DataView(buffer, offset);
+  const width = v.getUint16(2, true);
+  if (v.getUint8(0) !== FRAME_ECHO_ROW || v.getUint8(1) !== PROTOCOL_VERSION) return null;
+  if (v.byteLength < ECHO_HEADER_BYTES + width) return null;
+  return {
+    seq: v.getUint32(4, true),
+    time: v.getFloat64(8, true),
+    halfWidth: v.getFloat32(16, true),
+    floorDb: v.getFloat32(20, true),
+    dbPerStep: v.getFloat32(24, true),
+    bins: new Uint8Array(buffer, offset + ECHO_HEADER_BYTES, width),
+  };
+}
+
+/** The same for many rows, one after the other. */
+export function parseEchoRows(buffer: ArrayBuffer): EchoRow[] {
+  const rows: EchoRow[] = [];
+  let offset = 0;
+  for (;;) {
+    const row = parseEchoRow(buffer, offset);
+    if (!row) return rows;
+    rows.push(row);
+    offset += ECHO_HEADER_BYTES + row.bins.length;
+  }
 }

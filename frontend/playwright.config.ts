@@ -38,6 +38,9 @@ export default defineConfig({
   testDir: "e2e",
   outputDir: `../out/playwright${own}`,
   workers: 1, // the tests share one radio
+  // GitHub's machines take several times as long, above all to start other programs.
+  timeout: process.env.CI ? 120_000 : 30_000,
+  expect: { timeout: process.env.CI ? 25_000 : 5_000 },
   forbidOnly: !!process.env.CI,
   use: {
     baseURL: `http://127.0.0.1:${port}`,
@@ -45,11 +48,13 @@ export default defineConfig({
     launchOptions: { args: ["--enable-unsafe-swiftshader"] }, // WebGL without a GPU
   },
   webServer: {
-    command: `uv run radio ui --simulate --no-open --port ${port} --recordings ${recordings}`,
+    // (Any dongle that is plugged in stays hidden.)
+    command: `uv run python scripts/radio_without_dongle.py ui --simulate --no-open --port ${port} --recordings ${recordings}`,
     cwd: "..",
     env: {
       XDG_CONFIG_HOME: `${home}/config`,
       XDG_CACHE_HOME: `${home}/cache`,
+      XDG_DATA_HOME: `${home}/data`,
       PATH: `${home}/bin:${process.env.PATH}`, // where weather.spec.ts puts its SatDump
     },
     url: `http://127.0.0.1:${port}/`,

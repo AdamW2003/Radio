@@ -122,7 +122,7 @@ Only one program can use the dongle at a time, so close other SDR programs first
 
 ### The screen
 
-- **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Ships*](#ships), [*Satellites*](#satellites) and [*Scanner*](#scanner), frequency, tuning step, mode, Play, volume, Record,
+- **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Ships*](#ships), [*Satellites*](#satellites), [*Scanner*](#scanner) and [*Meteors*](#meteors), frequency, tuning step, mode, Play, volume, Record,
   Recordings and SSTV.
 - **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
 - **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
@@ -155,7 +155,8 @@ move the slider just above the level shown when nobody is talking. Leave it off 
 ### Antenna length
 
 Set **each leg** of the dipole to 7130 ÷ frequency in MHz, in centimeters. A few centimeters
-don't matter.
+don't matter, except for aircraft. Every page of the browser interface shows the length for what it receives, as
+*Each dipole leg*.
 
 | Receiving | Frequency | Each leg |
 |---|---|---|
@@ -164,7 +165,7 @@ don't matter.
 | Amateur radio (2 m), space station | 146 MHz | 49 cm |
 | Ships (AIS), marine radio | 162 MHz | 44 cm |
 | Sensors, remote controls, space station (packet radio, 70 cm) | 434 MHz | 16 cm |
-| Aircraft positions (ADS-B) | 1090 MHz | 6.9 cm |
+| Aircraft positions (ADS-B) | 1090 MHz | 6.5 cm |
 
 Near a window or outside is best, away from computers. Hold it upright first, then try it flat.
 
@@ -217,7 +218,7 @@ into the recordings folder.
 Most airliners, and many smaller aircraft, send their position on 1090 MHz (ADS-B). The **Aircraft** tab shows them on
 a map and in a table.
 
-1. Set each leg of the dipole to about 6.9 cm. Hold it upright, near a window or outside: these signals don't pass
+1. Set each leg of the dipole to about 6.5 cm. Hold it upright, near a window or outside: these signals don't pass
    through buildings well.
 2. Open **Aircraft** and press **Start tracking**. This retunes the radio. **Stop tracking** goes back to what you were
    receiving.
@@ -342,6 +343,27 @@ to the right. **Ignore** hides an entry until you close the page.
 
 What you may listen to depends on where you live: see the [legal note](#radiokit) at the top.
 
+### Meteors
+
+The **Meteors** tab listens for meteors. When one burns up, its trail reflects a distant transmitter for a moment, and radiokit detects that
+short echo, a *ping*. This works day and night, and through clouds.
+
+1. Open **Meteors**, then **Setup**, and choose a **transmitter**. With your location, they are sorted by how well they suit you. Where there is no
+   beacon, a distant FM station can take its place.
+2. Set up the antenna as shown there: how long each leg of the dipole is, and which way its broad side should face.
+3. Press **Start listening**. This retunes the radio. **Stop listening** goes back to what you were receiving. **Play** lets you hear the pings.
+4. Leave it running overnight, with automatic sleep switched off. Most echoes come before dawn, and fewest in the evening.
+
+**What it can't tell:** where a meteor was, where it came from, how bright it was, or which shower it belongs to. It counts echoes and infers what each
+probably was. Click one to see why. **History** shows the echoes per hour, compares them with other days, and marks when nobody was listening.
+The details of an echo have its sound, and **Setup** can save a clip of every probable meteor.
+**Showers** is a calendar of the meteor showers, with the best hours where you are, and says whether there were more echoes than usual.
+
+**Try it without a dongle:** with `uv run radio ui --simulate`, simulated echoes of all kinds repeat every two minutes.
+
+More, also about adding transmitters of your own: [docs/meteors.md](docs/meteors.md). The calendar is an extract from lists of the
+[International Meteor Organization](https://www.imo.net) and the [IAU Meteor Data Center](https://www.iaumeteordatacenter.org).
+
 ### Shortcuts
 
 | Key | Action | Key | Action |
@@ -355,13 +377,15 @@ What you may listen to depends on where you live: see the [legal note](#radiokit
 | ? | Show this list | | |
 
 In the **Aircraft**, **Ships** and **Satellites** tabs, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows everything, **Esc** lets go of the
-highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner** tab, Space, M, R, ? and Esc work the
+highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner** and **Meteors** tabs, Space, M, R, ? and Esc work the
 same way. The other keys do nothing in these tabs.
 
 ### Where your files are
 
 | What | Where |
 |---|---|
+| Clips of meteor echoes, if you switch that on | `recordings/echoes/`. At the limit you choose, saving stops; nothing is deleted |
+| History of meteor echoes | `~/.local/share/radiokit/meteors.sqlite3`. Nothing in it is ever deleted by itself |
 | Recordings | `recordings/` in the folder where you started it, or `--recordings DIR` |
 | Pictures | `sstv/` inside the recordings folder |
 | Your location | `~/.config/radiokit/station.json` |
@@ -377,9 +401,10 @@ same way. The other keys do nothing in these tabs.
 | *The dongle was disconnected* | Plug it back in and press **Start radio** |
 | *Signal is clipping* | Lower the gain |
 | Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
-| *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.9 cm. Wait a minute |
+| *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.5 cm. Wait a minute |
 | *Nothing heard yet* (Ships) | Each antenna leg about 44 cm, upright, as high as possible, with a view of the water. Wait several minutes |
 | *Nothing heard yet* (Scanner) | Try *FM broadcast* first: it is always busy. Then check the antenna, and move *Sensitivity* to the left |
+| *No echoes yet* (Meteors) | Listen in the hours before dawn. Is the antenna right for the frequency, and outdoors? Try the next transmitter |
 | No sound | Press **Play**; check **Mute**, the volume, and that squelch isn't *closed* |
 | *Dropped samples* or *Behind* | Choose a lower sample rate, use another USB port, close heavy programs |
 | *Audio dropouts* | Close heavy programs. On a laptop, plug in the charger |
@@ -407,7 +432,9 @@ More detail and how it works inside: [docs/ui.md](docs/ui.md).
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
 | `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb`, `packet` (AX.25 and APRS at 1200 baud; also reads WAV) or `ais` (`--nmea` prints AIVDM sentences for other programs) |
 | `radio decoders` | List decoders and their options |
-| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft and ship maps, scanner and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
+| `radio meteors --list` | List transmitters whose echoes meteors cause, the most suitable for your location first |
+| `radio meteors -T ID \| -f 143.05M [-t 1h] [--save band] [--json]` | Listen for meteors: print echoes of a distant transmitter and what each probably was. `--fm` with a distant FM station; `--save` keeps the narrow band around it (230 MB per hour); `--file REC` looks for echoes in a recording |
+| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft and ship maps, scanner, meteors and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -516,13 +543,15 @@ src/radiokit/
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
   packet/     1200 baud AFSK demodulator, AX.25 frames, APRS reports, encoder for simulation
+  meteors/    echoes of meteors: narrow band, detector, transmitters, history, showers, clips,
+              simulated echoes
   hdlc.py     frames with flags, stuffed bits and a checksum, for AIS and packet radio
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
-  config/     pydantic models, presets.toml, satellites.toml
+  config/     pydantic models, presets.toml, satellites.toml, meteors.toml, showers.toml
   cli/        `radio` (typer)
   server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), packet radio,
-              aircraft, ships, scanner,
+              aircraft, ships, scanner, meteors (echoes),
               WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
@@ -570,6 +599,7 @@ tests, including one of the built package.
 - [docs/dongle-checklist.md](docs/dongle-checklist.md): what to check, once, with a real dongle
 - [docs/extending.md](docs/extending.md): writing a decoder plugin and a preset
 - [docs/ui.md](docs/ui.md): the browser interface: use, network access, how it works, performance
+- [docs/meteors.md](docs/meteors.md): meteors by radio: transmitters, detection and its limits
 
 ## Verified vs. needs hardware
 
@@ -601,6 +631,9 @@ minutes without errors but heard no ship, which may only mean that none was in r
 
 The scanner in the browser has run for a few minutes with a dongle: a sweep of the airband took 1.2 seconds, and the
 strong FM station at 104.8 MHz appeared where it belongs. The rest of what it listed has not been compared with another source.
+
+Listening for meteors has only been tried with simulated echoes: of those of 0.2 s, 96% are found at 10 dB over the noise in 25 Hz. That says nothing about
+how many real ones an antenna receives. No real echo has been received yet.
 
 [docs/dongle-checklist.md](docs/dongle-checklist.md) lists every open point with commands and
 expected results. `make test-hardware` runs the automatic part with the dongle attached.

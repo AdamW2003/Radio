@@ -265,7 +265,7 @@ def _received_strips(image: RawImage) -> int:
     from PIL import Image
 
     with Image.open(image.path, formats=["PNG"]) as opened:
-        lines = np.asarray(opened.convert("L")).any(axis=1)
+        lines = np.asarray(np.asarray(opened.convert("L")).any(axis=1))
     strips = lines[: lines.size // LINES_PER_STRIP * LINES_PER_STRIP].reshape(-1, LINES_PER_STRIP)
     return int(strips.any(axis=1).sum())
 

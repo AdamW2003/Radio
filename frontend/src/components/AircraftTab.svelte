@@ -62,10 +62,10 @@
   what="aircraft"
   {info}
   {count}
-  frequency="1090 MHz"
+  mhz={1090}
   startLabel="Start tracking"
   silence="a minute"
-  hint="Put the antenna near a window or outside, upright, with each leg about 6.9 cm long."
+  hint="Put the antenna upright, near a window or outside."
 >
   {#snippet map()}
     <AircraftMap bind:this={chart} {aircraft} {home} {highlighted} {live} {aviation} {reach} />

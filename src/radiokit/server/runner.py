@@ -17,6 +17,7 @@ import uvicorn
 from radiokit.server.aircraft import AircraftService
 from radiokit.server.app import create_app
 from radiokit.server.config import SourceConfig, SstvSettings
+from radiokit.server.echoes import EchoService
 from radiokit.server.engine import Engine
 from radiokit.server.gallery import Gallery
 from radiokit.server.hub import Hub
@@ -77,6 +78,7 @@ def make_server(
     sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
     aircraft, ships = AircraftService(hub), ShipService(hub)
     packets = PacketService(hub, library)
+    echoes = EchoService(hub, clips=library.folder / "echoes")
     engine = Engine(
         hub,
         config=config,
@@ -87,6 +89,7 @@ def make_server(
         scanner=ScanService(hub),
         ships=ships,
         packets=packets,
+        echoes=echoes,
     )
     if config is not None and preset_decoder == "sstv" and receiver is not None:
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))
@@ -94,6 +97,7 @@ def make_server(
     passes = PassService(hub, engine, sstv, packets=packets)
     meteor = MeteorService(hub, library, MeteorGallery(library.folder / "meteor"))
     aircraft.location = ships.location = packets.location = lambda: passes.settings.location
+    echoes.location, echoes.orbits = (lambda: passes.settings.location), passes.orbits
 
     def ready() -> None:
         if autostart and config is not None:

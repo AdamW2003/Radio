@@ -8,6 +8,9 @@ import {
   PROTOCOL_VERSION,
   SOURCE_PROBLEMS,
   type AircraftState,
+  type ClipSettings,
+  type EchoRow,
+  type EchoState,
   type EngineState,
   type Gallery,
   type Hello,
@@ -38,6 +41,7 @@ import {
   type SstvSettings,
   type SstvState,
   type Stats,
+  type TransmitterKind,
 } from "./protocol";
 import { stepFor } from "./scanner";
 import type { LinkStatus } from "./socket.worker";
@@ -60,9 +64,20 @@ export interface DisplayPrefs {
   scanRange: ScanRange;
   /** How far above the noise a signal has to be, dB; null = the usual. */
   scanThreshold: number | null;
+  /** What the Meteors tab shows. */
+  echoView: EchoView;
+  /** What to listen to for meteors; null = the most suitable. */
+  echoTarget: EchoTarget | null;
+  /** Show only probable meteors in the list. */
+  onlyMeteors: boolean;
 }
 
-export const TABS = ["receiver", "aircraft", "ships", "satellites", "scanner"] as const;
+export const ECHO_VIEWS = ["echoes", "history", "showers", "setup"] as const;
+export type EchoView = (typeof ECHO_VIEWS)[number];
+/** The id of a transmitter, or a frequency of the user's. */
+export type EchoTarget = string | { freq: number; kind: TransmitterKind };
+
+export const TABS = ["receiver", "aircraft", "ships", "satellites", "scanner", "meteors"] as const;
 export type Tab = (typeof TABS)[number];
 export type RecordChoice = "both" | "iq" | "audio";
 
@@ -80,6 +95,9 @@ const DEFAULTS: DisplayPrefs = {
   scanBand: "airband",
   scanRange: { start: 430e6, stop: 440e6, mode: "nbfm", spacing: null },
   scanThreshold: null,
+  echoView: "echoes",
+  echoTarget: null,
+  onlyMeteors: true,
 };
 
 function loadPrefs(): DisplayPrefs {
@@ -100,6 +118,13 @@ function loadPrefs(): DisplayPrefs {
       (range.spacing === null || Number.isFinite(range.spacing))
     ) {
       prefs.scanRange = range;
+    }
+    if (ECHO_VIEWS.includes(saved.echoView!)) prefs.echoView = saved.echoView!;
+    if (typeof saved.onlyMeteors === "boolean") prefs.onlyMeteors = saved.onlyMeteors;
+    const target = saved.echoTarget;
+    if (typeof target === "string") prefs.echoTarget = target;
+    else if (target && Number.isFinite(target.freq) && ["carrier", "fm"].includes(target.kind)) {
+      prefs.echoTarget = target;
     }
     if (typeof saved.autoRange === "boolean") prefs.autoRange = saved.autoRange;
     if (typeof saved.sstvOpen === "boolean") prefs.sstvOpen = saved.sstvOpen;
@@ -176,6 +201,7 @@ class Radio {
   aircraft = $state.raw<AircraftState | null>(null);
   ships = $state.raw<ShipState | null>(null);
   scan = $state.raw<ScanState | null>(null);
+  echoes = $state.raw<EchoState | null>(null);
   /** Channels that the scanner doesn't show, by frequency. Forgotten when the page is closed. */
   ignored = $state.raw<readonly number[]>([]);
   /** Received pictures, or why they can't be shown. */
@@ -200,6 +226,9 @@ class Radio {
   /** Receives lines of the SSTV picture being received; set by its panel. */
   onPictureLines: ((lines: PictureLines) => void) | null = null;
 
+  /** Receives the spectrum around the transmitter listened to for meteors; set by its view. */
+  onEchoRow: ((row: EchoRow) => void) | null = null;
+
   private connection: Connection | null = null;
   private output: AudioOutput | null = null;
   private clipTimer: ReturnType<typeof setTimeout> | undefined;
@@ -217,6 +246,7 @@ class Radio {
     this.connection = new Connection(`${scheme}://${location.host}/ws`, {
       row: (row) => this.onRow?.(row),
       picture: (lines) => this.onPictureLines?.(lines),
+      echoRow: (row) => this.onEchoRow?.(row),
       status: (status) => {
         this.link = status;
         if (status !== "open") this.stats = this.meter = null;
@@ -256,6 +286,8 @@ class Radio {
           this.ships = m;
         } else if (m.type === "scan") {
           this.scan = m;
+        } else if (m.type === "echoes") {
+          this.echoes = m;
         } else if (m.type === "meter") {
           this.meter = m;
           if (m.clipped > CLIP_WARNING) this.showClipping();
@@ -395,10 +427,13 @@ class Radio {
   }
 
   /** What else that the radio was asked to do ends if it is asked for `next`. */
-  endedBy(next: "aircraft" | "ships" | "scanning"): string {
+  endedBy(next: "aircraft" | "ships" | "scanning" | "meteors"): string {
+    const listening = this.echoes && this.echoes.status !== "stopped";
+    if (next !== "meteors" && listening) return " and ends listening for meteors";
     if (next !== "aircraft" && this.aircraft?.started_here) return " and ends aircraft tracking";
     if (next !== "ships" && this.ships?.started_here) return " and ends ship tracking";
-    if (next === "ships" && this.scan && this.scan.status !== "stopped") return " and ends scanning";
+    const scanning = this.scan && this.scan.status !== "stopped";
+    if ((next === "ships" || next === "meteors") && scanning) return " and ends scanning";
     return "";
   }
 
@@ -420,6 +455,22 @@ class Radio {
   /** Go back to what the radio received before scanning. */
   stopScanning(): Promise<boolean> {
     return this.send({ cmd: "scan", on: false });
+  }
+
+  /** Listen for echoes of a transmitter from meteors, which retunes the radio. */
+  startEchoes(target: EchoTarget): Promise<boolean> {
+    if (typeof target === "string") return this.send({ cmd: "echoes", on: true, transmitter: target });
+    return this.send({ cmd: "echoes", on: true, ...target });
+  }
+
+  /** Choose whether clips of probable meteors are saved. */
+  setClips(settings: ClipSettings): Promise<boolean> {
+    return this.send({ cmd: "clips", settings });
+  }
+
+  /** Go back to what the radio received before. */
+  stopEchoes(): Promise<boolean> {
+    return this.send({ cmd: "echoes", on: false });
   }
 
   clearScan(): Promise<boolean> {

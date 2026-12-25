@@ -2,6 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import type { SatelliteState } from "../src/lib/protocol";
 
 const tab = (page: Page, name: string) => page.getByRole("tab", { name });
+/** On the map, where stations heard by packet radio have the same kind of symbol. */
+const satellites = (page: Page) =>
+  page.locator('g.satellite:is([data-satellite="iss"], [data-satellite^="meteor-m2-"])');
 const symbol = (page: Page, id: string) => page.locator(`g.satellite[data-satellite="${id}"]`);
 const rows = (page: Page) => page.locator("tr[data-pass]");
 const status = (page: Page) => page.getByTestId("next");
@@ -61,9 +64,9 @@ test("asks for the location first, then shows satellites and passes without the 
   await expect(page.getByText("nothing is calculated and nothing is downloaded")).toBeVisible();
   await expect(page.getByTestId("map")).toHaveCount(0);
   await locate(page);
-  await expect(page.getByText("Calculated, not received")).toBeVisible();
+  await expect(page.getByText(/Calculated, not received|Satellites: calculated/)).toBeVisible();
   await expect(page.getByTestId("home")).toBeVisible();
-  await expect(page.locator("g.satellite")).toHaveCount(3);
+  await expect(satellites(page)).toHaveCount(3);
   await expect(page.locator("[data-coverage]")).toHaveCount(3);
   await expect(page.locator("[data-path]")).toHaveCount(3);
   await expect(status(page)).toContainText(/Next pass: .* in .*, highest\s+\d+° in the|is above your horizon/);
@@ -144,18 +147,18 @@ test("satellites can be hidden and their frequency chosen, which is remembered",
   const frequency = page.getByLabel("Frequency of Meteor-M N2-4");
   await frequency.selectOption("137.100 MHz, Weather images, alternate");
   await page.getByRole("checkbox", { name: "ISS", exact: true }).uncheck();
-  await expect(page.locator("g.satellite")).toHaveCount(2);
+  await expect(satellites(page)).toHaveCount(2);
   await expect(rows(page).filter({ hasText: "ISS" })).toHaveCount(0);
   await expect(page.getByLabel("Frequency of ISS")).toBeDisabled();
   await page.waitForTimeout(300); // for the preferences to be stored
   await page.reload();
   await expect(tab(page, "Satellites")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("g.satellite")).toHaveCount(2);
+  await expect(satellites(page)).toHaveCount(2);
   await expect(frequency).toHaveValue("lrpt-137.1");
 
   await page.getByRole("checkbox", { name: "ISS", exact: true }).check();
   await frequency.selectOption("lrpt-137.9");
-  await expect(page.locator("g.satellite")).toHaveCount(3);
+  await expect(satellites(page)).toHaveCount(3);
 });
 
 test("warns when the orbit data is old", async ({ page }) => {

@@ -39,10 +39,10 @@
   what="ships"
   {info}
   {count}
-  frequency="162 MHz"
+  mhz={162}
   startLabel="Start tracking ships"
   silence="a while"
-  hint="Put the antenna upright, with each leg about 44 cm long, as high as possible and with a view of the water."
+  hint="Put the antenna upright, as high as possible and with a view of the water."
 >
   {#snippet map()}
     <ShipMap bind:this={chart} {ships} {home} {highlighted} {live} />

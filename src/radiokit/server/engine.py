@@ -32,6 +32,8 @@ from radiokit.ais.demod import SAMPLE_RATE as AIS_RATE
 from radiokit.device import TUNER_FREQ_RANGE, LibrtlsdrUnavailableError
 from radiokit.dsp.power import estimate_snr_db
 from radiokit.dsp.types import ComplexArray
+from radiokit.meteors.channel import LISTEN_RATE, listening_center
+from radiokit.meteors.transmitters import Transmitter
 from radiokit.server.aircraft import AircraftService
 from radiokit.server.config import (
     ADSB_GAIN_DB,
@@ -44,6 +46,7 @@ from radiokit.server.config import (
     build_source,
     check_center_freq,
 )
+from radiokit.server.echoes import ECHO_GAIN_DB, EchoService, Listening, listening_receiver
 from radiokit.server.packets import PacketService
 from radiokit.server.protocol import encode_audio
 from radiokit.server.receiver import (
@@ -129,7 +132,7 @@ def _explain_open_failure(exc: Exception) -> EngineError:
 _Before = tuple[SourceConfig, ReceiverSettings, bool]
 
 
-_TaskKind = Literal[Tracked, "scanning"]
+_TaskKind = Literal[Tracked, "scanning", "echoes"]
 
 
 @dataclass
@@ -227,6 +230,7 @@ class Engine:
         aircraft: Decodes ADS-B from the same blocks, if given.
         ships: Decodes AIS from the same blocks, if given.
         packets: Decodes packet radio from the same blocks, if given.
+        echoes: Looks for echoes of meteors while the radio listens for them, if given.
         scanner: Gets the blocks instead of all others while scanning, if given.
     """
 
@@ -242,6 +246,7 @@ class Engine:
         scanner: ScanService | None = None,
         ships: ShipService | None = None,
         packets: PacketService | None = None,
+        echoes: EchoService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
@@ -254,6 +259,7 @@ class Engine:
             service.kind: service for service in (aircraft, ships) if service is not None
         }
         self.scanner = scanner
+        self.echoes = echoes
         self._factory = source_factory
         self._commands: queue.Queue[tuple[Callable[[], None], Future[None]]] = queue.Queue(
             _MAX_COMMANDS
@@ -286,7 +292,8 @@ class Engine:
         self._recordings_rev = 0  # tells browsers when to fetch the list again
         self._pass: _PassTask | None = None  # (other threads read it)
         self._snr_db: float | None = None  # only touched by the audio thread
-        # Tracking aircraft or ships, or scanning, also while a pass interrupts it.
+        # Tracking aircraft or ships, scanning, or listening for meteors, also while a pass
+        # interrupts it.
         self._task: _Task | None = None
         # Where to tune next. Only set while the radio is really scanning; then the blocks go to
         # the scanner and to nobody else.
@@ -305,6 +312,8 @@ class Engine:
             tracker.launch()
         if self.scanner is not None:
             self.scanner.launch()
+        if self.echoes is not None:
+            self.echoes.launch()
         self._thread.start()
 
     def close(self, timeout: float = 8.0) -> None:
@@ -328,6 +337,8 @@ class Engine:
             tracker.close()
         if self.scanner is not None:
             self.scanner.close()
+        if self.echoes is not None:
+            self.echoes.close()
 
     # -- commands (any thread) -----------------------------------------------------------------
     def _submit(self, fn: Callable[[], None]) -> Future[None]:
@@ -439,6 +450,17 @@ class Engine:
         """Go back to what was received before :meth:`start_scanning`."""
         return self._submit(lambda: self._stop_task("scanning"))
 
+    def start_echoes(self, target: Transmitter) -> Future[None]:
+        """Listen for echoes of ``target`` from meteors, until :meth:`stop_echoes`.
+
+        Uses the source that is chosen. Refused during a recording, or the playback of one.
+        """
+        return self._submit(lambda: self._start_echoes(target))
+
+    def stop_echoes(self) -> Future[None]:
+        """Go back to what was received before :meth:`start_echoes`."""
+        return self._submit(lambda: self._stop_task("echoes"))
+
     def listen_to(self, settings: ReceiverSettings) -> Future[None]:
         """Receive this, whatever the radio is doing now, and start it if it is stopped."""
         return self._submit(lambda: self._listen_to(settings))
@@ -541,6 +563,8 @@ class Engine:
             reader.offer(block)
         for tracker in self._trackers.values():
             tracker.offer(block)
+        if self.echoes is not None and self._doing("echoes"):
+            self.echoes.offer(block)
         self._spectrum.offer(block)
 
     def _scan(self, sweep: Sweep, block: IqBlock) -> None:
@@ -671,6 +695,8 @@ class Engine:
         for tracker in self._trackers.values():
             receives = tracker.receives(source.center_freq, source.sample_rate)
             tracker.begin(self._config.kind, receives)
+        if self.echoes is not None:
+            self.echoes.begin(self._config.kind)
         name: str = self._config.kind
         started = None
         if isinstance(source, FileSource) and self._config.recording is not None:
@@ -686,6 +712,8 @@ class Engine:
             reader.end()
         for tracker in self._trackers.values():
             tracker.end()
+        if self.echoes is not None:
+            self.echoes.end()
 
     def _begin_stream(self, source: SampleSource) -> None:
         self._stream = source.stream(self._block_size)
@@ -813,6 +841,8 @@ class Engine:
         if self._task is not None:  # it is a property of the dongle, so it stays afterwards
             config, receiver, running = self._task.before
             self._task.before = (config.model_copy(update={"ppm": ppm}), receiver, running)
+        if self.echoes is not None:
+            self.echoes.recalibrate()
         self._publish_state()
 
     def _set_bias_tee(self, on: bool, confirmed: bool) -> None:
@@ -913,8 +943,14 @@ class Engine:
         )
 
     def _check_task(self, config: SourceConfig) -> None:
-        """Tracking has ended if ``config`` is something else."""
+        """Tracking, or listening for meteors, has ended if ``config`` is something else."""
         if self._task is None:
+            return
+        if self._task.kind == "echoes":
+            if not self._hears_echoes(config):
+                self._task = None
+                if self.echoes is not None:
+                    self.echoes.report("Listening ended because the radio was tuned elsewhere.")
             return
         tracker = None if self._task.kind == "scanning" else self._trackers.get(self._task.kind)
         if tracker is None or not tracker.receives(config.center_freq, config.sample_rate):
@@ -983,6 +1019,42 @@ class Engine:
         )
         self._task, self._sweep = _Task("scanning", before, plan), Sweep(plan)
         self._open(config, before[1])
+
+    def _start_echoes(self, target: Transmitter) -> None:
+        if self.echoes is None:
+            raise EngineError("invalid", "Listening for meteors is not available.")
+        self._check_free("listening for meteors", "listen for meteors", "Start listening")
+        if self._doing("echoes") and self.echoes.target == target:
+            return
+        before = self._before()
+        config = self._live_config(before)
+        self._check_center(
+            config.model_copy(update={"direct_sampling": 0}), listening_center(target.freq)
+        )
+        # (Going from one transmitter to another keeps the gain that was set meanwhile.)
+        gain = self._config.gain if self._doing("echoes") else config.gain
+        config = config.model_copy(
+            update={
+                "center_freq": listening_center(target.freq),
+                "sample_rate": LISTEN_RATE,
+                "gain": ECHO_GAIN_DB if gain == "auto" else gain,
+                "direct_sampling": 0,
+            }
+        )
+        self.echoes.aim(target)
+        self._task, self._sweep = _Task("echoes", before), None
+        self._open(config, listening_receiver(target))
+
+    def _hears_echoes(self, config: SourceConfig) -> bool:
+        return self.echoes is not None and self.echoes.receives(
+            config.center_freq, config.sample_rate
+        )
+
+    def _echo_status(self) -> Listening:
+        if not self._doing("echoes"):
+            return "stopped"
+        live = self._stream is not None and self._hears_echoes(self._config)
+        return "live" if live else "paused"
 
     def _doing(self, kind: _TaskKind) -> bool:
         task = self._task  # (the audio thread asks, too)
@@ -1082,6 +1154,8 @@ class Engine:
         self._publish_state()
 
     def _fail(self, error: EngineError) -> None:
+        if self.echoes is not None and self._doing("echoes"):
+            self.echoes.report(f"Listening ended because the radio stopped: {error.message}")
         self._end_recording("The radio stopped, so the recording ended. It was saved.")
         self._release()
         self._bias_tee = False
@@ -1168,6 +1242,8 @@ class Engine:
             tracker.set_status(self._tracking_status(what), self._doing(what))
         if self.scanner is not None:
             self.scanner.set_status(self._scanning_status())
+        if self.echoes is not None:
+            self.echoes.set_status(self._echo_status())
         # While scanning, the settings shown are those that the radio goes back to.
         config = self._config
         if self._sweep is not None and self._task is not None:

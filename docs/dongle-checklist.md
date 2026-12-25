@@ -155,7 +155,7 @@ allowed, tune the panel to its frequency, and look for the picture. Transmitting
 
 ## 8. Aircraft
 
-Set each leg to 6.9 cm, antenna upright, near a window or outside. The bias tee isn't needed.
+Set each leg to 6.5 cm, antenna upright, near a window or outside. The bias tee isn't needed.
 
 - [ ] **Command line:** `uv run radio decode adsb --preset adsb_1090 -t 30s` lists messages with callsigns and positions.
 - [ ] **Tab:** *Aircraft → Start tracking* shows aircraft within a minute. *Dropped samples* (Receiver tab) stays at 0.
@@ -267,7 +267,58 @@ tee stays off.
 - [ ] **On the map (person):** stations are within the area that the space station covered, and where their operators say (often on aprs.fi).
 - [ ] **Again from the recording:** *Read packets* finds at least as many packets as were read during the pass.
 
-## 12. When everything is ticked
+## 12. Meteors
+
+Nothing about real echoes has been confirmed yet: the detector was only tried with simulated ones. The bias tee isn't needed; leave it off.
+
+**The first hour (person).** Echoes are most frequent in the last hours before dawn, on any day of the year.
+
+1. `uv run radio meteors --list` shows the transmitters. Choose one that is usually received where you are, and that is far enough away to be
+   below your horizon: a few hundred to 2000 km. If there is a choice, take the one on the higher frequency first: its antenna is shorter, and
+   there is less interference from electronics.
+2. Set each leg of the dipole to a quarter of the wavelength: 71.3 divided by the frequency in MHz, in meters. That is 50 cm for 143 MHz and
+   143 cm for 50 MHz. Put it outside or at a window, away from computers and chargers, **horizontal**, with its broad side toward the transmitter.
+3. The evening before, run `uv run radio meteors -T ID -t 2m`. It should start, not warn of overload, and end with *echo(es) in 2 m*. Try one or two
+   steps more and less `--gain` than 40 if it warns.
+4. Between 4 and 6 in the morning, local time, run this for an hour. It needs 230 MB:
+   ```bash
+   mkdir -p recordings
+   uv run radio meteors -T ID -t 1h --save recordings/meteors-test | tee recordings/meteors-test.txt
+   ```
+5. Afterwards the recording can be searched again, for example after a change to the detector:
+   `uv run radio meteors -T ID --file recordings/meteors-test`
+
+- [ ] **Echoes (person):** the hour brought at least some short ones (0.1 to 2 s) within about 100 Hz of the carrier. Write down how many: ____ .
+  Typical numbers differ widely with transmitter, place, antenna and season, from a few to over a hundred per hour.
+- [ ] **They are echoes:** most are near one frequency, at irregular times. Many at once on different frequencies, or at regular intervals,
+  are interference.
+- [ ] **No echoes without an antenna:** ten minutes with the antenna unplugged bring none. (In simulated noise there were 3 in ten hours.)
+- [ ] **Frequency error:** note the usual shift of short echoes. 143 Hz at 143 MHz are 1 ppm, which is normal.
+- [ ] **No samples lost** during the hour. The computer must not go to sleep: that ends it.
+- [ ] **Types (person):** most echoes are short trails. For some that are called *aircraft or satellite*, a flight tracking site shows an aircraft
+  between you and the transmitter.
+
+**The page.** Close `radio meteors` first: only one program can use the dongle.
+
+- [ ] Start `uv run radio ui`, open **Meteors**, choose the transmitter in **Setup** and press **Start listening**. After a few seconds, noise appears
+  in the spectrum, and *Noise* in the status line.
+- [ ] **Play** brings steady noise, and a ping when an echo is marked.
+- [ ] **Stop listening** goes back to the station from before.
+- [ ] The sound in the details of an echo is a ping between a second of noise before it and after it. With *Save a clip of every probable meteor* on
+  in **Setup**, files appear in `recordings/echoes/`.
+- [ ] After a night with the page closed, the list has the echoes of the morning, and the last hour was listened to completely.
+- [ ] **History** shows the night. Hours in which radiokit was stopped are striped. After restarting `radio ui`, it is still there.
+- [ ] After a week, the dashed line for what is usual appears, and mornings have more echoes than evenings. If all hours are alike, most of what is
+  counted isn't meteors.
+- [ ] **Showers:** with a week or more in the history, *More than usual?* has an answer. Around the peak of a strong shower (Quadrantids, Eta Aquariids,
+  Perseids, Geminids; the page has the dates) it should say *More than usual*. If it does so on ordinary days, look for interference.
+- [ ] A satellite pass recorded meanwhile pauses listening, which then goes on.
+
+If there are none: is the transmitter on the air? (GRAVES is sometimes off for a day or two.) Is the frequency right? Look at it with
+`uv run radio spectrum -f 143.05M -r 256k --live` while an echo should come. Is there a strong, steady line, or a noise level that falls when a device
+in the house is switched off? Then move the antenna. Too strong a neighbor? Lower the gain. Keep the recording: it can tell.
+
+## 13. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).

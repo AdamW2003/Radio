@@ -30,6 +30,9 @@ uv run radio ui -f 145.8M     # start the dongle right away
   therefore tuned to one side of what you listen to. *Center* moves the hardware; the receiver
   stays on its frequency if that is still inside the captured band. Tuning outside the band
   moves the hardware by itself.
+- **Each dipole leg** says how long to make both halves of the antenna for what the page receives: the
+  frequency you listen to, aircraft, ships, the next satellite, the middle of the band to scan, or the
+  transmitter for meteors. Below 30 MHz a dipole gets too long; use a long wire.
 - FFT size, speed, tuning and mode are shared by all open pages. Colors, range, averaging and volume
   belong to each browser.
 
@@ -302,6 +305,47 @@ The **Scanner** tab sweeps a band, lists the frequencies in use, and counts how 
 - Results are only kept in memory, never in logs or files, and are gone when `radio ui` ends.
 - Nothing says who is transmitting. What may be received differs by country: see the legal note in the [README](../README.md).
 
+### Meteors
+
+The **Meteors** tab listens for echoes of a distant transmitter from the trails of meteors. How detection works, and how well, is in
+[meteors.md](meteors.md). Opening the tab changes nothing.
+
+- **Received, inferred, calculated.** Every value is one of these, and marked. Received: time, length, strength, frequency. Inferred, with its
+  reason: what caused it. Calculated from positions: which transmitter suits you, the antenna and the map. The page never says where a meteor
+  was, nor which shower it belonged to, because one receiver can't know.
+- **Setup** lists the transmitters. With a stored location they are sorted, and the best is suggested. Without one, choose by region: nothing is
+  suggested then. Listening works in both cases. **Another frequency** is for a distant FM station, or a beacon that isn't listed. After a scan of
+  the FM band in the **Scanner** tab, it offers the quietest frequencies.
+- **The map** shows the area above which a meteor can be seen both from you and from the transmitter: *where echoes can come from*. It isn't
+  where any meteor was.
+- **Start listening** retunes the radio, 60 kHz beside the transmitter, at 256 kS/s. **Stop listening** goes back to the source, frequency, mode,
+  gain and running state from before. Meteors, aircraft, ships and scanning exclude each other: the note beside a start button says what it ends.
+  Tuning elsewhere in the *Receiver* tab ends it, too. It isn't possible during a recording or while one is played. While a satellite pass is
+  received it is *Paused*, and goes on afterwards.
+- **Gain.** Yours is used if you set one. Automatic gain is replaced by 40 dB, as it would turn down in an echo.
+- **Sound.** An echo exactly on the transmitter's frequency is a tone of 1 kHz. Trails sound like short pings, and head echoes like a falling whistle.
+- **The spectrum** shows the last 2 or 10 minutes, each frequency compared with its own noise. Echoes are framed: solid for probable meteors,
+  dashed for others, with the letter of the type. A click on a frame selects the echo in the list, and the other way around. **Esc** lets go.
+- **The list** has the latest 150 echoes. Those from before a restart have no spectrum anymore. Clear *Only probable meteors* to see the rest.
+- **The last hour** says how many minutes of it were listened to, if it wasn't all. The first seconds, in which the noise is measured, don't count,
+  and neither does lost signal.
+- **History** has the echoes per hour of the last 24 hours, and a table of days by hours for 30 days, 90 days or a year. Striped fields are gaps, in which
+  nobody listened. A dashed line shows what is usual for the hour, once there are 7 earlier days with it. **Save as CSV** exports it without the
+  location. The file, its size and how rates are calculated are in [meteors.md](meteors.md#history).
+- **Showers** has three parts. *More than usual?* compares the last 24 hours with the same hours of earlier days, and is inferred from the counts.
+  The calendar lists active and coming showers, and for each the way of its radiant across your sky and the best hours: all calculated. *Every
+  day, without any shower* shows the usual rhythm, so that the morning isn't mistaken for a shower. Without a location, there is only the calendar.
+  How it is worked out and where the lists come from: [meteors.md](meteors.md#showers).
+- **Sound.** The details of an echo play it again, from a second before it to a second after, at most 20 s. An echo exactly on the transmitter's
+  frequency is a tone of 1 kHz. This is kept in memory for the latest few hundred echoes. *Save it* downloads one.
+- **Clips.** In *Setup*, *Save a clip of every probable meteor* is off until you switch it on. Clips go to `recordings/echoes/` as WAV files of
+  about 0.1 MB, named by time (UTC) and frequency only. At the limit, or when the disk is almost full, saving stops and the page says so:
+  **nothing is deleted**. After you have made room or raised the limit, it goes on. Clips of simulated echoes go to `simulated/` in that folder.
+- **A known satellite** (space station, Meteor-M) is named as the cause if an echo moved in frequency as calculated from its orbit. This is only
+  shown and never stored.
+- With the simulated radio, the history is invented, kept in memory only, and marked *Simulated*.
+- Listening goes on with the page closed. It ends if the radio is unplugged or the computer goes to sleep, and doesn't start again by itself.
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
@@ -336,6 +380,8 @@ flowchart LR
     ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
     SCN --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
+    ENG -->|"bounded queue (4 s)"| ECH["Echoes thread<br/>narrow band → spectra → echoes"]
+    ECH --> HUB
     SPEC --> HUB["Hub"]
     AUD --> HUB
     HUB -->|"audio first; rows bounded,<br/>acknowledged"| WS["WebSocket<br/>in a Web Worker"]
@@ -368,6 +414,9 @@ flowchart LR
 - **Slices of a band overlap, channels don't.** Each channel belongs to one slice, so what is received twice counts once. The spike in the
   middle of a slice falls between two channels. The parts shared with `radio scan` are in `radiokit/analysis/scanner.py`, bands and slices in
   `server/scanplan.py`, and the counting in `server/scan.py`.
+- **Listening for meteors leaves gaps out.** A block that was skipped or lost ends the echoes going on, and its time isn't counted as listened to.
+  Detection is in `radiokit/meteors/`, which `radio meteors` uses as well. The part of the server is called *echoes* (`server/echoes.py`), because
+  `server/meteor.py` is about the Meteor-M satellites.
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the

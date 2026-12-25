@@ -11,10 +11,10 @@ import os
 from collections.abc import AsyncIterator, Callable, Iterable
 from concurrent.futures import Future
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.responses import Response
@@ -22,6 +22,7 @@ from starlette.types import Scope
 
 from radiokit import __version__
 from radiokit.config.presets import load_presets
+from radiokit.meteors.transmitters import Transmitter, load_transmitters
 from radiokit.server.config import (
     FFT_SIZES,
     MAX_ROWS_PER_S,
@@ -29,6 +30,8 @@ from radiokit.server.config import (
     preset_summary,
     rate_options,
 )
+from radiokit.server.echoclips import ClipSettings
+from radiokit.server.echoes import EchoService
 from radiokit.server.engine import Engine, EngineError
 from radiokit.server.filejob import JobError
 from radiokit.server.hub import ClientChannel, Hub
@@ -48,6 +51,7 @@ from radiokit.server.protocol import (
     DecodeRecording,
     EngineCommand,
     Listen,
+    ListenForMeteors,
     ListenTo,
     MeteorCommand,
     PacketCommand,
@@ -57,6 +61,7 @@ from radiokit.server.protocol import (
     Scan,
     SetAutoRecord,
     SetBiasTee,
+    SetClips,
     SetGain,
     SetLocation,
     SetPpm,
@@ -137,6 +142,22 @@ def _hello() -> str:
     )
 
 
+def _transmitter(cmd: ListenForMeteors) -> Transmitter:
+    """What to listen to for echoes."""
+    if cmd.freq is not None:
+        name = f"{cmd.freq / 1e6:.3f} MHz"
+        return Transmitter(id="own", name=name, freq=cmd.freq, kind=cmd.kind)
+    problem = "There is no such transmitter."
+    try:
+        known = load_transmitters()
+    except ValueError as exc:  # a mistake in the user's own list doesn't matter for the others
+        problem = str(exc)
+        known = load_transmitters(own=False)
+    if cmd.transmitter not in known:
+        raise EngineError("invalid", problem)
+    return known[cmd.transmitter]
+
+
 def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
     match cmd:
         case Start():
@@ -167,6 +188,8 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
             if cmd.on:
                 return engine.start_scanning(cmd.scan_band, cmd.threshold_db)
             return engine.stop_scanning()
+        case ListenForMeteors():
+            return engine.start_echoes(_transmitter(cmd)) if cmd.on else engine.stop_echoes()
         case ListenTo():
             return engine.listen_to(cmd.settings)
 
@@ -264,6 +287,66 @@ def _add_sstv_api(app: FastAPI, sstv: SstvService) -> None:
         finally:
             sstv.deleted(picture_id)
         return Response(status_code=204)
+
+
+def _add_echo_api(app: FastAPI, echoes: EchoService) -> None:
+    """Echoes of meteors: transmitters, details, and the latest spectrum."""
+    fresh = {"cache-control": "no-store"}
+
+    @app.get("/api/echoes/transmitters")
+    async def transmitters() -> JSONResponse:
+        """Contains distances and directions from the stored location: only for this browser."""
+        return JSONResponse(await asyncio.to_thread(echoes.transmitters), headers=fresh)
+
+    @app.get("/api/echoes/spectrum")
+    async def spectrum() -> Response:
+        rows = await asyncio.to_thread(echoes.rows)
+        return Response(rows, media_type="application/octet-stream", headers=fresh)
+
+    @app.get("/api/echoes/history")
+    async def history(
+        source: Literal["rtlsdr", "simulated"] = "rtlsdr",
+        freq: float | None = None,
+        days: Annotated[int, Query(ge=1, le=400)] = 35,
+    ) -> JSONResponse:
+        return JSONResponse(
+            await asyncio.to_thread(echoes.history, source, freq, days), headers=fresh
+        )
+
+    @app.get("/api/echoes/showers")
+    async def showers() -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(echoes.showers), headers=fresh)
+
+    @app.get("/api/echoes/export/{what}.csv")
+    def export(
+        what: Literal["echoes", "hours"],
+        freq: float,
+        source: Literal["rtlsdr", "simulated"] = "rtlsdr",
+    ) -> StreamingResponse:
+        """Times and measurements. No location, and nothing that was calculated from it."""
+        simulated = "simulated-" if source == "simulated" else ""
+        name = f"{simulated}meteors-{what}-{freq / 1e6:.3f}MHz.csv"
+        return StreamingResponse(
+            echoes.export(what, source, freq),
+            media_type="text/csv; charset=utf-8",
+            headers=fresh | {"content-disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.get("/api/echoes/{echo_id}/clip.wav")
+    async def clip(echo_id: int) -> Response:
+        found = await asyncio.to_thread(echoes.clip, echo_id)
+        if found is None:
+            return JSONResponse({"message": "Its sound is no longer kept."}, 404)
+        name, wav = found
+        as_file = {"content-disposition": f'inline; filename="{name}"'}
+        return Response(wav, media_type="audio/wav", headers=fresh | as_file)
+
+    @app.get("/api/echoes/{echo_id}")
+    async def details(echo_id: int) -> JSONResponse:
+        found = await asyncio.to_thread(echoes.details, echo_id)
+        if found is None:
+            return JSONResponse({"message": "Its spectrum is no longer kept."}, 404)
+        return JSONResponse(found, headers=fresh)
 
 
 def _add_meteor_api(app: FastAPI, meteor: MeteorService, static_dir: Path) -> None:
@@ -373,6 +456,16 @@ def _run_packet_command(packets: PacketService | None, cmd: PacketCommand) -> No
         raise EngineError("invalid", str(exc)) from exc
 
 
+def _set_clips(echoes: EchoService | None, settings: ClipSettings) -> None:
+    """Choose whether clips of echoes are saved (writes a file, so not on the event loop)."""
+    if echoes is None:
+        raise EngineError("invalid", "Listening for meteors is not available")
+    try:
+        echoes.set_clips(settings)
+    except OSError as exc:
+        raise EngineError("invalid", f"It could not be saved: {exc.strerror}") from exc
+
+
 def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
     """Carry out a command about passes (may write a file, so not on the event loop)."""
     if passes is None:
@@ -444,6 +537,9 @@ async def _answer(
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PacketCommand):
             work = asyncio.to_thread(_run_packet_command, engine.packets, cmd)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        elif isinstance(cmd, SetClips):
+            work = asyncio.to_thread(_set_clips, engine.echoes, cmd.settings)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PassCommand):
             work = asyncio.to_thread(_run_pass_command, passes, cmd)
@@ -542,6 +638,8 @@ def create_app(
     _add_recordings_api(app, engine, meteor)
     if engine.sstv is not None:
         _add_sstv_api(app, engine.sstv)
+    if engine.echoes is not None:
+        _add_echo_api(app, engine.echoes)
     if meteor is not None:
         _add_meteor_api(app, meteor, static_dir)
 

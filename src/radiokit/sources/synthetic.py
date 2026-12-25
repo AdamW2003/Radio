@@ -907,8 +907,14 @@ def default_scene() -> list[Emitter]:
     * six invented aircraft sending ADS-B at 1090 MHz, one of them without its position,
     * invented ships, buoys and a base station sending AIS at 161.975 and 162.025 MHz, one ship
       without its position,
+    * echoes of meteors, an aircraft and a satellite at the frequencies of ``meteors.toml``,
+      and echoes of a distant FM station at 76.5 MHz,
     * a CW carrier at 7.1 MHz (HF, for direct-sampling presets).
     """
+    # Imported here because the simulated echoes are emitters themselves.
+    from radiokit.meteors.simulation import echo_traffic
+    from radiokit.meteors.transmitters import built_in_transmitters
+
     return [
         FmTone(88.5e6, audio_hz=[440.0, 554.4, 659.3], power_dbfs=-30),
         FmTone(94.9e6, audio_hz=[523.3, 659.3, 784.0], power_dbfs=-25),
@@ -925,6 +931,8 @@ def default_scene() -> list[Emitter]:
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
         AdsbTraffic(_aircraft()),
         *(AisTraffic(_ais_stations(), channel) for channel in (0, 1)),
+        *(echo_traffic(t.freq) for t in built_in_transmitters().values()),
+        echo_traffic(76.5e6, "fm"),
         Tone(7.1e6, power_dbfs=-30),
     ]
 
