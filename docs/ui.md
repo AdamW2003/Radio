@@ -217,6 +217,9 @@ more. Other types, such as Graw DFM or Meteomodem M10 and M20, can't be read. Op
   The trail covers the whole flight, with at most 240 points: when it is full, every other one is dropped.
 - **Received** is what the sonde sends. A dash means that it wasn't received, or isn't in this type. **Inferred** is what follows: rising or falling, the burst,
   the highest altitude, distance, bearing and elevation, and, without a pressure sensor, a pressure estimated from the altitude in a standard atmosphere.
+- **The landing** is estimated every 10 seconds by simulating the rest of the flight 1000 times (a Monte Carlo simulation), see below. The cross is the middle.
+  For the highlighted balloon there are also the areas with 50% and 90% of the simulated landings, and 50 of these as dots. The details give the place, the radius,
+  the time, and which part of the way has a measured wind. If the sonde falls silent, the last estimate stays. On the ground it is called *landed*.
 - **Temperature and humidity** need the calibration, which comes in 51 pieces, one per frame. So does the exact type. *Pressure* is only measured by some.
 - **Time** is GPS time, 18 seconds ahead of UTC, or UTC with sondes that send the newer blocks. **Altitude** is above the WGS84 ellipsoid, which differs from
   sea level by up to about 100 m, depending on where you are.
@@ -443,6 +446,26 @@ flowchart LR
   Interference is often a comb of lines. Lines are narrower than a sonde, so they come last when receivers are handed out, and don't stop the search.
   Bytes are repaired with the Reed-Solomon code, and then each block's checksum must fit as well. Impossible positions and jumps are dropped.
   Which part of the band comes next is decided in `server/balloonplan.py`, from seconds of signal, without a thread or the radio.
+- **The landing is a Monte Carlo simulation** (`radiokit/rs41/landing.py`). The sonde measures the wind in layers of 250 m on its way up, and drifts through them
+  again on its way down. Drawn at random are the altitude of the burst (28 ± 5 km, but above where it is), the speed of fall and how that changes, how the wind
+  has changed since it was measured, the wind in layers that weren't heard, and the ground (±100 m; terrain isn't known). It takes about 10 ms per balloon.
+  The random numbers are always the same, so the estimate doesn't jump about.
+
+  The spreads were set with 26 real flights and tested with 30 others ([MiRadOr](https://doi.org/10.5281/zenodo.24111862): RS41-SG, northern Germany in November 2025 and the
+  Netherlands in March 2026, CC BY 4.0). Distances are in km, to where the sonde was last heard below 1.5 km:
+
+  | Estimated | Still to drift | Typical error | 9 of 10 within | Landings inside the 90% area |
+  |---|---|---|---|---|
+  | rising, at 10 km | 32 | 53 | 99 | 97% |
+  | rising, at 15 km | 25 | 19 | 36 | 100% |
+  | 45 s after the burst | 20 | 4.2 | 22 | 100% |
+  | falling, at 15 km | 19 | 3.2 | 5.9 | 90% |
+  | falling, at 10 km | 13 | 2.4 | 4.4 | 90% |
+  | falling, at 6 km | 7 | 0.9 | 1.8 | 100% |
+  | falling, at 4 km | 4 | 0.8 | 1.4 | 100% |
+
+  These balloons burst at about 20 km, lower than most, so the estimates before the burst were worse than usual. If the flight was only heard from 8 km on, the error at the
+  burst was 9 km instead of 4. The weather was mostly calm: with fast changes, mountains or a parachute that fails, expect more.
 - **Packets are found without knowing the Doppler shift.** Receivers 3 kHz apart cover 11 kHz to each side, which is enough for the space station at
   437.825 MHz and for the dongle's error. The one that fits best is used, and the frequency measured from it. So this needs neither an orbit nor a
   location. At most 200 stations are kept. AIS uses the same framing (`radiokit/hdlc.py`).

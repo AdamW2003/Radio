@@ -75,7 +75,7 @@
       </p>
       <p>
         On the aircraft map, shapes are kinds of aircraft and colors are altitudes. A weather balloon has the shape of a
-        balloon while it rises and of a parachute while it falls; <b>What the map shows</b>
+        balloon while it rises and of a parachute while it falls, and a cross marks where it will probably land; <b>What the map shows</b>
         below the list explains them. In the details, <b>Received</b> is what an aircraft or balloon sends.
         <b>Inferred</b> is what radiokit makes of it, such as airline, airport and closest approach, and can be
         wrong.

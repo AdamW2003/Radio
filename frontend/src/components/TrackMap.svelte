@@ -78,6 +78,8 @@
     maxKm?: number;
     /** The map adjusts itself to show all items. Otherwise it starts, and stays, around home. */
     follow?: boolean;
+    /** Other places that the map adjusts itself to. */
+    also?: Position[];
     /** Show finer coastlines when looking closely. */
     fine?: boolean;
     /** Under everything, even the coastlines. Not part of the SVG. */
@@ -92,6 +94,7 @@
   let {
     items, home, highlight, highlighted, live, noun, mark, attribute, minKm, emptyKm, faintTrail, symbol,
     maxKm = MAX_KM, follow = true, fine = false, beneath, under, overlay, legend,
+    also = [],
   }: Props = $props(); // prettier-ignore
 
   const CLICK_PX = 4; // less movement than this is a click
@@ -147,7 +150,8 @@
   $effect.pre(() => {
     if (!origin || moved || highlighted || !width || !height) return;
     const shown = follow ? located : [];
-    const points = shown.map((l) => project(origin!, l.position)).filter((p) => Math.hypot(...p) < 600);
+    const places = [...shown.map((l) => l.position), ...also];
+    const points = places.map((p) => project(origin!, p)).filter((p) => Math.hypot(...p) < 600);
     if (atHome) points.push([0, 0]);
     const key = `${origin} ${width} ${height} ${shown.length > 0}`;
     const current = untrack(() => view);

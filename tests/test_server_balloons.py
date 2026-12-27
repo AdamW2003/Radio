@@ -38,7 +38,7 @@ from radiokit.server.workers import IqBlock
 from radiokit.sinks import SigMFRecorder
 from radiokit.sources import RtlSdrSource, SyntheticSource, Tone
 from radiokit.sources.base import SampleSource
-from radiokit.sources.synthetic import default_scene
+from radiokit.sources.synthetic import SimulatedSonde, default_scene
 from test_rs41 import NOON, SERIAL, TABLE, frame, scene
 from test_server_aircraft import AIRBAND, BEFORE, FM, GREENWICH, STATION, Clock
 from test_server_engine import wait_for
@@ -328,6 +328,61 @@ def test_a_sonde_that_loses_its_position(setup: Setup) -> None:
     b = setup.one
     assert (b["latitude"], b["position_s"], b["satellites"]) == (51, 5, 0)
     assert b["climb_ms"] is None
+
+
+def test_where_it_will_land(setup: Setup) -> None:
+    """A whole simulated flight, a frame every four seconds: the estimate comes true."""
+    sonde = SimulatedSonde(402.7e6, 7, 51.2, 1.5, begin_s=0, burst_m=22_000)
+    end = sonde.position(sonde._FLIGHT_S - 1)
+    setup.place = Location(latitude=51.0, longitude=3.0)
+    assert sonde.burst_s == 4400
+    estimates: dict[int, dict[str, Any]] = {}
+    second = 0
+    while (data := sonde.frame(second)) is not None:
+        report = read_frame(data)
+        assert report is not None
+        setup.clock.now += 4
+        setup.service._update((Frame(0, data, 0, 402.7e6, -40.0, 20.0), report), setup.clock.now)
+        if second in (20, 2000, 4300, 4700, 6000):
+            estimates[second] = setup.one["landing"]
+        second += 4
+    assert estimates[20] is None  # too early
+    errors = {
+        s: distance_km((e["latitude"], e["longitude"]), end) for s, e in estimates.items() if e
+    }
+    for s, e in errors.items():
+        assert e < 1.2 * estimates[s]["radius_km"], s
+    assert errors[4700] < 12 and errors[6000] < 4
+    assert estimates[2000]["burst_m"] > 10_000 and estimates[4700]["burst_m"] is None
+    assert estimates[2000]["wind_known"] < 0.6 < 0.95 < estimates[4700]["wind_known"]
+    late = estimates[6000]
+    early, latest = late["between_s"]
+    assert early < late["in_s"] < latest
+    assert early - 60 <= second - 6000 <= latest + 60
+    there = distance_km((51.0, 3.0), (late["latitude"], late["longitude"]))
+    assert late["distance_km"] == pytest.approx(there, rel=0.02)
+    assert (len(late["half"]), len(late["most"]), len(late["points"])) == (36, 36, 50)
+    # It is silent now. The estimate stays, and its time passes.
+    setup.clock.now += 3600
+    b = setup.one
+    assert b["stale"] and b["landing"]["in_s"] < 0
+    assert distance_km((b["landing"]["latitude"], b["landing"]["longitude"]), end) < 0.5
+
+
+def test_landed_and_still_heard(setup: Setup) -> None:
+    for i in range(40):
+        setup.fly(900 - 20 * i, -20)
+    assert setup.one["landing"] is not None
+    for _ in range(12):
+        setup.hear(enc.gps_time_block(NOON), enc.position_block(51.0, 3.0, 95, 0.1, 0, 0.0))
+    b = setup.one
+    assert (b["flight"], b["landing"]) == ("landed", None)
+
+
+def test_no_landing_without_a_flight(setup: Setup) -> None:
+    for _ in range(30):
+        setup.hear(enc.gps_time_block(NOON), enc.position_block(51.0, 3.0, 20, 0, 0, 0.0))
+    assert (setup.one["flight"], setup.one["landing"]) == ("level", None)
 
 
 def test_impossible_positions(setup: Setup) -> None:

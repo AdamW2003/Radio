@@ -110,10 +110,22 @@ contain any printable ASCII character. A value that a sonde didn't send is ``nul
       trail                 up to 240 positions of the whole flight, [latitude, longitude,
                             altitude_m], oldest first. The longer it is, the farther apart
      and these, which radiokit infers:
-      flight                "ascending", "burst" (within the last minute), "descending", "level"
+      flight                "ascending", "burst" (within the last minute), "descending", "level" or
+                            "landed" (it fell, and now stays where it is)
       burst                 it was seen rising and now falls
       highest_m             highest altitude received
       elevation_deg         above the horizon, from the stored location
+      landing               where it will probably land, or null if it isn't known (yet) or on the
+                            ground. Found by simulating the rest of the flight a thousand times
+                            with the winds it has measured itself:
+        latitude, longitude, distance_km, bearing_deg   middle of the simulated landings
+        radius_km             9 of 10 of them are this close to that
+        in_s, between_s       seconds until then, negative if that has passed; [earliest, latest]
+                              have 8 of 10 between them
+        burst_m               the altitude of the burst in the middle of them; null once it has
+        wind_known            part of the time until the landing with a measured wind, 0 to 1
+        half, most            outlines [[latitude, longitude], …] with 50% and 90% of them inside
+        points                50 of them, [latitude, longitude]
       estimated_pressure_hpa   from the altitude in a standard atmosphere, without a sensor
 
 The ``scan`` message is likewise everything the scanner knows::

@@ -38,7 +38,7 @@
 
   .details {
     display: block;
-    height: 352px;
+    height: 410px;
     padding-top: 8px;
     padding-bottom: 8px;
     overflow-y: auto;

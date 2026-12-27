@@ -7,7 +7,8 @@ It works whenever the radio receives a part of the band from 400.15 to 406 MHz. 
   :class:`~radiokit.server.balloonplan.Hunt`, which is told what was heard. The engine is asked to
   tune there.
 * A flight takes two hours. All of it is kept, with fewer points the longer it gets.
-* The last position is what someone looking for a landed sonde needs, so it stays for hours.
+* The last position is what someone looking for a landed sonde needs, so it stays for hours. Where
+  it will land is estimated all the time, see :mod:`radiokit.rs41.landing`.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from radiokit.rs41 import (
 )
 from radiokit.rs41.calibration import standard_pressure
 from radiokit.rs41.geodesy import elevation_deg
+from radiokit.rs41.landing import Landing, Sounding
 from radiokit.server.balloonplan import Hunt
 from radiokit.server.config import Location
 from radiokit.server.scanplan import SETTLE_S
@@ -66,7 +68,12 @@ _CLIMBS = 5
 #: A signal is listed as one that can't be read if it is this strong and not near a known sonde.
 _SIGNAL_DB, _NEAR_HZ = 0.0, 10e3
 
-Flight = Literal["ascending", "burst", "descending", "level"]
+#: The landing is estimated again after so many seconds. It takes about 10 ms.
+_LANDING_S = 10.0
+#: On the ground: slower than this over it, after a fall.
+_STILL_MS = 2.0
+
+Flight = Literal["ascending", "burst", "descending", "level", "landed"]
 
 
 class BalloonListener(Protocol):
@@ -105,6 +112,10 @@ class _Balloon:
     trail: list[tuple[float, float, int]] = field(default_factory=list)
     trail_seen: float = 0.0
     trail_step: float = _TRAIL_STEP_S
+    sounding: Sounding = field(default_factory=Sounding)
+    landing: Landing | None = None
+    #: When and from which phase of the flight that was estimated.
+    estimated: tuple[float, bool] | None = None
     #: The last position that was too far away to be true, and when.
     doubted: tuple[tuple[float, float], float, float] | None = None
 
@@ -134,6 +145,10 @@ class _Balloon:
         elif new.climb_ms is not None:
             self.climbs.append(new.climb_ms)
             self.has_risen = self.has_risen or self.climb > _LEVEL_MS
+            if new.speed_ms is not None and new.track is not None:
+                track = math.radians(new.track)
+                wind = new.speed_ms * math.sin(track), new.speed_ms * math.cos(track)
+                self.sounding.add(now, new.altitude_m, wind, new.climb_ms)
 
     @property
     def climb(self) -> float:
@@ -155,6 +170,7 @@ class _Balloon:
                 return False
             self.trail.clear()
             self.climbs.clear()
+            self.sounding, self.landing, self.estimated = Sounding(), None, None
             self.highest_m, self.has_risen, self.trail_step = None, False, _TRAIL_STEP_S
         self.position, self.altitude_m, self.position_seen = position, altitude, now
         self.doubted = None
@@ -176,8 +192,26 @@ class _Balloon:
         if self.climb > _LEVEL_MS:
             return "ascending"
         if self.climb >= -_LEVEL_MS:
-            return "level"
+            still = self.report.speed_ms is not None and self.report.speed_ms < _STILL_MS
+            return "landed" if self.sounding.falling and still else "level"
         return "burst" if self.has_risen and now - self.highest_seen < _BURST_S else "descending"
+
+    def estimate(self) -> Landing | None:
+        """Where it will land, or probably has if it isn't received any more."""
+        if self.position is None or self.altitude_m is None:
+            return None
+        if self.flight(self.position_seen) == "landed":
+            return None  # it is where it is
+        when, falling = self.position_seen, self.sounding.falling
+        if (
+            self.estimated is None
+            or falling != self.estimated[1]
+            or when - self.estimated[0] >= _LANDING_S
+            or (self.landing is None and when != self.estimated[0])
+        ):
+            self.estimated = when, falling
+            self.landing = self.sounding.landing(self.position, self.altitude_m)
+        return self.landing
 
 
 def _possible(
@@ -421,7 +455,30 @@ class BalloonService(Tracker[_Balloon, tuple[Frame, Report]]):
             "distance_km": distance,
             "bearing_deg": bearing,
             "elevation_deg": elevation,
+            "landing": self._describe_landing(b, place),
             "trail": [list(p) for p in b.trail],
+        }
+
+    def _describe_landing(self, b: _Balloon, place: Location | None) -> dict[str, Any] | None:
+        landing = b.estimate()
+        if landing is None or b.estimated is None:
+            return None
+        distance, bearing = from_here(place, landing.place)
+        passed = self._as_of - b.estimated[0]
+        early, middle, late = (round(s - passed) for s in landing.after_s)
+        return {
+            "latitude": landing.place[0],
+            "longitude": landing.place[1],
+            "radius_km": round(landing.radius_km, 1),
+            "in_s": middle,
+            "between_s": [early, late],
+            "burst_m": None if landing.burst_m is None else round(landing.burst_m, -2),
+            "wind_known": round(landing.wind_known, 2),
+            "distance_km": distance,
+            "bearing_deg": bearing,
+            "half": [list(p) for p in landing.half],
+            "most": [list(p) for p in landing.most],
+            "points": [list(p) for p in landing.points],
         }
 
 

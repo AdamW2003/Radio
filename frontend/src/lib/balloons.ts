@@ -4,7 +4,7 @@ import type { Detail } from "./details";
 import { compass, formatCountdown, formatDistance, formatTrack, UNKNOWN } from "./format";
 import type { Position } from "./geo";
 import { holdOrder } from "./order";
-import type { Balloon, BalloonSearch, BalloonState } from "./protocol";
+import type { Balloon, BalloonSearch, BalloonState, Landing } from "./protocol";
 import { formatAge } from "./ships";
 import { ALTITUDE_COLORS, colorIn, piecesOf, type AltitudeBand, type TrailPiece } from "./trail";
 
@@ -46,7 +46,7 @@ export function shapeOf(b: Balloon): Shape {
 export const SHAPES: [Shape, string][] = [
   ["balloon", "Rising under its balloon"],
   ["parachute", "Falling on its parachute"],
-  ["unknown", "Neither, or not known"],
+  ["unknown", "Neither, landed, or not known"],
 ];
 
 /** Digits in groups of three, with a space that doesn't break. */
@@ -100,6 +100,7 @@ const FLIGHTS: Record<NonNullable<Balloon["flight"]>, string> = {
   burst: "burst, falling now",
   descending: "descending",
   level: "neither rising nor falling",
+  landed: "landed",
 };
 
 /** Why temperature and humidity can be missing. */
@@ -151,6 +152,38 @@ export function receivedOf(b: Balloon): Detail[] {
   return out;
 }
 
+const minutes = (seconds: number): number => Math.max(0, Math.round(seconds / 60));
+
+/** "25 min (20 to 33)", or how long ago that was. */
+export function landingTime({ in_s, between_s: [early, late] }: Landing): string {
+  if (in_s < 0) return `perhaps ${formatAge(-in_s)} ago`;
+  return `${minutes(in_s)} min (${minutes(early)} to ${minutes(late)})`;
+}
+
+/** Next to the cross on the map. */
+export const landingLabel = (l: Landing): string =>
+  `${l.in_s < 0 ? "Landed here?" : "Landing"} ±${formatDistance(l.radius_km)} km`;
+
+/** The estimated landing. Nothing if it is on the ground, as that is where it is then. */
+function landingOf(b: Balloon): Detail[] {
+  const l = b.landing;
+  const how = "From 1000 simulated flights with the winds that it has measured itself";
+  if (b.flight === "landed" || b.encrypted) return [];
+  if (!l) return [["Landing", UNKNOWN, "Needs a position and some seconds of rising or falling"]];
+  const from = l.distance_km === null || l.bearing_deg === null ? null : [l.distance_km, l.bearing_deg] as const;
+  const digits = l.radius_km < 5 ? 3 : 2; // not more exact than it is
+  return [
+    ["Landing", `${l.latitude.toFixed(digits)}°, ${l.longitude.toFixed(digits)}°`, how],
+    ["Within", `${formatDistance(l.radius_km)} km of that`, "9 of 10 simulated flights land there. Terrain isn't taken into account"],
+    [l.in_s < 0 ? "Landed" : "Lands in", landingTime(l), "8 of 10 simulated flights land between these times"],
+    ...(from ? [["From you", `${formatDistance(from[0])} km, ${formatTrack(from[1])} ${compass(from[1])}`, "From the estimated landing place and your location"] as Detail] : []),
+    ...(l.burst_m === null
+      ? []
+      : [["Bursts at", `perhaps ${(l.burst_m / 1000).toFixed(0)} km`, "Nobody can know this. It makes the landing place much less certain"] as Detail]),
+    ["Winds", `${Math.round(l.wind_known * 100)}% measured`, "Part of the time until the landing. The rest is a guess"],
+  ];
+}
+
 /** What follows from what it has sent. */
 export function inferredOf(b: Balloon): Detail[] {
   const place = "From its position and yours";
@@ -168,6 +201,7 @@ export function inferredOf(b: Balloon): Detail[] {
       ? [["Pressure", b.estimated_pressure_hpa === null ? UNKNOWN : `about ${b.estimated_pressure_hpa.toPrecision(3)} hPa`,
           "Estimated from its altitude in a standard atmosphere"] as Detail]
       : []),
+    ...landingOf(b),
   ];
 }
 

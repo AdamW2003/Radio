@@ -139,6 +139,12 @@
         position. It stays for about three hours.
       </p>
       <p>
+        <b>The cross</b> is where it will probably land. Point at a balloon to see how sure that is: the dots are some of
+        1000 simulated flights. Half of them end in the inner area, and 9 of 10 in the outer one. They use the winds that
+        the balloon has measured on its way, and nothing from the internet. Before the burst this is only a rough guess,
+        because nobody knows when that will be. Hills aren't taken into account.
+      </p>
+      <p>
         A sonde that has landed can often only be heard from close by. Don't climb, trespass or go near roads,
         rails or power lines for one.
       </p>
