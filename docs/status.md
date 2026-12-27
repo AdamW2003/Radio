@@ -18,6 +18,7 @@ what hasn't. The [checklist](dongle-checklist.md) has a test for every open poin
 | Weather images (Meteor-M) | A stand-in for SatDump, written after its source code | Neither the real SatDump nor a real pass used yet |
 | Packet radio | Examples in the APRS specification | None received yet |
 | Meteors | Simulated echoes | None received yet |
+| Sensors (rtl_433) | Simulated signals, and recordings of real sensors made by others | **None heard** in about six minutes of listening at 433.92 and 868 MHz |
 | Bias tee, shortwave (direct sampling) | A pretend dongle | Not yet |
 
 ## Details
@@ -42,5 +43,16 @@ simulated images are measured to within 3 km. How large the error of real images
 
 **Meteors.** Of simulated echoes of 0.2 s, 96% are found at 10 dB over the noise in 25 Hz. That says nothing about how many real ones an
 antenna receives.
+
+**Sensors.** What was tested how:
+
+- *Simulated:* thermometers (Nexus) and tyres (Ford) made by radiokit are decoded by the real rtl_433, versions 23.11 and 25.12, in all
+  four bands with the right values. Most
+  automatic tests use a stand-in that imitates rtl_433 25.12; one CI job uses the real program. Tyres of other makes, and all other models, were never simulated.
+- *Real recordings by others:* of 53 files from [rtl_433_tests](https://github.com/merbanan/rtl_433_tests), rtl_433 alone finds something that
+  radiokit counts as a sensor in 30. Through radiokit it is 26. Of these recordings, 6 with sensors were made at 868 or 915 MHz. They have no license, so they
+  aren't among the tests.
+- *Received for real:* **nothing yet.** With a dongle, 290 s at 433.92 MHz and 50 s at 868 MHz brought no sensor. That may be the place, the antenna or the
+  time of day, or a mistake that only shows with real signals. The bands 315 and 915 MHz weren't tried.
 
 **Orbits.** The download has been tried against CelesTrak.

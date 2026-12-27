@@ -97,6 +97,16 @@ More examples are in [`examples/`](../examples). To add a decoder, preset, demod
 `radio ui` doesn't use `run_pipeline`. Its engine is the only reader of the source and hands each block to threads for the
 waterfall, audio, recording and each decoder, through bounded queues. How that works is in [ui.md](ui.md#how-it-works).
 
+## Other programs
+
+Two are used if they are installed, and neither is needed for anything else. Both run as separate processes with a list of arguments and without a shell, and
+none of their code is in radiokit, which is under the MIT license.
+
+| Program | For | How |
+|---|---|---|
+| [SatDump](https://github.com/SatDump/SatDump) | Weather images | Reads a finished recording |
+| [rtl_433](https://github.com/merbanan/rtl_433) (GPL-2.0) | Wireless sensors | Gets samples on its standard input while they are received, and prints JSON. How this is kept safe is in [ui.md](ui.md#how-it-works) |
+
 ## Repository layout
 
 ```
@@ -114,13 +124,15 @@ src/radiokit/
   packet/     1200 baud AFSK demodulator, AX.25 frames, APRS reports, encoder for simulation
   meteors/    echoes of meteors: narrow band, detector, transmitters, history, showers, clips,
               simulated echoes
+  sensors/    wireless sensors: bands, channel filter, rtl_433 as a separate program, its messages and units,
+              encoder for simulation
   hdlc.py     frames with flags, stuffed bits and a checksum, for AIS and packet radio
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml, satellites.toml, meteors.toml, showers.toml
   cli/        `radio` (typer)
   server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), packet radio,
-              aircraft, ships, balloons, scanner, meteors (echoes),
+              aircraft, ships, balloons, scanner, meteors (echoes), sensors (rtl_433),
               WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks

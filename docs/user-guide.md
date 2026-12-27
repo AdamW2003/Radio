@@ -1,13 +1,15 @@
 # User guide
 
-How to use radiokit in your browser: listen, record, and follow aircraft, balloons, ships, satellites and meteors.
+How to use radiokit in your browser: listen, record, and follow aircraft, balloons, ships, satellites, meteors and
+wireless sensors.
 For every setting and limit see [ui.md](ui.md); for the command line, [commands.md](commands.md).
 
 **Basics:** [Start it](#start-it) · [Your first station](#your-first-station) · [The screen](#the-screen) · [Tuning](#tuning) ·
 [Antenna length](#antenna-length) · [Gain](#gain) · [Recording](#recording)
 
 **What to receive:** [Space station](#space-station-pictures-and-passes) · [Aircraft](#aircraft) · [Weather balloons](#weather-balloons) ·
-[Ships](#ships) · [Satellites](#satellites) · [Scanner](#scanner) · [Meteors](#meteors)
+[Ships](#ships) · [Satellites](#satellites) · [Scanner](#scanner) · [Meteors](#meteors) ·
+[Sensors](#sensors)
 
 **Reference:** [Shortcuts](#shortcuts) · [Where your files are](#where-your-files-are) · [If something is wrong](#if-something-is-wrong)
 
@@ -47,7 +49,7 @@ Only one program can use the dongle at a time, so close other SDR programs first
 ## The screen
 
 - **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Balloons*](#weather-balloons), [*Ships*](#ships), [*Satellites*](#satellites),
-  [*Scanner*](#scanner) and [*Meteors*](#meteors), then frequency, tuning step, mode, Play, volume, Record, Recordings and SSTV.
+  [*Scanner*](#scanner), [*Meteors*](#meteors) and [*Sensors*](#sensors), then frequency, tuning step, mode, Play, volume, Record, Recordings and SSTV.
 - **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
 - **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
 - **Highlighted channel:** what you are listening to.
@@ -90,7 +92,8 @@ don't matter, except for aircraft. Every page of the browser interface shows the
 | Amateur radio (2 m), space station | 146 MHz | 49 cm |
 | Ships (AIS), marine radio | 162 MHz | 44 cm |
 | Weather balloons | 403 MHz | 17.7 cm |
-| Sensors, remote controls, space station (packet radio, 70 cm) | 434 MHz | 16 cm |
+| Sensors (Europe), space station (packet radio, 70 cm) | 434 MHz | 16 cm |
+| Sensors in the other bands | 315, 868, 915 MHz | 22.6, 8.2, 7.8 cm |
 | Aircraft positions (ADS-B) | 1090 MHz | 6.5 cm |
 
 Near a window or outside is best, away from computers. Hold it upright first, then try it flat.
@@ -315,6 +318,36 @@ The details of an echo have its sound, and **Setup** can save a clip of every pr
 More, also about adding transmitters of your own: [meteors.md](meteors.md). The calendar is an extract from lists of the
 [International Meteor Organization](https://www.imo.net) and the [IAU Meteor Data Center](https://www.iaumeteordatacenter.org).
 
+## Sensors
+
+Many small devices report by radio what they measure: outdoor thermometers, weather stations, soil and pool sensors, energy monitors, and the
+pressure sensors in the tyres of most newer cars. The **Sensors** tab lists those it hears. They are decoded by
+[rtl_433](https://github.com/merbanan/rtl_433), a free program that knows hundreds of models. Install it once:
+
+```bash
+sudo apt install rtl-433
+```
+
+1. Set each leg of the dipole to the length that the tab shows: 16 cm for 433.92 MHz. Hold it upright, near a window.
+2. Open **Sensors** and choose the **Band**: 433.92 MHz in the UK and Europe, where most car tyres use it, too; 868 MHz also in Europe; 315 MHz, with many
+   car tyres, and 915 MHz in North America. The radio receives one of them at a time.
+3. Press **Start listening**. This retunes the radio. **Stop listening** goes back to what you were receiving.
+4. Give it ten minutes. Most sensors send only every minute or so.
+
+**An empty list is normal.** Tyre sensors are weak, usually heard over some tens of meters at most, and many are silent while the car is parked. A strong
+signal doesn't mean that a sensor is near: walls, the antenna and the sensor itself matter as much.
+
+**Which one is mine?** Click a sensor to see all that it sent, with small charts. Compare the values with the display of your thermometer, or drive your
+car a little. Then give it a name and tick **This one is mine**: it stays in the list and comes first, and the tab can warn you when its battery is low
+or a tyre has less pressure than you set. It only can while it listens and hears the sensor, so **don't rely on it for your safety**. Two devices
+can have the same model, ID and channel, and some get a new ID with a new battery.
+
+**Other people's sensors** are heard, too. radiokit forgets them after ten minutes and never stores or logs them. It only receives. Remote controls,
+car keys, alarm systems and utility meters are left out on purpose. What you may receive and pass on depends on where you live: see the
+[legal note](../README.md#legal).
+
+**Try it without a dongle:** with `uv run radio ui --simulate`, two thermometers and two tyres send every few seconds. This needs rtl_433 as well.
+
 ## Shortcuts
 
 | Key | Action | Key | Action |
@@ -328,8 +361,8 @@ More, also about adding transmitters of your own: [meteors.md](meteors.md). The 
 | ? | Show this list | | |
 
 In the **Aircraft**, **Balloons**, **Ships** and **Satellites** tabs, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows everything, **Esc** lets go of the
-highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner** and **Meteors** tabs, Space, M, R, ? and Esc work the
-same way. The other keys do nothing in these tabs.
+highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner**, **Meteors** and **Sensors** tabs, Space, M, R, ? and Esc
+work the same way. The other keys do nothing in these tabs.
 
 ## Where your files are
 
@@ -343,9 +376,10 @@ same way. The other keys do nothing in these tabs.
 | Your location and settings for passes | `~/.config/radiokit/station.json` |
 | Your own presets | `~/.config/radiokit/presets.toml` ([how to write them](extending.md#adding-a-preset)) |
 | Your own transmitters for meteors | `~/.config/radiokit/meteors.toml` ([how to write them](meteors.md#transmitters)) |
+| Sensors that you have named or marked as yours | `~/.config/radiokit/sensors.json` |
 | Downloaded orbits | `~/.cache/radiokit/` |
 
-Aircraft, ships, balloons, packets and scan results are only kept in memory, and are gone when `radio ui` ends.
+Aircraft, ships, balloons, packets, scan results and all other sensors are only kept in memory, and are gone when `radio ui` ends.
 
 ## If something is wrong
 
@@ -362,6 +396,8 @@ Aircraft, ships, balloons, packets and scan results are only kept in memory, and
 | Nothing found (Balloons) | Try around 00 and 12 UTC. Each antenna leg 17.7 cm, upright, outside or at a window. Leave it running |
 | *Nothing heard yet* (Scanner) | Try *FM broadcast* first: it is always busy. Then check the antenna, and move *Sensitivity* to the left |
 | *No echoes yet* (Meteors) | Listen in the hours before dawn. Is the antenna right for the frequency, and outdoors? Try the next transmitter |
+| *Nothing heard* (Sensors) | That is normal at first: give it ten minutes. Each antenna leg 16 cm for 433.92 MHz, upright, near a window. Is it the right band for where you live? |
+| *This needs rtl_433* (Sensors) | `sudo apt install rtl-433`. The tab notices it by itself |
 | No sound | Press **Play**; check **Mute**, the volume, and that squelch isn't *closed* |
 | *Dropped samples* or *Behind* | Choose a lower sample rate, use another USB port, close heavy programs |
 | *Audio dropouts* | Close heavy programs. On a laptop, plug in the charger |
