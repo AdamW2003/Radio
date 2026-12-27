@@ -1,6 +1,7 @@
 # Browser interface (`radio ui`)
 
-`radio ui` runs a small web server on your computer and opens a page with a live waterfall.
+`radio ui` runs a small web server on your computer and opens a page with a live waterfall. This page describes every tab in detail, and
+how it works inside. New here? Start with the [user guide](user-guide.md).
 
 ```bash
 uv sync --extra ui            # or: pip install 'radiokit[ui]'
@@ -196,7 +197,7 @@ the ship's own receiver, and anybody can send anything.
 - An IQ recording made at 162 MHz with exactly 288 kS/s shows its ships when it is played.
 - On the command line: `radio decode ais`, with `--json` for all fields or `--nmea` for AIVDM sentences, which other programs read. With
   `--file`, a recording may have any center and sample rate that include both channels.
-- What may be received, and passed on, differs by country: see the legal note in the [README](../README.md).
+- What may be received, and passed on, differs by country: see the [legal note](../README.md#legal).
 
 ### Balloons
 
@@ -229,7 +230,7 @@ more. Other types, such as Graw DFM or Meteomodem M10 and M20, can't be read. Op
 - An IQ recording of a part of the band shows its sondes when it is played.
 - On the command line: `radio decode rs41 --preset rs41`, with `--json` for all fields. `--file` reads a recording.
 - Balloons are only kept in memory. **Nothing is looked up online, and nothing is uploaded.** Your location is only used on this computer.
-- What may be received, and passed on, differs by country: see the legal note in the [README](../README.md).
+- What may be received, and passed on, differs by country: see the [legal note](../README.md#legal).
 
 ### Satellites
 
@@ -336,7 +337,7 @@ The **Scanner** tab sweeps a band, lists the frequencies in use, and counts how 
 - **The table** is sorted by how often or by frequency, and stays in order while you point at it. The 200 frequencies heard most are kept.
 - **Clear results** starts counting again. Scanning another band starts a new list. **Ignore** hides a frequency until the page is closed.
 - Results are only kept in memory, never in logs or files, and are gone when `radio ui` ends.
-- Nothing says who is transmitting. What may be received differs by country: see the legal note in the [README](../README.md).
+- Nothing says who is transmitting. What may be received differs by country: see the [legal note](../README.md#legal).
 
 ### Meteors
 
@@ -379,10 +380,15 @@ The **Meteors** tab listens for echoes of a distant transmitter from the trails 
 - With the simulated radio, the history is invented, kept in memory only, and marked *Simulated*.
 - Listening goes on with the page closed. It ends if the radio is unplugged or the computer goes to sleep, and doesn't start again by itself.
 
+### Narrow windows
+
+Everything can be reached in a window 420 px wide. The bars at the top then take several rows, and below 760 px the lists of aircraft,
+balloons, ships and satellites are under their map instead of beside it.
+
 ### Status
 
 The bottom bar shows **Dropped samples** (lost between the dongle and radiokit, so missing for
-everything) and **Rows/s**. *Behind* appears if this computer cannot process the signal in real
+everything), **Rows/s** of the waterfall and **Frames/s** of the page. *Behind* appears if this computer cannot process the signal in real
 time; choose a lower sample rate.
 
 ## Who can connect
@@ -502,6 +508,21 @@ flowchart LR
   recorded is taken out, so that another one gets its turn.
 - **Settings survive changes of the program.** A part of `station.json` that isn't understood is left out; the location is kept.
 - The message format is documented in `radiokit/server/protocol.py`.
+
+## Performance
+
+Measured on 27 December 2026 for one minute with `node frontend/e2e/endurance.mjs 1`, on a laptop with a Core i7-11800H: the simulated radio at
+2.4 MS/s, a 4096-point waterfall, FM audio, and IQ and audio being recorded.
+
+| | Simulated radio | Dongle |
+|---|---|---|
+| Processor, in % of one core | 83 to 89, including the making of the signals | not measured yet |
+| Memory of the server | 162 MB, steady | |
+| Memory of the page | 40 MB, steady | |
+| Waterfall | 30 rows/s, 60 frames/s | |
+| Samples dropped, audio dropouts | 0, 0 | |
+
+Longer runs, and those with a dongle, are in the [checklist](dongle-checklist.md#3-endurance).
 
 ## Working on the frontend
 

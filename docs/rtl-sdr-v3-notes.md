@@ -124,9 +124,10 @@ of 0, because librtlsdr returns an error when "changing" to the current value.
 
 ## Antenna tips
 
-- The V3 kit's **telescopic dipole** gets you started. Each element should be about a quarter
-  wavelength: `λ/4 = 75 m / f[MHz]`, so ~75 cm for FM broadcast, ~53 cm for 137-146 MHz, ~17 cm
-  for 433 MHz, and ~6.9 cm for 1090 MHz.
+- The V3 kit's **telescopic dipole** gets you started. Each element should be 5% shorter than a quarter
+  wavelength: `71.3 m / f[MHz]`. That is 71 cm for FM broadcast, 52 cm for 137 MHz, 49 cm for 146 MHz,
+  44 cm for ships (162 MHz), 17.7 cm for weather balloons (403 MHz), 16 cm for 433 MHz and 6.5 cm for
+  1090 MHz. The browser interface shows the length for whatever it receives.
 - For 137 MHz satellites, a **V-dipole** (elements at 120°, horizontal) or a QFH works well.
 - **Height and location beat gain.** Mount the antenna outdoors and away from electronics.
   Keep the coax short, or use low-loss coax: loss grows quickly at UHF/L-band (ADS-B).
