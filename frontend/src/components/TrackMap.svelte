@@ -62,7 +62,7 @@
     highlight: Highlight;
     highlighted: string | null;
     live: boolean;
-    /** What they are: "aircraft", "ships". */
+    /** What they are: "aircraft", "balloons", "ships". */
     noun: string;
     /** Class of a symbol, and the attribute with its id. */
     mark: string;
@@ -86,10 +86,12 @@
     under?: Snippet<[origin: Position]>;
     /** More under the items, in px. */
     overlay?: Snippet<[frame: MapFrame]>;
+    /** In a corner, what colors mean. Not part of the SVG. */
+    legend?: Snippet;
   }
   let {
     items, home, highlight, highlighted, live, noun, mark, attribute, minKm, emptyKm, faintTrail, symbol,
-    maxKm = MAX_KM, follow = true, fine = false, beneath, under, overlay,
+    maxKm = MAX_KM, follow = true, fine = false, beneath, under, overlay, legend,
   }: Props = $props(); // prettier-ignore
 
   const CLICK_PX = 4; // less movement than this is a click
@@ -379,6 +381,7 @@
       The map appears with the first position{homePosition ? "" : ", or when you enter your location"}.
     </p>
   {/if}
+  {#if legend && located.length}<div class="legend" data-testid="legend">{@render legend()}</div>{/if}
   {#if failed}<p class="failed" role="alert">The coastlines could not be loaded.</p>{/if}
   {#if !live && items.length}<p class="badge" data-testid="not-live">Not live</p>{/if}
   <div class="buttons">
@@ -589,6 +592,25 @@
     max-width: 80%;
     transform: translateX(-50%);
     text-align: center;
+  }
+
+  .legend {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    padding: 4px 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-size: 11px;
+    pointer-events: none;
+  }
+
+  /* The map is narrow then, and the scale needs the corner next to it. */
+  @media (max-width: 960px) {
+    .legend {
+      bottom: 30px;
+    }
   }
 
   .failed {

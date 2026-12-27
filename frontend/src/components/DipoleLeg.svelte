@@ -8,8 +8,10 @@
     freq: number | null;
     /** What it is for, if the page receives different things. */
     of?: string;
+    /** Also say the millimeters. */
+    exact?: boolean;
   }
-  let { freq, of }: Props = $props();
+  let { freq, of, exact = false }: Props = $props();
 </script>
 
 {#if freq}
@@ -18,7 +20,7 @@
       Antenna: <b>a long wire</b>, not the dipole
     {:else}
       <span title="A quarter of the wavelength at {formatFreqInput(freq)} MHz, less 5% for real wires">
-        Each dipole leg: <b>{formatLeg(dipoleLeg(freq))}</b>{of ? ` for ${of}` : ""}
+        Each dipole leg: <b>{formatLeg(dipoleLeg(freq), exact)}</b>{of ? ` for ${of}` : ""}
       </span>
     {/if}
   </span>

@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   SOURCE_PROBLEMS,
   type AircraftState,
+  type BalloonState,
   type ClipSettings,
   type EchoRow,
   type EchoState,
@@ -41,6 +42,7 @@ import {
   type SstvSettings,
   type SstvState,
   type Stats,
+  type Tracked,
   type TransmitterKind,
 } from "./protocol";
 import { stepFor } from "./scanner";
@@ -77,7 +79,7 @@ export type EchoView = (typeof ECHO_VIEWS)[number];
 /** The id of a transmitter, or a frequency of the user's. */
 export type EchoTarget = string | { freq: number; kind: TransmitterKind };
 
-export const TABS = ["receiver", "aircraft", "ships", "satellites", "scanner", "meteors"] as const;
+export const TABS = ["receiver", "aircraft", "balloons", "ships", "satellites", "scanner", "meteors"] as const;
 export type Tab = (typeof TABS)[number];
 export type RecordChoice = "both" | "iq" | "audio";
 
@@ -200,6 +202,7 @@ class Radio {
   satellites = $state.raw<SatelliteState | null>(null);
   aircraft = $state.raw<AircraftState | null>(null);
   ships = $state.raw<ShipState | null>(null);
+  balloons = $state.raw<BalloonState | null>(null);
   scan = $state.raw<ScanState | null>(null);
   echoes = $state.raw<EchoState | null>(null);
   /** Channels that the scanner doesn't show, by frequency. Forgotten when the page is closed. */
@@ -284,6 +287,8 @@ class Radio {
           this.aircraft = m;
         } else if (m.type === "ships") {
           this.ships = m;
+        } else if (m.type === "balloons") {
+          this.balloons = m;
         } else if (m.type === "scan") {
           this.scan = m;
         } else if (m.type === "echoes") {
@@ -422,18 +427,24 @@ class Radio {
   }
 
   /** Start tracking, which retunes the radio, or go back to what it received before. */
-  setTracking(what: "aircraft" | "ships", on: boolean): Promise<boolean> {
+  setTracking(what: Tracked, on: boolean): Promise<boolean> {
     return this.send({ cmd: "track", on, what });
   }
 
+  /** Search for weather balloons, also again, or listen for them at a frequency in Hz. */
+  trackBalloons(freq: number | null): Promise<boolean> {
+    return this.send({ cmd: "track", on: true, what: "balloons", ...(freq === null ? {} : { freq }) });
+  }
+
   /** What else that the radio was asked to do ends if it is asked for `next`. */
-  endedBy(next: "aircraft" | "ships" | "scanning" | "meteors"): string {
+  endedBy(next: Tracked | "scanning" | "meteors"): string {
     const listening = this.echoes && this.echoes.status !== "stopped";
     if (next !== "meteors" && listening) return " and ends listening for meteors";
     if (next !== "aircraft" && this.aircraft?.started_here) return " and ends aircraft tracking";
     if (next !== "ships" && this.ships?.started_here) return " and ends ship tracking";
+    if (next !== "balloons" && this.balloons?.started_here) return " and ends balloon tracking";
     const scanning = this.scan && this.scan.status !== "stopped";
-    if ((next === "ships" || next === "meteors") && scanning) return " and ends scanning";
+    if (next !== "scanning" && scanning) return " and ends scanning";
     return "";
   }
 

@@ -317,7 +317,9 @@ export interface Aircraft {
   trail: [latitude: number, longitude: number, altitude_ft: number | null][];
 }
 
-/** What tracking aircraft and tracking ships have in common. */
+export type Tracked = "aircraft" | "ships" | "balloons";
+
+/** What tracking aircraft, ships and balloons has in common. */
 export interface TrackingState {
   status: "live" | "paused" | "playback" | "stopped";
   /** By the command to track, which can therefore be undone. */
@@ -386,6 +388,95 @@ export interface ShipState extends TrackingState {
   /** How many messages of each type were received. */
   types: Record<string, number>;
   ships: Ship[];
+}
+
+/**
+ * A weather balloon (RS41 radiosonde). null means that it wasn't received. Texts can contain any
+ * printable character.
+ */
+export interface Balloon {
+  serial: string;
+  /** Such as "RS41-SGP". "RS41" until the exact type is known. */
+  kind: string;
+  /** A military one. Only the serial number, frame, battery and signal are known. */
+  encrypted: boolean;
+  /** Hz, as measured with the dongle, and what the transmitter is set to. */
+  freq: number;
+  set_freq: number | null;
+  /** Seconds since it was switched on. */
+  frame: number;
+  /** ISO 8601 without a time zone. GPS time is 18 s ahead of UTC. */
+  time: string | null;
+  time_scale: "GPS" | "UTC" | null;
+  latitude: number | null;
+  longitude: number | null;
+  /** Above the WGS84 ellipsoid. */
+  altitude_m: number | null;
+  speed_ms: number | null;
+  /** Direction of flight, degrees. */
+  track: number | null;
+  climb_ms: number | null;
+  satellites: number | null;
+  battery_v: number | null;
+  temperature_c: number | null;
+  humidity: number | null;
+  /** Only with a pressure sensor. */
+  pressure_hpa: number | null;
+  /** Parts of the calibration that have been received, of 51. */
+  calibration: number;
+  noticed_descent: boolean;
+  /** Until the transmitter switches off, while that timer runs, and what it is set to. */
+  kill_countdown_s: number | null;
+  kill_after_s: number | null;
+  /** From attached instruments, not interpreted. */
+  xdata: string[];
+  signal_db: number;
+  snr_db: number | null;
+  frames: number;
+  /** Bytes that were wrong and have been repaired. */
+  corrected: number;
+  seen_s: number;
+  position_s: number | null;
+  stale: boolean;
+  // What radiokit infers.
+  flight: "ascending" | "burst" | "descending" | "level" | null;
+  /** It was seen rising, and now falls. */
+  burst: boolean;
+  highest_m: number | null;
+  estimated_pressure_hpa: number | null;
+  distance_km: number | null;
+  bearing_deg: number | null;
+  elevation_deg: number | null;
+  /** The whole flight, oldest first. */
+  trail: [latitude: number, longitude: number, altitude_m: number][];
+}
+
+/** Where the radio listens for balloons. Frequencies in Hz. */
+export interface BalloonSearch {
+  /**
+   * "staying": where something was found. "manual": at `freq`, which was typed in. "fixed": the
+   * radio was not tuned for balloons, but receives some of their band.
+   */
+  phase: "searching" | "staying" | "manual" | "fixed" | null;
+  freq: number | null;
+  /** What is received or searched now. */
+  window: [from: number, to: number] | null;
+  part: number | null;
+  parts: number | null;
+  /** Sweeps in which nothing was found. */
+  sweeps: number;
+  /** Until it searches again, if nothing is received. */
+  patience_s: number | null;
+}
+
+export interface BalloonState extends TrackingState {
+  type: "balloons";
+  search: BalloonSearch;
+  /** As wide as a sonde, but can't be read. */
+  signals: { freq: number; snr_db: number }[];
+  /** Why tracking ended by itself. */
+  problem: string | null;
+  balloons: Balloon[];
 }
 
 export type ScanMode = "am" | "nbfm" | "wbfm";
@@ -926,6 +1017,7 @@ export type ServerMessage =
   | SatelliteState
   | AircraftState
   | ShipState
+  | BalloonState
   | ScanState
   | EchoState
   | Stats
@@ -944,7 +1036,7 @@ export type Request =
   | { cmd: "record"; iq: boolean; audio: boolean }
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
-  | { cmd: "track"; on: boolean; what: "aircraft" | "ships" }
+  | { cmd: "track"; on: boolean; what: Tracked; freq?: number }
   | { cmd: "scan"; on: true; band: string | ScanRange; threshold_db: number }
   | { cmd: "scan"; on: false }
   | { cmd: "scan_clear" }

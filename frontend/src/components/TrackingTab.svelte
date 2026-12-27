@@ -1,18 +1,28 @@
 <script lang="ts">
-  /** What the tabs for aircraft and ships have in common: status, start and stop, map and list. */
+  /** What the tabs for aircraft, ships and balloons have in common: status, start and stop, map and list. */
   import type { Snippet } from "svelte";
-  import { SOURCE_PROBLEMS, type TrackingState } from "../lib/protocol";
+  import { SOURCE_PROBLEMS, type Tracked, type TrackingState } from "../lib/protocol";
   import { radio } from "../lib/radio.svelte";
   import DipoleLeg from "./DipoleLeg.svelte";
   import MapTab from "./MapTab.svelte";
 
   interface Props {
-    what: "aircraft" | "ships";
+    what: Tracked;
     info: TrackingState | null;
     /** The list has something in it, which is this. */
     count: string | null;
-    /** Where the radio is tuned to, MHz. */
+    /** Where the radio is tuned to, MHz. For a band, its middle. */
     mhz: number;
+    /** The same in words, if it isn't a single frequency. */
+    band?: string;
+    /** What there is to say while receiving, if it is more than the count. */
+    doing?: { word: string; text: string } | null;
+    /** What starting does, if it is more than tuning to `mhz`. It is then also possible later. */
+    onstart?: () => Promise<unknown>;
+    /** Before the button that starts, given whether commands can be sent, and how to start. */
+    options?: Snippet<[ready: boolean, start: () => void]>;
+    /** Name of that button while tracking. */
+    againLabel?: string;
     startLabel: string;
     /** How long the list keeps what is no longer heard. */
     silence: string;
@@ -23,11 +33,14 @@
     /** Below the list and the location, given whether commands can be sent, and how to. */
     more: Snippet<[ready: boolean, run: (command: () => Promise<unknown>) => Promise<void>]>;
   }
-  let { what, info, count, mhz, startLabel, silence, hint, map, list, more: below }: Props = $props();
+  let {
+    what, info, count, mhz, band, doing = null, onstart, options, againLabel, startLabel, silence, hint, map,
+    list, more: below,
+  }: Props = $props(); // prettier-ignore
 
   let busy = $state(false);
 
-  const frequency = $derived(`${mhz} MHz`);
+  const frequency = $derived(band ?? `${mhz} MHz`);
 
   const engine = $derived(radio.engine);
   const ready = $derived(radio.link === "open" && info !== null && engine !== null && !busy);
@@ -44,6 +57,7 @@
     if (radio.link !== "open") return { word: "Not connected", text: "" };
     switch (info?.status) {
       case "live":
+        if (doing) return { ...doing, hint: !count && engine?.source.kind === "rtlsdr" };
         return count
           ? { word: "Tracking", text: `${count}.` }
           : { word: "Tracking", text: nothing, hint: engine?.source.kind === "rtlsdr" };
@@ -64,6 +78,8 @@
     }
   });
 
+  const start = () => run(onstart ?? (() => radio.setTracking(what, true)));
+
   async function run(command: () => Promise<unknown>) {
     busy = true;
     await command();
@@ -82,24 +98,30 @@
       {#if simulated}<span class="tag">{simulated}</span>{/if}
     </p>
     {#if status.hint}<p class="muted" data-testid="hint">{hint}</p>{/if}
-    <DipoleLeg freq={mhz * 1e6} />
-    <div class="action">
+    <DipoleLeg freq={mhz * 1e6} exact={what === "balloons"} />
+    <div class={["action", what]}>
       {#if info?.started_here}
+        {@render options?.(ready, start)}
+        {#if againLabel}<button disabled={!ready} onclick={start}>{againLabel}</button>{/if}
         <button disabled={!ready} onclick={() => run(() => radio.setTracking(what, false))}>
           Stop tracking
         </button>
       {:else if info?.status === "live"}
-        <span class="muted" id="track-note">Tuned to {frequency} in the Receiver tab.</span>
+        <span class="muted" id="track-note">
+          Tuned to {band ? "this band" : frequency} in the Receiver tab.
+        </span>
+        {#if onstart}<button disabled={!ready} onclick={start}>{startLabel}</button>{/if}
         <button disabled={!ready} aria-describedby="track-note" onclick={() => run(() => radio.stop())}>
           Stop radio
         </button>
       {:else if info?.status !== "playback"}
         <span class="muted" id="track-note">Retunes the radio to {frequency}{radio.endedBy(what)}.</span>
+        {@render options?.(ready, start)}
         <button
           class="primary"
           disabled={!ready}
           aria-describedby="track-note"
-          onclick={() => run(() => radio.setTracking(what, true))}>{startLabel}</button
+          onclick={start}>{startLabel}</button
         >
       {/if}
     </div>
@@ -132,5 +154,15 @@
     gap: 10px;
     margin-left: auto;
     white-space: nowrap;
+  }
+
+  /* With a field in it, this is too long for one line of a narrow window. */
+  .action.balloons {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .action.balloons .muted {
+    white-space: normal;
   }
 </style>

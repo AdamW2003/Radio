@@ -5,7 +5,7 @@
   import LocationForm from "./LocationForm.svelte";
 
   interface Props {
-    /** What they are: "aircraft", "ships", "satellites". */
+    /** What they are: "aircraft", "balloons", "ships", "satellites". */
     what: string;
     /** Why one may want to enter a location. */
     why: string;
@@ -21,9 +21,9 @@
   const home = $derived(radio.passes?.location ?? null);
 </script>
 
-<div class="head">{@render head()}</div>
+<div class={["head", what]}>{@render head()}</div>
 
-<div class="body">
+<div class={["body", what]}>
   {@render map()}
   <aside class={what} aria-label="List of {what}">
     {@render list()}
@@ -53,6 +53,12 @@
     padding: 6px 12px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
+  }
+
+  /* There is more to say here. In a small window it takes a second row. */
+  .head.balloons {
+    flex-wrap: wrap;
+    gap: 6px 14px;
   }
 
   .head :global(p) {
@@ -92,6 +98,31 @@
   aside.satellites > :global(.scroll),
   aside.aircraft > :global(.scroll) {
     min-height: 246px;
+  }
+
+  /* There are never many of them. */
+  aside.balloons > :global(.scroll) {
+    min-height: 180px;
+  }
+
+  /* In a narrow window, the map is above the list rather than out of it. */
+  @media (max-width: 760px) {
+    .body.balloons {
+      flex-direction: column;
+      overflow-y: auto;
+    }
+
+    .body.balloons > :global(:first-child) {
+      flex: none;
+      height: 300px;
+    }
+
+    aside.balloons {
+      width: auto;
+      border-left: none;
+      border-top: 1px solid var(--line);
+      overflow-y: visible;
+    }
   }
 
   aside :global(section) {

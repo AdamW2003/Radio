@@ -1,4 +1,4 @@
-/** Which aircraft, ship, satellite, channel or echo is highlighted, shared by the map or graph and the table. */
+/** Which aircraft, balloon, ship, satellite, channel or echo is highlighted, shared by the map or graph and the table. */
 
 export class Highlight {
   /** Under the pointer, in either. */
@@ -36,6 +36,8 @@ export class Highlight {
 
 /** Of an aircraft, by its address. */
 export const highlight = new Highlight();
+/** Of a balloon, by its serial number. */
+export const balloonHighlight = new Highlight();
 /** Of a ship, by its MMSI. */
 export const shipHighlight = new Highlight();
 /** Of a satellite, by its id, or of one of its passes. See `lib/satellites.ts`. */
