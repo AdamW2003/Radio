@@ -136,8 +136,8 @@ class WbfmDemod(_FmBase):
     Channel ±100 kHz at ≥ 240 kS/s, 75 kHz deviation, 50 µs de-emphasis by default (pass
     ``deemphasis_us=75`` in the Americas), 15 kHz audio.
 
-    Stereo (the 19 kHz pilot and the 38 kHz L-R subcarrier) and RDS are not decoded; see
-    *Future work* in the README.
+    Stereo (the 19 kHz pilot and the 38 kHz L-R subcarrier) is not decoded; see *Future work* in
+    the README. RDS has a receiver of its own, :mod:`radiokit.rds`.
     """
 
     name = "wbfm"

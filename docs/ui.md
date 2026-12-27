@@ -37,6 +37,25 @@ uv run radio ui -f 145.8M     # start the dongle right away
 - FFT size, speed, tuning and mode are shared by all open pages. Colors, range, averaging and volume
   belong to each browser.
 
+### Station names (RDS)
+
+In WBFM a strip below the top bar shows what the station says about itself. It is always as high as this, so nothing moves when a text arrives.
+
+- **Name, type of programme, text,** in this order. What doesn't fit is cut off, and complete under **Details** and in the tooltip.
+- **A name is shown when it is confirmed:** all four parts of it without an error, and then all four again, the same. If a part differs, it starts over. So it is
+  never half a name, or a mix of two.
+- **Names that change.** Many stations send texts in place of the name. If it changes three times within 30 seconds, the details say *(changes)*, and the piece
+  that makes up at least 40% of what was received is shown all the time. If there is none, the latest is shown.
+- **A text is shown when it is complete.** While a new one is being received the old one stays, for at most 10 seconds.
+- **Details:** *Reception* is the part of the blocks of data in the last 5 seconds that had no errors, in steps of 5%. *Code (PI)* tells stations apart that
+  have the same name. *Types from* says whether the names of types are those of Europe (RDS) or North America (RBDS). Nothing in the signal says which are
+  meant, so it follows **De-emphasis**: 75 µs is North America, 50 µs or *Off* is Europe. (South Korea, with 75 µs, gets the wrong ones.)
+- **Another frequency clears it at once.** If a station can't be received any more, what is known of it stays for 30 seconds.
+- **It doesn't depend on the bandwidth** chosen for listening, but needs 100 kHz of the band on both sides of the station. With a small sample rate and a narrow
+  bandwidth the center can be too far away for that; the strip then says so.
+- **Left out:** alternative frequencies, the name of the type (PTYN), the parts of a text that are artist and title (RT+), traffic messages (TMC) and paging.
+  Only the Latin character set is known, not the Greek and Cyrillic ones.
+
 ### Dongle controls
 
 - **Gain** is automatic or one of the tuner's valid steps. If *Signal is clipping* appears, lower
@@ -457,6 +476,8 @@ flowchart LR
     ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
     SCN --> HUB
     ENG -->|"bounded queue"| AUD["Audio thread<br/>Demodulator → 48 kHz"]
+    ENG -->|"bounded queue (0.9 s)"| RDS["RDS thread<br/>FM → 57 kHz → bits → name, text"]
+    RDS --> HUB
     ENG -->|"bounded queue (4 s)"| ECH["Echoes thread<br/>narrow band → spectra → echoes"]
     ECH --> HUB
     SPEC --> HUB["Hub"]
@@ -527,6 +548,22 @@ flowchart LR
   detector there, which misses simulated thermometers at 512 kS/s, so radiokit asks for the usual one (`-Y classic`). See `radiokit/sensors/rtl433.py`.
 - **Sensors are received beside the center.** The dongle's DC spike would hide weak ones. With simulated signals, shifting and filtering them before rtl_433 finds
   sensors about 8 dB weaker than handing it the band as it is. This takes about 15% of one core on a Core i7-11800H, and rtl_433 itself under 1%.
+- **RDS has a receiver of its own.** The filters for listening would remove it, so it has its own from the same blocks: 200 kHz wide, then FM, then the part around
+  57 kHz. It doesn't need the pilot tone, which mono stations may not send. The clock and the phase are measured from the data itself, so a dongle that is 100 ppm off doesn't
+  matter. It runs only while the receiver is in WBFM, and not during passes of Meteor-M, whose data uses the same mode. See `radiokit/rds/` and `server/rds.py`.
+- **How sensitive RDS is,** measured with simulated stations (2 kHz of deviation for RDS, six runs of 12 seconds for each row). The first column is how far the station is above the
+  noise in 200 kHz:
+
+  | Signal | Blocks without errors | Name after |
+  |---|---|---|
+  | 20 dB and more | 93% and more | 2 to 4 s |
+  | 18 dB | 77% | 3 to 4 s |
+  | 17 dB | 62% | 4 to 7 s |
+  | 16 dB | 44% | 4 to 11 s, in half of the runs |
+  | 15 dB and less | 27% and less | not within 12 s |
+
+  No wrong name or text appeared in any of them, nor in half an hour of random bits. At most two wrong bits next to each other are repaired, and never while looking for where blocks begin. Names, types and
+  flags are only taken from blocks that needed no repair.
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the
@@ -559,8 +596,8 @@ Measured on 27 December 2026 for one minute with `node frontend/e2e/endurance.mj
 
 | | Simulated radio | Dongle |
 |---|---|---|
-| Processor, in % of one core | 83 to 89, including the making of the signals | not measured yet |
-| Memory of the server | 162 MB, steady | |
+| Processor, in % of one core | 114 to 119, including the making of the signals. About 21 of it is RDS | not measured yet |
+| Memory of the server | 174 MB, steady | |
 | Memory of the page | 40 MB, steady | |
 | Waterfall | 30 rows/s, 60 frames/s | |
 | Samples dropped, audio dropouts | 0, 0 | |

@@ -8,6 +8,7 @@ what hasn't. The [checklist](dongle-checklist.md) has a test for every open poin
 | Part | Checked against | With a real signal |
 |---|---|---|
 | FM reception, recording, playback | Simulated radio; automatic tests with a dongle | **Received.** Nobody has judged the sound yet |
+| Names of FM stations (RDS) | Examples in the standard, data that real stations sent, one recording of a real station | **Not yet** |
 | Aircraft (ADS-B) | Published messages | **Received** for some minutes. Positions not compared with another source |
 | Scanner | Simulated signals | **Ran** for some minutes: a strong FM station appeared in the right place. The rest wasn't compared |
 | Ships (AIS) | Published sentences | None heard in four minutes. Perhaps none was in range |
@@ -22,6 +23,17 @@ what hasn't. The [checklist](dongle-checklist.md) has a test for every open poin
 | Bias tee, shortwave (direct sampling) | A pretend dongle | Not yet |
 
 ## Details
+
+**Names of FM stations (RDS).** What was tested how:
+
+- *Simulated:* stations made by radiokit, at every sample rate, with noise, a clock that is off by 100 ppm, a wrong phase, without a pilot tone, and with lost samples. How
+  strong a station has to be is in [ui.md](ui.md#how-it-works).
+- *Against published data:* the examples of checkwords, offset words and dates in the standard (NRSC-4, which contains EN 50067:1998), and groups that stations in seven
+  countries sent, quoted in the tests of [redsea](https://github.com/windytan/redsea).
+- *Real recordings by others:* 4 seconds of IQ of a station in the USA, from [PySDR](https://pysdr.org), and 0.7 seconds of the multiplex of one in Finland, turned back into a radio signal.
+  Name, text and type of the first came out, and code and type of the second. All groups that both read are the same in redsea (development version of 1.4). The license of these recordings isn't clear, so they
+  aren't among the tests.
+- *Received for real:* **nothing yet.** The [checklist](dongle-checklist.md#15-names-of-fm-stations) says how.
 
 **Ships.** The demodulator was only tried with simulated signals: no recording by others was found whose license allows using it.
 

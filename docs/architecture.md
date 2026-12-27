@@ -17,7 +17,7 @@ flowchart LR
     end
     subgraph Proc["processing"]
         DEM["demod/<br/>WBFM · NBFM · AM · USB · LSB"]
-        DEC["decoders/<br/>plugin registry (ook, sstv, packet, adsb, ais, rs41, …)"]
+        DEC["decoders/<br/>plugin registry (ook, sstv, packet, adsb, ais, rs41, rds, …)"]
         ANA["analysis/<br/>spectrum · detection · scanner"]
     end
     subgraph Sinks["sinks/ (Sink)"]
@@ -115,7 +115,7 @@ src/radiokit/
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
-  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, packet radio, ADS-B, AIS, RS41
+  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, packet radio, ADS-B, AIS, RS41, RDS
   sstv/       SSTV modes (PD120, PD180, Robot 36), receiver, encoder for tests
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
@@ -126,13 +126,15 @@ src/radiokit/
               simulated echoes
   sensors/    wireless sensors: bands, channel filter, rtl_433 as a separate program, its messages and units,
               encoder for simulation
+  rds/        names and texts of FM stations: receiver for the 57 kHz subcarrier, blocks and groups, what a station
+              says about itself, characters and types, encoder for simulation
   hdlc.py     frames with flags, stuffed bits and a checksum, for AIS and packet radio
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall
   config/     pydantic models, presets.toml, satellites.toml, meteors.toml, showers.toml
   cli/        `radio` (typer)
   server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), packet radio,
-              aircraft, ships, balloons, scanner, meteors (echoes), sensors (rtl_433),
+              aircraft, ships, balloons, scanner, meteors (echoes), sensors (rtl_433), FM stations (RDS),
               WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks

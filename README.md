@@ -7,7 +7,7 @@ command line or from Python.
 
 | | What you can do |
 |---|---|
-| **Listen and record** | FM, NBFM, AM and SSB, with a live waterfall. Record the whole band and tune around in it later |
+| **Listen and record** | FM, NBFM, AM and SSB, with a live waterfall. FM stations are shown with name and text (RDS). Record the whole band and tune around in it later |
 | **Aircraft** | Live map from ADS-B, and airband voice |
 | **Ships** | Live map from AIS |
 | **Weather balloons** | Track RS41 radiosondes, with an estimate of where they will land |
@@ -19,7 +19,7 @@ command line or from Python.
 **No dongle?** Nearly all of it can be tried with a simulated radio.
 
 > **Mostly tested with simulated signals so far.** FM and aircraft have been received with a real dongle. Ships, balloons, meteors,
-> satellites and sensors have not. See [what is confirmed](docs/status.md).
+> satellites, sensors and the names of FM stations (RDS) have not. See [what is confirmed](docs/status.md).
 
 ![The Aircraft tab with simulated aircraft: a map, a table, and the details of one aircraft](docs/images/aircraft.png)
 
@@ -58,7 +58,7 @@ uv run radio listen -f 100.1M --demod wbfm                   # listen
 uv run radio record -f 100.1M -t 10s -o recordings/fm        # record IQ as SigMF
 uv run radio play recordings/fm.sigmf-meta --demod wbfm      # play it back
 uv run radio scan --start 88M --stop 108M                    # list the stations in a band
-uv run radio decode adsb                                     # aircraft; also ais, rs41, sstv, packet, ook
+uv run radio decode adsb                                     # aircraft; also ais, rds, rs41, sstv, packet, ook
 uv run radio meteors --list                                  # transmitters for listening to meteors
 uv run radio sensors                                         # wireless sensors nearby; needs rtl_433
 ```
@@ -98,7 +98,7 @@ make test-hardware   # Python tests, with those that need a dongle
 
 ## Future work
 
-- Stereo and RDS for FM broadcasts
+- Stereo for FM broadcasts
 - Decoders for pagers (POCSAG, FLEX), and a Meteor-M decoder that doesn't need SatDump
 - More SSTV modes (Scottie, Martin), and Doppler correction for recorded passes
 - A scanner that stops on activity, or records it
