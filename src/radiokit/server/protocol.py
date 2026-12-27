@@ -5,8 +5,8 @@ gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``
 ``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``packets`` (likewise, at most
 twice a second), ``satellites`` (on every change,
 and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft``,
-``ships``, ``balloons`` and ``echoes`` (at most once a second, when they have changed) and ``scan``
-(at most twice a second, likewise).
+``ships``, ``balloons``, ``sensors`` and ``echoes`` (at most once a second, when they have changed)
+and ``scan`` (at most twice a second, likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -127,6 +127,40 @@ contain any printable ASCII character. A value that a sonde didn't send is ``nul
         half, most            outlines [[latitude, longitude], …] with 50% and 90% of them inside
         points                50 of them, [latitude, longitude]
       estimated_pressure_hpa   from the altitude in a standard atmosphere, without a sensor
+
+The ``sensors`` message is the same for wireless sensors, decoded by rtl_433. All texts come from
+strangers' transmitters: short, printable, and never to be shown as HTML::
+
+    status, started_here, source, messages, time   as above, receiving one of the bands
+    band          what is received, or was last: id ("433", "868", "315", "915" or "custom"), freq
+                  in Hz, name, where
+    installed     whether rtl_433 is there; version   of it, once it has been used, or null
+    problem       why nothing is decoded at the moment, or null
+    listened_s    seconds listened since the stream began
+    lost_s        seconds of signal that were lost or skipped
+    malformed     lines of rtl_433 that weren't understood
+    sensors       a list of, at most 200, and those of the user that haven't been heard
+      key                   for commands
+      model, id, channel    as sent; others can have the same, and it can change with the battery
+      type                  "tyre", "weather", "home", "energy" or "other"
+      name, mine, warn_battery, min_pressure_bar   what the user has set
+      warnings              a list of "battery" and "pressure", only for the user's own
+      readings              a list of: name, label, value, unit, seen_s, points (in the history).
+                            Pressure is in bar for tyres, otherwise in hPa
+      flags                 a list of: label, on, matters (being on is a reason to look)
+      others                fields that aren't understood, as they came
+      battery               1 is good, 0 is low, some send values between; battery_low
+      checked               how rtl_433 knows that it was received as sent, or null: no checksum
+      freq                  measured with the dongle, Hz
+      signal_db (dBFS), snr_db
+      transmissions         repetitions within two seconds count as one
+      interval_s            usually between two of them, or null: too few to tell
+      seen_s                null: not heard since radiokit was started
+      stale                 not heard for three of its intervals, at most 5 min. After 10 min it
+                            leaves the list, unless it is the user's own
+
+The values for the charts of a sensor come from ``GET /api/sensors/{key}/history``: a list of name,
+label, unit and points, [seconds since 1970, value].
 
 The ``scan`` message is likewise everything the scanner knows::
 
@@ -274,7 +308,7 @@ those of the map from ``GET /api/meteor/{pass}/{file}/coast``
 (:class:`radiokit.server.swath.Comparison`, or null if that can't be told).
 
 ``hello`` has the bands and limits on offer in ``scan``, see
-:func:`radiokit.server.scanplan.scan_options`.
+:func:`radiokit.server.scanplan.scan_options`, and those for sensors in ``sensor_bands``.
 
 **Binary frames** from the server start with a type byte. Everything is little-endian.
 
@@ -354,6 +388,9 @@ from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
 from radiokit.meteors.transmitters import TransmitterKind
 from radiokit.rs41 import BAND
+from radiokit.sensors.bands import BANDS as SENSOR_BANDS
+from radiokit.sensors.bands import OFFSET_HZ, Band
+from radiokit.sensors.bands import custom_band as sensor_band
 from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.echoclips import ClipSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
@@ -366,6 +403,7 @@ from radiokit.server.scanplan import (
     ScanMode,
     custom_band,
 )
+from radiokit.server.sensors import MAX_NAME
 from radiokit.server.tracking import Tracked
 
 __all__ = [
@@ -403,6 +441,7 @@ __all__ = [
     "SetReceiver",
     "SetSatellite",
     "SetSatelliteOrder",
+    "SetSensor",
     "SetSpectrum",
     "SetSstv",
     "SstvCommand",
@@ -570,25 +609,61 @@ class Playback(_Request):
 
 
 class Track(_Request):
-    """Start tracking aircraft, ships or balloons, which retunes the radio, or stop and go back.
+    """Start tracking aircraft, ships or balloons, or listening for sensors, or stop and go back.
 
-    ``freq`` is only for balloons: where to listen, instead of searching the band. The command can
-    be repeated to listen elsewhere, or without ``freq`` to search again.
+    Starting retunes the radio. For balloons, ``freq`` is where to listen, instead of searching the
+    band. For sensors, ``band`` is one of the ids in ``hello``, or ``freq`` a frequency of one's own
+    choice. The command can be repeated to listen elsewhere.
     """
 
     cmd: Literal["track"]
     on: bool
     what: Tracked = "aircraft"
     freq: float | None = None
+    band: str | None = Field(default=None, max_length=10)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.what == "sensors":
+            if self.on:
+                _ = self.sensor_band
+            return self
+        if self.band is not None:
+            raise ValueError("only sensors have bands to choose from")
         if self.freq is not None:
             if self.what != "balloons":
                 raise ValueError("only balloons can be tracked on a frequency of your choice")
             if not BAND[0] <= self.freq <= BAND[1]:
                 raise ValueError("Weather balloons transmit between 400.15 and 406 MHz.")
         return self
+
+    @property
+    def sensor_band(self) -> Band:
+        """Where to listen for sensors."""
+        if (self.freq is None) == (self.band is None):
+            raise ValueError("choose a band or a frequency")
+        if self.freq is not None:
+            lowest, highest = TUNER_FREQ_RANGE
+            if not lowest <= self.freq <= highest - OFFSET_HZ:
+                raise ValueError("That is outside of what the dongle can receive.")
+            return sensor_band(self.freq)
+        if self.band not in SENSOR_BANDS:
+            raise ValueError("there is no such band")
+        return SENSOR_BANDS[self.band]
+
+
+class SetSensor(_Request):
+    """Name a sensor, or mark it as the user's own. With neither, it is forgotten.
+
+    ``key`` is from the ``sensors`` message.
+    """
+
+    cmd: Literal["sensor"]
+    key: str = Field(pattern=r"^[0-9a-f]{12}$")
+    name: str = Field(default="", max_length=MAX_NAME)
+    mine: bool = False
+    warn_battery: bool = True
+    min_pressure_bar: float | None = Field(default=None, ge=0.5, le=15)
 
 
 class ScanRange(_Message):
@@ -813,6 +888,7 @@ AnyCommand = (
     | PacketCommand
     | PassCommand
     | SetClips
+    | SetSensor
     | Listen
     | Ack
 )

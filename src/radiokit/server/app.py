@@ -68,6 +68,7 @@ from radiokit.server.protocol import (
     SetReceiver,
     SetSatellite,
     SetSatelliteOrder,
+    SetSensor,
     SetSpectrum,
     SetSstv,
     SstvCommand,
@@ -82,6 +83,7 @@ from radiokit.server.protocol import (
 from radiokit.server.receiver import mode_options
 from radiokit.server.scanplan import scan_options
 from radiokit.server.security import LocalOnlyMiddleware
+from radiokit.server.sensors import SensorError, SensorService, band_options
 from radiokit.server.sstv import SstvError, SstvService, mode_choices
 from radiokit.server.swath import SwathError
 
@@ -138,6 +140,7 @@ def _hello() -> str:
             "fft_sizes": FFT_SIZES,
             "rows_per_s": [MIN_ROWS_PER_S, MAX_ROWS_PER_S],
             "scan": scan_options(),
+            "sensor_bands": band_options(),
         }
     )
 
@@ -183,6 +186,8 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
         case Playback():
             return engine.set_playback(cmd.paused, cmd.position_s)
         case Track():
+            if cmd.on and cmd.what == "sensors":
+                return engine.start_sensors(cmd.sensor_band)
             if cmd.on:
                 return engine.start_tracking(cmd.what, cmd.freq)
             return engine.stop_tracking(cmd.what)
@@ -351,6 +356,17 @@ def _add_echo_api(app: FastAPI, echoes: EchoService) -> None:
         return JSONResponse(found, headers=fresh)
 
 
+def _add_sensor_api(app: FastAPI, sensors: SensorService) -> None:
+    """What a sensor has sent since listening was started, for charts."""
+
+    @app.get("/api/sensors/{key}/history")
+    async def history(key: str) -> JSONResponse:
+        found = await asyncio.to_thread(sensors.history, key)
+        if found is None:
+            return JSONResponse({"message": "This sensor is no longer in the list."}, 404)
+        return JSONResponse(found, headers={"cache-control": "no-store"})
+
+
 def _add_meteor_api(app: FastAPI, meteor: MeteorService, static_dir: Path) -> None:
     """Images of weather satellites: list, view and delete."""
     gallery = meteor.gallery
@@ -468,6 +484,22 @@ def _set_clips(echoes: EchoService | None, settings: ClipSettings) -> None:
         raise EngineError("invalid", f"It could not be saved: {exc.strerror}") from exc
 
 
+def _set_sensor(sensors: SensorService | None, cmd: SetSensor) -> None:
+    """Name a sensor or mark it as one's own (writes a file, so not on the event loop)."""
+    if sensors is None:
+        raise EngineError("invalid", "Listening for sensors is not available")
+    try:
+        sensors.set_own(
+            cmd.key,
+            name=cmd.name,
+            mine=cmd.mine,
+            warn_battery=cmd.warn_battery,
+            min_pressure_bar=cmd.min_pressure_bar,
+        )
+    except SensorError as exc:
+        raise EngineError("invalid", str(exc)) from exc
+
+
 def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
     """Carry out a command about passes (may write a file, so not on the event loop)."""
     if passes is None:
@@ -542,6 +574,9 @@ async def _answer(
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, SetClips):
             work = asyncio.to_thread(_set_clips, engine.echoes, cmd.settings)
+            await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
+        elif isinstance(cmd, SetSensor):
+            work = asyncio.to_thread(_set_sensor, engine.sensors, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PassCommand):
             work = asyncio.to_thread(_run_pass_command, passes, cmd)
@@ -642,6 +677,8 @@ def create_app(
         _add_sstv_api(app, engine.sstv)
     if engine.echoes is not None:
         _add_echo_api(app, engine.echoes)
+    if engine.sensors is not None:
+        _add_sensor_api(app, engine.sensors)
     if meteor is not None:
         _add_meteor_api(app, meteor, static_dir)
 

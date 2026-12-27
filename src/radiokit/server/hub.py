@@ -222,6 +222,9 @@ class Hub:
     def on_balloons(self, state: dict[str, Any]) -> None:
         self._announce("balloons", state)
 
+    def on_sensors(self, state: dict[str, Any]) -> None:
+        self._announce("sensors", state)
+
     def on_meteor(self, state: dict[str, Any]) -> None:
         self._announce("meteor", state)
 
