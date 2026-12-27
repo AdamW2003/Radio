@@ -73,6 +73,9 @@ _FLOOR_HZ = 160e3
 _FLOOR_PERCENTILE = 25
 #: Lines narrower than this are interference from electronics, or the dongle's DC spike.
 _LINE_HZ = 1.4e3
+#: Lines that waver get past that. They still have most of their power in so narrow a part: 79% in
+#: those of a real antenna near a computer, but 53% at most in sondes, whether weak or strong.
+_CORE_HZ, _LINE_SHARE = 1e3, 0.66
 
 #: Receivers at once, and pieces after which one is given up.
 _MAX_RECEIVERS = 24
@@ -154,6 +157,7 @@ class _Receiver:
         self.middle = middle  # which part of the transform
         self.seen = seen  # piece in which there was a sign of it
         self.snr_db: float | None = None
+        self.line = False  # too narrow for a sonde
         self._spacing = spacing  # Hz between parts
         self.rate = _WIDTH * spacing
         self._per_bit = self.rate / BIT_RATE
@@ -451,8 +455,18 @@ class FrameFinder:
         peaks = np.flatnonzero(
             (ratio >= top) & self._searched & (ratio > 1 + 10 ** (_MIN_SNR_DB / 10))
         )
+        beside, core = count(5e3), count(_CORE_HZ)
+
+        def is_line(i: int) -> bool:
+            around = slice(max(0, i - beside), i + beside + 1)
+            excess = np.sort(np.maximum(coarse[around] - noise[around], 0))
+            return bool(excess[-core:].sum() > _LINE_SHARE * excess.sum())
+
+        # There can be dozens of lines. They only get the receivers that nothing else needs, in case
+        # that a sonde is on the same frequency.
+        lines = {i: is_line(i) for i in peaks.tolist()}
         self.signals = []
-        for i in sorted(peaks.tolist(), key=lambda i: -ratio[i])[:_MAX_RECEIVERS]:
+        for i in sorted(lines, key=lambda i: (lines[i], -ratio[i]))[:_MAX_RECEIVERS]:
             reach = count(4e3)
             around = np.arange(max(0, i - reach), min(self._groups, i + reach + 1))
             excess = np.maximum(calm[around] - noise[around], 0)
@@ -460,13 +474,19 @@ class FrameFinder:
                 continue
             offset = float(np.dot(excess, self._places[around]) / excess.sum())
             snr = round(10 * math.log10(ratio[i] - 1), 1)
-            self.signals.append(Signal(round(self.center_freq + offset), snr))
+            if not lines[i]:
+                self.signals.append(Signal(round(self.center_freq + offset), snr))
             known = [r for r in self._receivers if abs(r.offset_hz - offset) < _APART_HZ]
             for r in known:
-                r.seen, r.snr_db = self._piece, snr
-            if known or len(self._receivers) >= _MAX_RECEIVERS:
+                r.seen, r.snr_db, r.line = self._piece, snr, lines[i]
+            if known:
                 continue
+            if len(self._receivers) >= _MAX_RECEIVERS:
+                spare = [r for r in self._receivers if r.line]
+                if lines[i] or not spare:
+                    continue
+                self._receivers.remove(min(spare, key=lambda r: r.snr_db or 0.0))
             r = _Receiver(round(offset / self._spacing), self._spacing, self._piece)
-            r.snr_db = snr
+            r.snr_db, r.line = snr, lines[i]
             r.start(self._hops * _STEP)
             self._receivers.append(r)

@@ -551,6 +551,26 @@ def test_receivers_are_bounded() -> None:
     assert len(finder.signals) <= 24
 
 
+def test_wavering_lines_do_not_take_the_place_of_a_sonde() -> None:
+    """A comb as heard with a real antenna: lines every 33 kHz, stronger than the sonde."""
+    rate, seconds = 1_200_000, 5
+    rng = np.random.default_rng(3)
+    sent = [(0.1 + i, 16e3, frame(i)) for i in range(4)]
+    iq = scene(sent, seconds=seconds, rate=rate, snr_db=12)
+    # They waver by some hundred Hz, together.
+    knots = rng.standard_normal(seconds * 200 + 1) * 250
+    wobble = np.interp(np.arange(iq.size) / rate, np.arange(knots.size) / 200, knots)
+    comb = np.zeros(iq.size, complex)
+    for i in range(-16, 17):
+        if i:
+            comb += np.exp(2j * np.pi * (np.cumsum(33e3 * i + wobble) / rate + rng.random()))
+    finder = FrameFinder(rate, 403e6)
+    found = finder.process(iq + (0.06 * comb).astype(np.complex64))
+    assert len(finder._receivers) == 24  # the lines have all the others
+    assert [round(s.freq / 1e3) for s in finder.signals] == [403_016]
+    assert len(found) >= 3
+
+
 # --- decoder, command and simulation ------------------------------------------------------------
 
 

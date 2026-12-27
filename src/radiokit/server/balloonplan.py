@@ -100,7 +100,7 @@ class Hunt:
         self.phase: Phase = "searching" if freq is None else "manual"
         #: Where the radio should be.
         self.center = self._part_center(0, 0) if freq is None else freq + _BESIDE_HZ
-        #: Sweeps through the band since something was last found.
+        #: Sweeps through the band since a sonde was last found.
         self.sweeps = 0
         self.part = 0
         self._shifted = 0
@@ -215,4 +215,6 @@ class Hunt:
         best = max(h.weight for h in inside)
         self._wanted = [h.freq for h in inside if h.weight == _LIKELY]
         self._deadline = {_READ: _SILENCE_S, _WEAK: _WEAK_S, _LIKELY: _DOUBTFUL_S}[best]
-        self.phase, self.sweeps = "staying", 0
+        self.phase = "staying"
+        # Interference is often as wide as a sonde, so that alone doesn't mean that one was found.
+        self.sweeps = self.sweeps + 1 if best == _LIKELY else 0

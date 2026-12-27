@@ -654,9 +654,12 @@ minutes without errors but heard no ship, which may only mean that none was in r
 
 RS41 decoding has been checked against one real frame and one set of raw measurements with known results, published with
 [ra-firmware](https://github.com/einergehtnochrein/ra-firmware): position, serial number, temperature, humidity and pressure come out as they
-should. These cover the frame, not the radio signal: the demodulator has only been tried with simulated sondes made by this project. It
-reads every frame at an Eb/N0 of 9 dB and nearly all at 8 dB. The newer blocks for position (0x82, 0x83) follow descriptions by others and have not been
-checked against real data. **No real balloon has been received yet.**
+should. In a sound recording of a real, encrypted sonde
+([RS41_Decoding](https://github.com/bazjo/RS41_Decoding)), turned back into a radio signal, all 41 frames were read; it has no license, so it isn't
+among the tests. Everything else about the demodulator was tried with simulated sondes made by this project: it reads every frame at an Eb/N0 of 9 dB
+and nearly all at 8 dB. The newer blocks for position (0x82, 0x83) follow descriptions by others and have not been
+checked against real data. A dongle has searched the band for some minutes without losing samples, but heard no sonde. A simulated sonde
+added to a recording of the interference there was read. **No real balloon has been received yet.**
 
 The scanner in the browser has run for a few minutes with a dongle: a sweep of the airband took 1.2 seconds, and the
 strong FM station at 104.8 MHz appeared where it belongs. The rest of what it listed has not been compared with another source.

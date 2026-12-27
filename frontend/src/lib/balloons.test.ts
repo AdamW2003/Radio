@@ -99,7 +99,7 @@ test("says what the radio is doing", () => {
   };
   const sweep = { phase: "searching", part: 2, parts: 3 } as const;
   expect(text(sweep)).toBe("Searching part 2 of 3, 402.10 to 404.10 MHz.");
-  expect(text({ ...sweep, sweeps: 1 })).toContain("Nothing found in 1 sweep so far.");
+  expect(text({ ...sweep, sweeps: 1 })).toContain("No balloon found in 1 sweep so far.");
   const heard = [make("A", { freq: 403.31e6 }), make("B")];
   expect(text({}, { balloons: heard })).toBe("Receiving 2 balloons on 402.700 and 403.310 MHz.");
   // Stale, or heard in another part of the band during the sweep.
@@ -111,6 +111,8 @@ test("says what the radio is doing", () => {
   expect(text({}, { signals: [{ freq: 403.1e6, snr_db: 5 }] })).toBe(
     "Listening to a signal that can't be read, on 403.100 MHz.",
   );
+  const signals = [403.1e6, 402.5e6].map((freq) => ({ freq, snr_db: 5 }));
+  expect(text({}, { signals })).toBe("Listening to 2 signals that can't be read, on 402.500 and 403.100 MHz.");
 });
 
 test("explains an empty list only once there was a chance to find something", () => {

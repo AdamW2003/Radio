@@ -439,7 +439,8 @@ flowchart LR
 - **Both AIS channels come from one capture.** 288 kS/s around 162 MHz puts them 25 kHz to each side of the DC spike, outside the filters, and
   is 30 samples per bit. A message is found by its training sequence and start flag, which also give the timing and the frequency error.
 - **Balloons are looked for in the spectrum.** One FFT per 10 ms finds what is as wide as a sonde, and only those places get a receiver, at most 24. So the
-  work hardly depends on how many there are: on a laptop with a Core i7 of 2021, 2.4 MS/s took 10% of one core without a sonde and 13% with eight.
+  work hardly depends on how many there are: on a laptop with a Core i7 of 2021, 2.4 MS/s took 11% of one core without a sonde and 14% with eight.
+  Interference is often a comb of lines. Lines are narrower than a sonde, so they come last when receivers are handed out, and don't stop the search.
   Bytes are repaired with the Reed-Solomon code, and then each block's checksum must fit as well. Impossible positions and jumps are dropped.
   Which part of the band comes next is decided in `server/balloonplan.py`, from seconds of signal, without a thread or the radio.
 - **Packets are found without knowing the Doppler shift.** Receivers 3 kHz apart cover 11 kHz to each side, which is enough for the space station at

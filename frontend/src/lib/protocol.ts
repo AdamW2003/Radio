@@ -463,7 +463,7 @@ export interface BalloonSearch {
   window: [from: number, to: number] | null;
   part: number | null;
   parts: number | null;
-  /** Sweeps in which nothing was found. */
+  /** Sweeps in which no sonde was found. */
   sweeps: number;
   /** Until it searches again, if nothing is received. */
   patience_s: number | null;

@@ -148,16 +148,20 @@ def test_what_is_no_sonde_is_left_out_for_some_time() -> None:
     hunt = Hunt()
     listen(hunt, SWEEP, signals=[401.4e6])
     assert (hunt.phase, hunt.patience_s) == ("staying", 15)
+    assert hunt.sweeps == 1  # it isn't called a success: interference is often that wide
     listen(hunt, 15, signals=[401.4e6])
     assert hunt.phase == "searching"
     listen(hunt, 5 * SWEEP, signals=[401.4e6])
-    assert (hunt.phase, hunt.sweeps) == ("searching", 5)
-    listen(hunt, 600, signals=[401.4e6])
-    assert hunt.sweeps < 70  # it has been looked at again
+    assert (hunt.phase, hunt.sweeps) == ("searching", 6)
+    phases = []
+    for _ in range(600):
+        listen(hunt, 1, signals=[401.4e6])
+        phases.append(hunt.phase)
+    assert phases.count("staying") == 15  # it has been looked at again
     # A sonde there is noticed all the same.
     listen(hunt, 40, {401.4e6: True}, [401.4e6])
     assert hunt.phase == "staying"
-    assert hunt.patience_s == 180
+    assert (hunt.patience_s, hunt.sweeps) == (180, 0)
 
 
 def test_short_and_weak_signals_do_not_count() -> None:

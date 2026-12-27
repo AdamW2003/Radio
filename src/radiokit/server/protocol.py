@@ -83,7 +83,7 @@ contain any printable ASCII character. A value that a sonde didn't send is ``nul
       freq          Hz, what was typed in
       window        [from, to] in Hz: what is received or searched now, or null
       part, parts   how far the sweep is, from 1; null unless searching
-      sweeps        sweeps in which nothing was found, since something last was
+      sweeps        sweeps in which no sonde was found, since one last was
       patience_s    staying: seconds until it searches again, unless a sonde is read before
     signals       a list of what is as wide as a sonde, but can't be read (freq in Hz, snr_db): too
                   weak, of another type, or no sonde at all

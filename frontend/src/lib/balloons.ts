@@ -188,7 +188,7 @@ export function doingOf(info: BalloonState): { word: string; text: string } {
   const heard = balloons.filter((b) => !b.stale && from <= b.freq && b.freq <= to);
   const where = s.window ? range(s.window) : "";
   if (s.phase === "searching") {
-    const before = s.sweeps ? ` Nothing found in ${s.sweeps} sweep${s.sweeps === 1 ? "" : "s"} so far.` : "";
+    const before = s.sweeps ? ` No balloon found in ${s.sweeps} sweep${s.sweeps === 1 ? "" : "s"} so far.` : "";
     return { word: "Searching", text: `part ${s.part} of ${s.parts}, ${where}.${before}` };
   }
   if (heard.length) {
@@ -198,7 +198,9 @@ export function doingOf(info: BalloonState): { word: string; text: string } {
   const again = s.patience_s === null ? "" : ` Searching again in ${formatCountdown(s.patience_s)}.`;
   if (info.signals.length) {
     const seen = frequencies(info.signals.map((x) => x.freq));
-    return { word: "Listening", text: `to a signal that can't be read, on ${seen}.${again}` };
+    const n = info.signals.length;
+    const what = n === 1 ? "a signal that can't be read" : `${n} signals that can't be read`;
+    return { word: "Listening", text: `to ${what}, on ${seen}.${again}` };
   }
   const at = s.phase === "manual" && s.freq !== null ? `around ${mhz(s.freq)} MHz` : `from ${where}`;
   return { word: "Listening", text: `${at}. ${info.messages ? "Nothing heard at the moment." : "Nothing heard yet."}${again}` };

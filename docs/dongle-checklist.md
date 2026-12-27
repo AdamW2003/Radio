@@ -326,8 +326,8 @@ uses: only the RS41 can be read.
 
 - [ ] **Command line:** `uv run radio decode rs41 --preset rs41 -t 5m` receives 402.45 to 404.85 MHz. With a sonde in the air, it prints a line per second
   with a serial number like `T1250448`. With `-f` you can listen elsewhere, such as `-f 405M`.
-- [ ] **Keep a recording** of the first one, for tests: `uv run radio record --preset rs41 -t 60s -o out/sonde`. Nothing in this project has been
-  tried on a real signal so far. `uv run radio decode rs41 --file out/sonde.sigmf-meta --json` reads it.
+- [ ] **Keep a recording** of the first one, for tests: `uv run radio record --preset rs41 -t 60s -o out/sonde`. No sonde has been
+  received directly with this project so far. `uv run radio decode rs41 --file out/sonde.sigmf-meta --json` reads it.
 - [ ] **Tab:** *Balloons → Start tracking balloons* goes through the band in about 10 seconds, finds the same sonde, and stays there. *Dropped samples*
   (Receiver tab) stays at 0.
 - [ ] **Position and altitude are right (person):** compare with a public tracking site, by serial number. (radiokit itself sends nothing there.)
@@ -340,7 +340,8 @@ uses: only the RS41 can be read.
 - [ ] **A whole flight:** the trail has no gaps apart from those in reception. At the burst the symbol becomes a parachute, and *Highest* stays.
 - [ ] **Silence:** after it has landed or gone below the horizon, the sonde fades, stays with its last position, and the radio searches again after
   3 minutes.
-- [ ] **False signals:** with no sonde in the air, note what the search takes for one. It should leave it again after about 15 seconds.
+- [ ] **False signals:** with no sonde in the air, the search goes on and on, and *Nothing found yet?* appears. If it stops for signals that can't be
+  read, note their frequencies. It should leave them again after about 15 seconds.
 - [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before.
 - [ ] **Unplugged while tracking:** the tab says so, and *Start tracking balloons* works again after plugging in.
 

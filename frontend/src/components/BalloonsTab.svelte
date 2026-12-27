@@ -185,6 +185,10 @@
     margin-top: 12px;
   }
 
+  [data-testid="nothing-found"] p {
+    margin-bottom: 8px;
+  }
+
   details {
     flex: none;
     padding: 8px 12px;
