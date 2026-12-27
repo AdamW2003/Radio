@@ -20,7 +20,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
@@ -30,6 +30,7 @@ from radiokit.dsp.types import ComplexArray, Float64Array
 from radiokit.sources.base import SampleSource, SourceInfo
 
 if TYPE_CHECKING:
+    from radiokit.rds.encoder import Data
     from radiokit.rs41.calibration import Counts
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "AisTraffic",
     "AmTone",
     "Emitter",
+    "FmStation",
     "FmTone",
     "Intermittent",
     "OokPwm",
@@ -134,6 +136,90 @@ class FmTone(Emitter):
             phase += (self.deviation_hz * a / f) * np.sin(_TWO_PI * f * t)
         iq: np.ndarray = np.exp(1j * phase)
         return iq
+
+
+@dataclass
+class FmStation(Emitter):
+    """An FM broadcast station with everything it sends: sound, pilot tone, stereo and RDS.
+
+    Attributes:
+        freq: Carrier frequency (Hz).
+        audio_hz: Tones that are the same left and right.
+        side_hz: Tones that are opposite left and right, so they are only heard in stereo.
+        rds: Gives the RDS group with number 0, 1, 2 and so on (see :mod:`radiokit.rds.encoder`).
+        pilot: Send the pilot tone, by which receivers know that there is stereo.
+        audio_deviation_hz, side_deviation_hz, pilot_deviation_hz, rds_deviation_hz: Peak deviation
+            by each part. Together they may be 75 kHz. The usual one for RDS is 2 kHz.
+        rds_error_hz: Error of the RDS subcarrier. Up to 6 Hz are allowed.
+        rds_phase: Of the subcarrier, in radians.
+    """
+
+    freq: float
+    audio_hz: Sequence[float] = (440.0, 550.0, 660.0)
+    side_hz: Sequence[float] = ()
+    rds: Callable[[int], Data] | None = None
+    pilot: bool = True
+    power_dbfs: float = -20.0
+    audio_deviation_hz: float = 55e3
+    side_deviation_hz: float = 8e3
+    pilot_deviation_hz: float = 6.75e3
+    rds_deviation_hz: float = 2e3
+    rds_error_hz: float = 0.0
+    rds_phase: float = 0.0
+
+    #: The phase is worked out at this rate, which is enough for its 60 kHz, and between these times
+    #: it is a straight line. That takes less time than working it out for each sample.
+    _RATE = 480e3
+    _PILOT_HZ = 19e3
+
+    def __post_init__(self) -> None:
+        from radiokit.rds.encoder import Waveform
+
+        self.bandwidth = 2 * (75e3 + 60e3)
+        self._waveform = Waveform(self.rds) if self.rds is not None else None
+
+    def _phase(self, first: int, last: int) -> Float64Array:
+        """Phase of the carrier in radians at these multiples of 1/_RATE s.
+
+        The deviation, integrated: ``cos(2π f t)`` becomes ``sin(2π f t) / f``.
+        """
+        t = np.arange(first, last) / self._RATE
+        phase = np.zeros(t.size)
+        for f in self.audio_hz:
+            phase += self.audio_deviation_hz / len(self.audio_hz) / f * np.sin(_TWO_PI * f * t)
+        if self.pilot:
+            phase += self.pilot_deviation_hz / self._PILOT_HZ * np.sin(_TWO_PI * self._PILOT_HZ * t)
+            for f in self.side_hz:  # times cos(2π 38 kHz t), without a carrier
+                for sideband in (2 * self._PILOT_HZ - f, 2 * self._PILOT_HZ + f):
+                    part = self.side_deviation_hz / len(self.side_hz) / 2 / sideband
+                    phase += part * np.sin(_TWO_PI * sideband * t)
+        if self._waveform is not None:
+            subcarrier = 3 * self._PILOT_HZ + self.rds_error_hz
+            around = np.arange(first - 1, last + 1) / self._RATE
+            level = self._waveform(around * subcarrier / 48)
+            slope = (level[2:] - level[:-2]) * self._RATE / 2
+            turn = _TWO_PI * subcarrier * t + self.rds_phase
+            # Integrated by parts. What is left out is 0.2% of it.
+            phase += (self.rds_deviation_hz / subcarrier) * (
+                level[1:-1] * np.sin(turn) + slope / (_TWO_PI * subcarrier) * np.cos(turn)
+            )
+        return phase
+
+    def _signal(self, t: Float64Array, offset: float) -> np.ndarray:
+        if t.size == 0:
+            return np.zeros(0, dtype=np.complex128)
+        first, last = math.floor(t[0] * self._RATE), math.floor(t[-1] * self._RATE) + 2
+        phase = np.interp(t * self._RATE, np.arange(first, last), self._phase(first, last))
+        return np.asarray(np.exp(1j * (phase + _TWO_PI * offset * t)))
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        return self._signal(t, 0.0)
+
+    def render(self, t: Float64Array, center_freq: float, sample_rate: float) -> np.ndarray:
+        offset = self.freq - center_freq
+        if abs(offset) - self.bandwidth / 2 > sample_rate / 2:
+            return np.zeros(t.size, dtype=np.complex128)
+        return np.asarray(_amp(self.power_dbfs) * self._signal(t, offset))
 
 
 @dataclass
@@ -1188,6 +1274,74 @@ def _sensors() -> list[SimulatedThermometer | SimulatedTyre]:
     ]  # fmt: skip
 
 
+def _fm_stations() -> list[Emitter]:
+    """Invented stations. No country has PI codes that begin with 0.
+
+    One sends nothing but sound, one is mono without a pilot tone, and one uses its name for texts.
+    """
+    from radiokit.rds import encoder as enc
+
+    #: It is always New Year in the simulation.
+    midnight = dt.datetime(2026, 1, 1, tzinfo=dt.timezone(dt.timedelta(hours=1)))
+
+    def on_air(pi: int, kind: int, *programmes: list[Data]) -> Callable[[int], Data]:
+        """The programmes one after the other, half a minute each, and the time once a minute."""
+
+        def group(number: int) -> Data:
+            seconds = number / enc.GROUPS_PER_S
+            before = (number - 1) / enc.GROUPS_PER_S
+            if seconds // 60 != before // 60:
+                when = midnight + dt.timedelta(minutes=seconds // 60)
+                return enc.clock_group(pi, when, programme_type=kind)
+            now = programmes[int(seconds // 30) % len(programmes)]
+            return now[number % len(now)]
+
+        return group
+
+    def changing(number: int) -> Data:
+        """A new piece every four seconds, and the real name in between."""
+        pieces = ("SIM FOUR", "SENDS", "SIM FOUR", "SLOGANS")
+        piece = pieces[int(number / enc.GROUPS_PER_S // 4) % len(pieces)]
+        return enc.name_groups(0x0F04, piece, programme_type=11)[number % 4]
+
+    one = enc.name_groups(0x0F01, "SIM ONE", programme_type=10)
+    texts = ("This station is simulated", "Now: Sample Song - The Test Tones")
+    accents: dict[str, Any] = {"programme_type": 14, "traffic_programme": True}
+    return [
+        FmStation(
+            88.5e6, (440.0, 554.4, 659.3), pilot=False, power_dbfs=-30,
+            rds=on_air(
+                0x0F02, 1, enc.name_groups(0x0F02, "MONO SIM", programme_type=1, music=False,
+                                           version_b=True),
+            ),
+        ),
+        FmStation(
+            94.9e6, (523.3, 659.3, 784.0), (1100.0,), power_dbfs=-25,
+            rds=on_air(
+                0x0F03, 14,
+                enc.programme(
+                    enc.name_groups(0x0F03, "CAFÉ SIM", **accents),
+                    enc.text_groups(0x0F03, "Déjà vu, señor? Größe, čaj, Øresund", **accents),
+                ),
+            ),
+        ),
+        FmTone(99.5e6, audio_hz=[392.0, 493.9], power_dbfs=-35),
+        FmStation(
+            100.1e6, (440.0, 550.0, 660.0), (880.0,), power_dbfs=-18,
+            rds=on_air(
+                0x0F01, 10,
+                *(
+                    enc.programme(
+                        one, enc.text_groups(0x0F01, text, flag=bool(i), programme_type=10)
+                    )
+                    for i, text in enumerate(texts)
+                ),
+            ),
+        ),
+        FmStation(104.3e6, (349.2, 440.0, 523.3), (700.0,), power_dbfs=-28, rds=changing),
+    ]  # fmt: skip
+
+
 def _airband_traffic() -> list[Emitter]:
     """Invented stations, clear of 121.5 MHz. Each has its own tone, so it can be told by ear."""
 
@@ -1208,7 +1362,8 @@ def _airband_traffic() -> list[Emitter]:
 def default_scene() -> list[Emitter]:
     """A small virtual RF environment used by ``--simulate`` in the CLI.
 
-    * FM broadcast stations (88-108 MHz) carrying chords of audio tones,
+    * FM broadcast stations (88-108 MHz) carrying chords of audio tones, all but the one at 99.5 MHz
+      with RDS,
     * an AM airband carrier at 121.5 MHz,
     * five invented airband stations that transmit now and then, two of them on neighboring
       8.33 kHz channels,
@@ -1232,11 +1387,7 @@ def default_scene() -> list[Emitter]:
     from radiokit.meteors.transmitters import built_in_transmitters
 
     return [
-        FmTone(88.5e6, audio_hz=[440.0, 554.4, 659.3], power_dbfs=-30),
-        FmTone(94.9e6, audio_hz=[523.3, 659.3, 784.0], power_dbfs=-25),
-        FmTone(99.5e6, audio_hz=[392.0, 493.9], power_dbfs=-35),
-        FmTone(100.1e6, audio_hz=[440.0, 550.0, 660.0], power_dbfs=-18),
-        FmTone(104.3e6, audio_hz=[349.2, 440.0, 523.3], power_dbfs=-28),
+        *_fm_stations(),
         AmTone(121.5e6, audio_hz=800.0, mod_index=0.6, power_dbfs=-30),
         *_airband_traffic(),
         QpskNoise(137.9e6),

@@ -1020,6 +1020,32 @@ export interface PacketState {
   job: FileJob | null;
 }
 
+/** What the FM station that is listened to says about itself. Unknown values are null. */
+export interface RdsState {
+  type: "rds";
+  /** "none": nothing was received so far; "edge": not enough of the band on one side of it. */
+  status: "off" | "edge" | "searching" | "none" | "receiving";
+  /** The station that all of this is about. */
+  freq: number | null;
+  /** Blocks without errors, percent. */
+  quality: number | null;
+  pi: string | null;
+  name: string | null;
+  /** It sends changing texts in place of its name. */
+  name_changes: boolean;
+  text: string | null;
+  programme_type: number | null;
+  programme_type_name: string | null;
+  /** The list that the name of the type is from: Europe or North America. */
+  names_from: "RDS" | "RBDS";
+  traffic_programme: boolean | null;
+  traffic_announcement: boolean | null;
+  /** False is speech. */
+  music: boolean | null;
+  /** Local time according to the station, with its time zone. Often wrong. */
+  clock: string | null;
+}
+
 export interface Hello {
   type: "hello";
   version: string;
@@ -1131,6 +1157,7 @@ export type ServerMessage =
   | SstvState
   | MeteorState
   | PacketState
+  | RdsState
   | PassState
   | SatelliteState
   | AircraftState

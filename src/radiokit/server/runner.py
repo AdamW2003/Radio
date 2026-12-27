@@ -25,6 +25,7 @@ from radiokit.server.hub import Hub
 from radiokit.server.meteor import MeteorGallery, MeteorService
 from radiokit.server.packets import PacketService
 from radiokit.server.passes import PassService, config_dir
+from radiokit.server.rds import RdsService
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
 from radiokit.server.scan import ScanService
@@ -94,6 +95,7 @@ def make_server(
         sensors=SensorService(hub, config_dir() / "sensors.json"),
         packets=packets,
         echoes=echoes,
+        rds=RdsService(hub),
     )
     if config is not None and preset_decoder == "sstv" and receiver is not None:
         sstv.configure(SstvSettings(on=True, freq=receiver.freq))

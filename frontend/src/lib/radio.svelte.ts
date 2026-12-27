@@ -25,6 +25,7 @@ import {
   type Picture,
   type PictureLines,
   type Preset,
+  type RdsState,
   type ReceiverSettings,
   type RecordingEntry,
   type RecordingList,
@@ -223,6 +224,7 @@ class Radio {
   galleryError = $state<string | null>(null);
   meteor = $state.raw<MeteorState | null>(null);
   packets = $state.raw<PacketState | null>(null);
+  rds = $state.raw<RdsState | null>(null);
   /** Images of weather satellites, or why they can't be shown. */
   weather = $state.raw<MeteorGallery | null>(null);
   weatherError = $state<string | null>(null);
@@ -290,6 +292,8 @@ class Radio {
           if (changed) void this.loadWeather();
         } else if (m.type === "packets") {
           this.packets = m;
+        } else if (m.type === "rds") {
+          this.rds = m;
         } else if (m.type === "passes") {
           this.passes = m;
         } else if (m.type === "satellites") {

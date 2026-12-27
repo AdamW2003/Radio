@@ -57,6 +57,7 @@ from radiokit.server.config import (
 from radiokit.server.echoes import ECHO_GAIN_DB, EchoService, Listening, listening_receiver
 from radiokit.server.packets import PacketService
 from radiokit.server.protocol import encode_audio
+from radiokit.server.rds import RdsService
 from radiokit.server.receiver import (
     AUDIO_RATE,
     AudioChunk,
@@ -250,6 +251,7 @@ class Engine:
         sensors: Decodes wireless sensors from the same blocks, if given.
         packets: Decodes packet radio from the same blocks, if given.
         echoes: Looks for echoes of meteors while the radio listens for them, if given.
+        rds: Receives the name and texts of the FM station from the same blocks, if given.
         scanner: Gets the blocks instead of all others while scanning, if given.
     """
 
@@ -268,11 +270,13 @@ class Engine:
         echoes: EchoService | None = None,
         balloons: BalloonService | None = None,
         sensors: SensorService | None = None,
+        rds: RdsService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
         self.sstv = sstv
         self.packets = packets
+        self.rds = rds
         self._readers: list[SstvService | PacketService] = [
             service for service in (sstv, packets) if service is not None
         ]
@@ -343,6 +347,8 @@ class Engine:
             self.scanner.launch()
         if self.echoes is not None:
             self.echoes.launch()
+        if self.rds is not None:
+            self.rds.launch()
         self._thread.start()
 
     def close(self, timeout: float = 8.0) -> None:
@@ -368,6 +374,8 @@ class Engine:
             self.scanner.close()
         if self.echoes is not None:
             self.echoes.close()
+        if self.rds is not None:
+            self.rds.close()
 
     # -- commands (any thread) -----------------------------------------------------------------
     def _submit(self, fn: Callable[[], None]) -> Future[None]:
@@ -604,6 +612,8 @@ class Engine:
             tracker.offer(block)
         if self.echoes is not None and self._doing("echoes"):
             self.echoes.offer(block)
+        if self.rds is not None:
+            self.rds.offer(block)
         self._spectrum.offer(block)
 
     def _scan(self, sweep: Sweep, block: IqBlock) -> None:
@@ -738,6 +748,8 @@ class Engine:
             tracker.begin(self._config.kind, receives)
         if self.echoes is not None:
             self.echoes.begin(self._config.kind)
+        if self.rds is not None:
+            self.rds.begin()
         name: str = self._config.kind
         started = None
         if isinstance(source, FileSource) and self._config.recording is not None:
@@ -964,6 +976,7 @@ class Engine:
                 self._restore(before)
             raise
         self._pass = _PassTask(self._recording, self._config, target, before)
+        self._follow_station()
 
     def _end_pass(self) -> None:
         if self._pass is None:
@@ -1335,12 +1348,7 @@ class Engine:
         ):
             # Nobody chose to listen to this, and it is only noise.
             chunk = replace(chunk, samples=np.zeros_like(chunk.samples))
-        task = self._pass
-        if (
-            task is not None
-            and task.target.bandwidth_hz > _WIDEST_VOICE_HZ
-            and self._receiver.settings == task.target.receiver
-        ):
+        if self._receives_data():
             chunk = replace(chunk, samples=np.zeros_like(chunk.samples))  # likewise
         if chunk.samples.size:
             recording = self._recording
@@ -1365,6 +1373,15 @@ class Engine:
         )
         self._metered.clear()
 
+    def _receives_data(self) -> bool:
+        """The receiver is on the signal of a pass that isn't sound, though it is set to WBFM."""
+        task = self._pass
+        return (
+            task is not None
+            and task.target.bandwidth_hz > _WIDEST_VOICE_HZ
+            and self._receiver.settings == task.target.receiver
+        )
+
     def _measure_snr(self, block: IqBlock) -> float | None:
         """How far the signal of a pass is above the noise. The recording gets the best value."""
         task = self._pass
@@ -1382,6 +1399,13 @@ class Engine:
             task.recording.note_snr(self._snr_db)
         return round(self._snr_db, 1)
 
+    def _follow_station(self) -> None:
+        """RDS is received from whatever is listened to, if that can be an FM station."""
+        if self.rds is None:
+            return
+        listening = self._source is not None and self._sweep is None and not self._receives_data()
+        self.rds.follow(self._receiver.settings if listening else None)
+
     def _publish_state(self) -> None:
         source, recording = self._source, self._recording
         for what, tracker in self._trackers.items():
@@ -1390,6 +1414,7 @@ class Engine:
             self.scanner.set_status(self._scanning_status())
         if self.echoes is not None:
             self.echoes.set_status(self._echo_status())
+        self._follow_station()
         # While scanning, the settings shown are those that the radio goes back to.
         config = self._config
         if self._sweep is not None and self._task is not None:

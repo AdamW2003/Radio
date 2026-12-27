@@ -45,11 +45,13 @@ Only one program can use the dongle at a time, so close other SDR programs first
 4. Press **Play**. You should hear it at once.
 5. If *Signal is clipping* appears, untick **Automatic gain** and set **Gain** to about 30 dB.
 6. In the Americas and South Korea, use the preset *fm_broadcast_us* instead.
+7. After a few seconds the [name of the station](#names-of-stations) appears below the frequency, if it sends one and the signal is good.
 
 ## The screen
 
 - **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Balloons*](#weather-balloons), [*Ships*](#ships), [*Satellites*](#satellites),
   [*Scanner*](#scanner), [*Meteors*](#meteors) and [*Sensors*](#sensors), then frequency, tuning step, mode, Play, volume, Record, Recordings and SSTV.
+- **Station** (below the top bar, only for FM broadcast): its name, type of programme and text. See [Names of stations](#names-of-stations).
 - **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
 - **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
 - **Highlighted channel:** what you are listening to.
@@ -78,6 +80,23 @@ Choose the **mode** that fits the signal; the wrong one sounds like noise or gar
 
 **Squelch** silences the noise between transmissions, which helps on airband and amateur radio. Tick it and
 move the slider just above the level shown when nobody is talking. Leave it off for broadcast radio.
+
+## Names of stations
+
+Most FM stations send their name along with the sound, often with a text such as the song being played. This is called RDS, or RBDS in North America.
+In the mode WBFM radiokit shows it by itself, also while you play a recording of IQ.
+
+- **The name comes after 2 to 4 seconds** of good signal. radiokit waits until all of it has arrived twice without errors, so you never see half a name.
+- ***No station name received* is normal** if the signal is weak: you can hear a station well before its name can be read. Some stations send none at all. Try the antenna
+  in another place first.
+- **Some stations send slogans or titles in place of their name,** a few seconds each. radiokit then shows the piece that comes most often, if one stands out, and otherwise
+  the latest.
+- **Details** has the rest: how good reception is, music or speech, traffic news, and the station's clock. **That clock is often wrong;** radiokit uses it for nothing.
+- **Is the type of programme strange,** such as *Country* for a pop station? The numbers mean something else in North America. Set *De-emphasis* to what is
+  usual where you are: 75 µs in the Americas, 50 µs elsewhere.
+- **Too close to the edge of the band:** a whole station is needed for this, 100 kHz to each side. Move *Center* towards it.
+
+All of it is what the station sends. Nothing is looked up online or stored.
 
 ## Antenna length
 
@@ -379,7 +398,7 @@ work the same way. The other keys do nothing in these tabs.
 | Sensors that you have named or marked as yours | `~/.config/radiokit/sensors.json` |
 | Downloaded orbits | `~/.cache/radiokit/` |
 
-Aircraft, ships, balloons, packets, scan results and all other sensors are only kept in memory, and are gone when `radio ui` ends.
+Names of FM stations, aircraft, ships, balloons, packets, scan results and all other sensors are only kept in memory, and are gone when `radio ui` ends.
 
 ## If something is wrong
 
@@ -390,6 +409,7 @@ Aircraft, ships, balloons, packets, scan results and all other sensors are only 
 | *Another program is using the dongle* | Close other SDR programs and any second `radio ui` |
 | *The dongle was disconnected* | Plug it back in and press **Start radio** |
 | *Signal is clipping* | Lower the gain |
+| *No station name received* | Normal if the signal is weak, and some stations send none. See [Names of stations](#names-of-stations) |
 | Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
 | *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.5 cm. Wait a minute |
 | *Nothing heard yet* (Ships) | Each antenna leg about 44 cm, upright, as high as possible, with a view of the water. Wait several minutes |

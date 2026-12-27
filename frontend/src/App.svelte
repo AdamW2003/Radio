@@ -17,6 +17,7 @@
   import Recordings from "./components/Recordings.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import SstvPanel from "./components/SstvPanel.svelte";
+  import StationStrip from "./components/StationStrip.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
   import { balloonHighlight, channelHighlight, echoHighlight, highlight, satelliteHighlight, sensorHighlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
@@ -111,7 +112,7 @@
   <Notices />
   <RecordingBar />
   <PlaybackBar />
-  {#if radio.prefs.tab === "receiver"}<ScanStrip />{/if}
+  {#if radio.prefs.tab === "receiver"}<ScanStrip /><StationStrip />{/if}
   <!-- Hidden, not removed: the waterfall goes on collecting rows. -->
   <div
     class="receiver"

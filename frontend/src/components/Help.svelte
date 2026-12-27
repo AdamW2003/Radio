@@ -17,6 +17,7 @@
     ["A", "Auto range on / off"],
     ["F", "Type a frequency"],
     ["Space", "Play / stop audio"],
+    ["Esc", "Close the details of a station"],
     ["M", "Mute / unmute"],
     ["↑ / ↓", "Volume"],
     ["R", "Start / stop recording"],
@@ -62,7 +63,19 @@
 <dialog bind:this={dialog} aria-labelledby="help-title">
   <h2 id="help-title">Shortcuts</h2>
   <div class="columns">
-    {@render list(KEYS)}
+    <div>
+      {@render list(KEYS)}
+      <h3 class="next">Names of stations</h3>
+      <p>
+        Most FM stations send their name, and often a text, along with the sound (RDS). In WBFM they appear below the
+        frequency after 2 to 4 seconds, once they have arrived without errors. <b>No station name received</b> is normal if the
+        signal is weak, and some stations send none.
+      </p>
+      <p>
+        If the type of programme is strange, set <b>De-emphasis</b> to what is usual where you are: 75 µs in the Americas, 50 µs
+        elsewhere. The types have other names there. The station's clock, in the <b>Details</b>, is often wrong.
+      </p>
+    </div>
     <div>
       <h3>Aircraft, Balloons, Ships and Satellites tabs</h3>
       {@render list(MAP_KEYS)}

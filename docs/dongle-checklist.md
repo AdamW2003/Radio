@@ -368,7 +368,26 @@ nothing without one proves nothing. Don't put the IDs of other people's sensors 
 - [ ] **Going back:** *Stop listening* returns to the station, mode and gain from before, and `pgrep rtl_433` prints nothing.
 - [ ] **Unplugged while listening:** the tab says so, and *Start listening* works again after plugging in.
 
-## 15. When everything is ticked
+## 15. Names of FM stations
+
+RDS was only tried with simulated stations and two short recordings by others. Each leg 71 cm, antenna upright, and a strong station whose name you know. In the
+Americas and South Korea, set *De-emphasis* to 75 µs (preset `fm_broadcast_us`).
+
+- [ ] **Command line:** `uv run radio decode rds -f 100.1M -t 30s` (your station) prints its name within about 4 seconds. The details have its PI code: compare it with a
+  public list.
+- [ ] **Receiver tab:** the same name appears below the frequency, then type and text. The type fits what is played.
+- [ ] **Text (person):** the text is what a car radio or another receiver shows, also accented letters. It changes when the station changes it.
+- [ ] **Tuning:** click five other stations quickly. An old name never stays with a new frequency, and each gets its own.
+- [ ] **Station without a name:** on a weak station or an empty frequency, *No station name received* appears after 5 seconds, and never a wrong name in ten minutes.
+- [ ] **Changing names:** find a station that sends titles in place of its name. Is what is shown sensible? If not, look at `_SHARE` and `_CHANGES` in
+  `src/radiokit/rds/station.py`.
+- [ ] **How weak:** note *Reception* for a few stations and whether a name appears. Compare with the table in [ui.md](ui.md#how-it-works).
+- [ ] **Gain:** if a strong station has bad *Reception*, try less gain. Overload disturbs RDS before it can be heard.
+- [ ] **Recording:** record IQ for 30 seconds and play it. The same name appears, and again after moving to another place in it.
+- [ ] **Load:** at 2.4 MS/s with audio, *Dropped samples* and audio dropouts stay at 0 for ten minutes.
+- [ ] **Sound (person):** listening is as good as before.
+
+## 16. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update [status.md](status.md), and the note at the top of the [README](../README.md).

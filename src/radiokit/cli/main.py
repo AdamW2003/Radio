@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 from pydantic import ValidationError
+from rich.markup import escape
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
@@ -726,7 +727,9 @@ def _show_detection(d: "Detection", json_out: bool, nmea: bool = False) -> None:
     elif json_out:
         print(json.dumps(d.to_dict()), flush=True)
     else:
-        console.print(f"[bold]{d.time_s:9.4f}s[/] {d.summary}", soft_wrap=True, highlight=False)
+        # What was received can contain anything, also "[/]".
+        line = f"[bold]{d.time_s:9.4f}s[/] {escape(d.summary)}"
+        console.print(line, soft_wrap=True, highlight=False)
 
 
 def _decode_wav(
@@ -822,6 +825,9 @@ def decode(
         options.update(p.decoder_options)
     if source.center_freq and "center_freq" in cls.option_help():
         options["center_freq"] = source.center_freq
+    demod = p.demod if p is not None else None
+    if demod and demod.deemphasis_us is not None and "deemphasis_us" in cls.option_help():
+        options["deemphasis_us"] = demod.deemphasis_us
     options.update(_parse_options(option))
     try:
         dec = cls(source.sample_rate, **options)

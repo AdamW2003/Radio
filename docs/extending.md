@@ -87,7 +87,7 @@ it on first use of the registry. A plugin that fails to import produces a warnin
 skipped; it doesn't break the CLI.
 
 **Inside radiokit**, put the module in `src/radiokit/decoders/` and import it in
-`available_decoders()`, as is done for `ook`, `sstv`, `adsb`, `ais`, `rs41` and `packet`.
+`available_decoders()`, as is done for `ook`, `sstv`, `adsb`, `ais`, `rs41`, `packet` and `rds`.
 
 **Decoders that work on demodulated audio** can also accept WAV files: implement the class method
 `for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` and `PacketDecoder` do. `radio decode mything
