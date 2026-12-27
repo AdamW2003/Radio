@@ -35,9 +35,12 @@ from radiokit.dsp.types import ComplexArray
 from radiokit.meteors.channel import LISTEN_RATE, listening_center
 from radiokit.meteors.transmitters import Transmitter
 from radiokit.server.aircraft import AircraftService
+from radiokit.server.balloonplan import Hunt
+from radiokit.server.balloons import BalloonService
 from radiokit.server.config import (
     ADSB_GAIN_DB,
     AIS_GAIN_DB,
+    BALLOON_GAIN_DB,
     BLOCK_S,
     SourceConfig,
     SourceKind,
@@ -143,14 +146,22 @@ class _Task:
         kind: What it is.
         before: What to go back to. Going directly from one task to another keeps it.
         plan: What to scan.
+        hunt: Where to listen for balloons. It changes its mind, and asks to be tuned there.
+        center: Where the radio was tuned for it.
     """
 
     kind: _TaskKind
     before: _Before
     plan: ScanPlan | None = None
+    hunt: Hunt | None = None
+    center: float = 0.0
 
 
-#: How the radio is set to track something: frequency, sample rate, gain and what to listen to.
+#: Of the receiver from the center while tracking balloons. Nothing can be heard there, either.
+_BALLOON_RECEIVER_HZ = 100e3
+
+#: How the radio is set to track something at a fixed frequency: that frequency, the sample rate,
+#: the gain and what to listen to.
 #: There is nothing to hear, but without a receiver on this frequency the old one would stay, and
 #: the hardware would be moved to where that is.
 _TRACKING: dict[Tracked, tuple[float, float, float, ReceiverSettings]] = {
@@ -229,6 +240,7 @@ class Engine:
         sstv: Decodes pictures from the same blocks, if given.
         aircraft: Decodes ADS-B from the same blocks, if given.
         ships: Decodes AIS from the same blocks, if given.
+        balloons: Decodes weather balloons from the same blocks, if given.
         packets: Decodes packet radio from the same blocks, if given.
         echoes: Looks for echoes of meteors while the radio listens for them, if given.
         scanner: Gets the blocks instead of all others while scanning, if given.
@@ -247,6 +259,7 @@ class Engine:
         ships: ShipService | None = None,
         packets: PacketService | None = None,
         echoes: EchoService | None = None,
+        balloons: BalloonService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
@@ -256,8 +269,13 @@ class Engine:
             service for service in (sstv, packets) if service is not None
         ]
         self._trackers: dict[Tracked, Tracker[Any, Any]] = {
-            service.kind: service for service in (aircraft, ships) if service is not None
+            service.kind: service for service in (aircraft, ships, balloons) if service is not None
         }
+        self.balloons = balloons
+        if balloons is not None:
+            balloons.tune = lambda hunt, center: self._submit(
+                lambda: self._tune_for_balloons(hunt, center)
+            )
         self.scanner = scanner
         self.echoes = echoes
         self._factory = source_factory
@@ -292,8 +310,8 @@ class Engine:
         self._recordings_rev = 0  # tells browsers when to fetch the list again
         self._pass: _PassTask | None = None  # (other threads read it)
         self._snr_db: float | None = None  # only touched by the audio thread
-        # Tracking aircraft or ships, scanning, or listening for meteors, also while a pass
-        # interrupts it.
+        # Tracking aircraft, ships or balloons, scanning, or listening for meteors, also while a
+        # pass interrupts it.
         self._task: _Task | None = None
         # Where to tune next. Only set while the radio is really scanning; then the blocks go to
         # the scanner and to nobody else.
@@ -428,11 +446,15 @@ class Engine:
         in_place = self._stream is not None and self._config == task.config
         return "stopped" if in_place and self._recording is None else "released"
 
-    def start_tracking(self, what: Tracked = "aircraft") -> Future[None]:
+    def start_tracking(self, what: Tracked = "aircraft", freq: float | None = None) -> Future[None]:
         """Tune to 1090 MHz for aircraft or 162 MHz for ships, until :meth:`stop_tracking`.
+
+        For balloons, search their band, or listen at ``freq``. Repeating it searches again.
 
         Uses the source that is chosen. Refused during a recording, or the playback of one.
         """
+        if what == "balloons":
+            return self._submit(lambda: self._start_balloons(freq))
         return self._submit(lambda: self._start_tracking(what))
 
     def stop_tracking(self, what: Tracked = "aircraft") -> Future[None]:
@@ -864,6 +886,13 @@ class Engine:
             raise EngineError("invalid", "A recording is already running.")
         if self._sweep is not None:
             raise EngineError("invalid", "The radio is scanning. Stop scanning to record.")
+        hunt = self._task.hunt if self._task is not None and target is None else None
+        if iq and hunt is not None and hunt.phase == "searching":
+            raise EngineError(
+                "invalid",
+                "The radio is searching for balloons, and would have to stand still for this. "
+                "Wait until it has found one, or type in its frequency.",
+            )
         if source is None or self._stream is None:
             raise EngineError("invalid", "Start the radio before recording.")
         if iq and self._config.kind == "recording":
@@ -952,6 +981,10 @@ class Engine:
                 if self.echoes is not None:
                     self.echoes.report("Listening ended because the radio was tuned elsewhere.")
             return
+        if self._task.kind == "balloons":
+            if (config.center_freq, config.sample_rate) != (self._task.center, SCAN_RATE):
+                self._task = None  # (they are still decoded, if any are in the new band)
+            return
         tracker = None if self._task.kind == "scanning" else self._trackers.get(self._task.kind)
         if tracker is None or not tracker.receives(config.center_freq, config.sample_rate):
             self._task = None
@@ -996,6 +1029,71 @@ class Engine:
         )
         self._task, self._sweep = _Task(what, before), None
         self._open(config, receiver)
+
+    def _start_balloons(self, freq: float | None) -> None:
+        if self.balloons is None:
+            raise EngineError("invalid", "Tracking balloons is not available.")
+        self._check_free("tracking balloons", "track balloons", "Start tracking")
+        hunt = Hunt(freq)
+        self.balloons.follow(hunt)
+        if self._task is not None and self._task.kind == "balloons" and self._stream is not None:
+            # Search again, or elsewhere: the flights so far stay in the list.
+            self._task.hunt = hunt
+            self._tune_for_balloons(hunt, hunt.center)
+            return
+        before = self._before()
+        config = self._live_config(before).model_copy(
+            update={
+                "center_freq": hunt.center,
+                "sample_rate": SCAN_RATE,
+                "gain": BALLOON_GAIN_DB,
+                "direct_sampling": 0,
+            }
+        )
+        self._task = _Task("balloons", before, hunt=hunt, center=hunt.center)
+        self._sweep = None
+        self._open(config, self._balloon_receiver(hunt.center))
+
+    @staticmethod
+    def _balloon_receiver(center: float) -> ReceiverSettings:
+        """There is nothing to hear, but the receiver has to be somewhere in the band."""
+        return ReceiverSettings(
+            freq=center + _BALLOON_RECEIVER_HZ, mode="nbfm", bandwidth_hz=12.5e3
+        )
+
+    def _tune_for_balloons(self, hunt: Hunt, center: float) -> None:
+        """What the balloon service asks for. It asks again if nothing comes of it."""
+        task = self._task
+        if (
+            task is None
+            or task.hunt is not hunt
+            or self._stream is None
+            or (self._config.center_freq, self._config.sample_rate) != (task.center, SCAN_RATE)
+            or (self._recording is not None and self._recording.iq)
+        ):
+            return  # tracking has ended, a pass has the radio, or it must stay where it is
+
+        def tune(source: SampleSource) -> None:
+            assert isinstance(source, TunableSource)
+            source.tune(center)
+
+        try:
+            self._adjust(tune)
+        except EngineError as exc:
+            if self._task is None:
+                return  # the dongle is gone, which has been reported
+            log.warning("tracking balloons ended: %s", exc)
+            assert self.balloons is not None
+            self.balloons.report(
+                f"The radio refused {center / 1e6:.3f} MHz, so tracking balloons ended."
+            )
+            with contextlib.suppress(EngineError):  # likewise
+                self._stop_task("balloons")
+            return
+        task.center = center
+        self._config = self._config.model_copy(update={"center_freq": center})
+        self._receiver.settings = self._balloon_receiver(center)
+        self._publish_state()
 
     def _start_scanning(self, band: ScanBand, threshold_db: float) -> None:
         if self.scanner is None:

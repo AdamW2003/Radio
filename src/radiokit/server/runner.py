@@ -16,6 +16,7 @@ import uvicorn
 
 from radiokit.server.aircraft import AircraftService
 from radiokit.server.app import create_app
+from radiokit.server.balloons import BalloonService
 from radiokit.server.config import SourceConfig, SstvSettings
 from radiokit.server.echoes import EchoService
 from radiokit.server.engine import Engine
@@ -76,7 +77,7 @@ def make_server(
     hub = Hub()
     library = RecordingLibrary(recordings)
     sstv = SstvService(hub, library, Gallery(library.folder / "sstv"))
-    aircraft, ships = AircraftService(hub), ShipService(hub)
+    aircraft, ships, balloons = AircraftService(hub), ShipService(hub), BalloonService(hub)
     packets = PacketService(hub, library)
     echoes = EchoService(hub, clips=library.folder / "echoes")
     engine = Engine(
@@ -88,6 +89,7 @@ def make_server(
         aircraft=aircraft,
         scanner=ScanService(hub),
         ships=ships,
+        balloons=balloons,
         packets=packets,
         echoes=echoes,
     )
@@ -96,7 +98,8 @@ def make_server(
 
     passes = PassService(hub, engine, sstv, packets=packets)
     meteor = MeteorService(hub, library, MeteorGallery(library.folder / "meteor"))
-    aircraft.location = ships.location = packets.location = lambda: passes.settings.location
+    for service in (aircraft, ships, balloons, packets):
+        service.location = lambda: passes.settings.location
     echoes.location, echoes.orbits = (lambda: passes.settings.location), passes.orbits
 
     def ready() -> None:
