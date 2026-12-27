@@ -34,6 +34,11 @@ from radiokit.dsp.power import estimate_snr_db
 from radiokit.dsp.types import ComplexArray
 from radiokit.meteors.channel import LISTEN_RATE, listening_center
 from radiokit.meteors.transmitters import Transmitter
+from radiokit.sensors.bands import BANDS as SENSOR_BANDS
+from radiokit.sensors.bands import GAIN_DB as SENSOR_GAIN_DB
+from radiokit.sensors.bands import RATE as SENSOR_RATE
+from radiokit.sensors.bands import Band
+from radiokit.sensors.rtl433 import INSTALL_HINT
 from radiokit.server.aircraft import AircraftService
 from radiokit.server.balloonplan import Hunt
 from radiokit.server.balloons import BalloonService
@@ -64,6 +69,7 @@ from radiokit.server.recorder import Recording
 from radiokit.server.recordings import RecordingLibrary, receiver_from_recording
 from radiokit.server.scan import Scanning, ScanService
 from radiokit.server.scanplan import SCAN_RATE, ScanBand, ScanPlan, Sweep
+from radiokit.server.sensors import SensorService
 from radiokit.server.ships import ShipService
 from radiokit.server.spectrum import RowMaker
 from radiokit.server.sstv import SstvService, StreamOrigin
@@ -241,6 +247,7 @@ class Engine:
         aircraft: Decodes ADS-B from the same blocks, if given.
         ships: Decodes AIS from the same blocks, if given.
         balloons: Decodes weather balloons from the same blocks, if given.
+        sensors: Decodes wireless sensors from the same blocks, if given.
         packets: Decodes packet radio from the same blocks, if given.
         echoes: Looks for echoes of meteors while the radio listens for them, if given.
         scanner: Gets the blocks instead of all others while scanning, if given.
@@ -260,6 +267,7 @@ class Engine:
         packets: PacketService | None = None,
         echoes: EchoService | None = None,
         balloons: BalloonService | None = None,
+        sensors: SensorService | None = None,
     ) -> None:
         self._listener = listener
         self.library = library or RecordingLibrary("recordings")
@@ -269,8 +277,11 @@ class Engine:
             service for service in (sstv, packets) if service is not None
         ]
         self._trackers: dict[Tracked, Tracker[Any, Any]] = {
-            service.kind: service for service in (aircraft, ships, balloons) if service is not None
+            service.kind: service
+            for service in (aircraft, ships, balloons, sensors)
+            if service is not None
         }
+        self.sensors = sensors
         self.balloons = balloons
         if balloons is not None:
             balloons.tune = lambda hunt, center: self._submit(
@@ -310,8 +321,8 @@ class Engine:
         self._recordings_rev = 0  # tells browsers when to fetch the list again
         self._pass: _PassTask | None = None  # (other threads read it)
         self._snr_db: float | None = None  # only touched by the audio thread
-        # Tracking aircraft, ships or balloons, scanning, or listening for meteors, also while a
-        # pass interrupts it.
+        # Tracking aircraft, ships or balloons, scanning, or listening for sensors or meteors, also
+        # while a pass interrupts it.
         self._task: _Task | None = None
         # Where to tune next. Only set while the radio is really scanning; then the blocks go to
         # the scanner and to nobody else.
@@ -455,7 +466,13 @@ class Engine:
         """
         if what == "balloons":
             return self._submit(lambda: self._start_balloons(freq))
+        if what == "sensors":
+            return self.start_sensors(SENSOR_BANDS["433"])
         return self._submit(lambda: self._start_tracking(what))
+
+    def start_sensors(self, band: Band) -> Future[None]:
+        """Listen for sensors in ``band``, until :meth:`stop_tracking`. Refused as tracking is."""
+        return self._submit(lambda: self._start_sensors(band))
 
     def stop_tracking(self, what: Tracked = "aircraft") -> Future[None]:
         """Go back to what was received before :meth:`start_tracking`."""
@@ -714,6 +731,8 @@ class Engine:
 
     def _announce_origin(self, source: SampleSource) -> None:
         """Tell the decoders that an unrelated stream begins, and when it was received."""
+        if self.sensors is not None:
+            self.sensors.playing = self._config.kind == "recording"
         for tracker in self._trackers.values():
             receives = tracker.receives(source.center_freq, source.sample_rate)
             tracker.begin(self._config.kind, receives)
@@ -1094,6 +1113,35 @@ class Engine:
         self._config = self._config.model_copy(update={"center_freq": center})
         self._receiver.settings = self._balloon_receiver(center)
         self._publish_state()
+
+    def _start_sensors(self, band: Band) -> None:
+        sensors = self.sensors
+        if sensors is None:
+            raise EngineError("invalid", "Listening for sensors is not available.")
+        if not sensors.look():
+            raise EngineError(
+                "invalid", f"This needs rtl_433. On Debian and Ubuntu: {INSTALL_HINT}"
+            )
+        self._check_free("listening for sensors", "listen for sensors", "Start listening")
+        doing = self._doing("sensors")
+        if doing and self._receives("sensors") and sensors.band == band and not sensors.gave_up:
+            return
+        before = self._before()
+        config = self._live_config(before)
+        self._check_center(config.model_copy(update={"direct_sampling": 0}), band.center)
+        # (Going from one band to another keeps the gain that was set meanwhile.)
+        config = config.model_copy(
+            update={
+                "center_freq": band.center,
+                "sample_rate": SENSOR_RATE,
+                "gain": self._config.gain if doing else SENSOR_GAIN_DB,
+                "direct_sampling": 0,
+            }
+        )
+        sensors.band = band
+        self._task, self._sweep = _Task("sensors", before), None
+        # There is nothing to hear, but the receiver has to be somewhere in the band.
+        self._open(config, ReceiverSettings(freq=band.freq, mode="nbfm", bandwidth_hz=16e3))
 
     def _start_scanning(self, band: ScanBand, threshold_db: float) -> None:
         if self.scanner is None:

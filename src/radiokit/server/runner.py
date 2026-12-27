@@ -24,10 +24,11 @@ from radiokit.server.gallery import Gallery
 from radiokit.server.hub import Hub
 from radiokit.server.meteor import MeteorGallery, MeteorService
 from radiokit.server.packets import PacketService
-from radiokit.server.passes import PassService
+from radiokit.server.passes import PassService, config_dir
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.recordings import RecordingLibrary
 from radiokit.server.scan import ScanService
+from radiokit.server.sensors import SensorService
 from radiokit.server.ships import ShipService
 from radiokit.server.sstv import SstvService
 
@@ -90,6 +91,7 @@ def make_server(
         scanner=ScanService(hub),
         ships=ships,
         balloons=balloons,
+        sensors=SensorService(hub, config_dir() / "sensors.json"),
         packets=packets,
         echoes=echoes,
     )

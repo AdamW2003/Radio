@@ -20,7 +20,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 
@@ -43,9 +43,12 @@ __all__ = [
     "OokPwm",
     "PacketTraffic",
     "QpskNoise",
+    "SensorTraffic",
     "SimulatedAircraft",
     "SimulatedShip",
     "SimulatedSonde",
+    "SimulatedThermometer",
+    "SimulatedTyre",
     "SondeTraffic",
     "SstvStation",
     "SyntheticSource",
@@ -1089,6 +1092,102 @@ def _sondes() -> list[SimulatedSonde]:
     ]  # fmt: skip
 
 
+@dataclass(frozen=True)
+class SimulatedThermometer:
+    """An invented thermometer in the garden. The temperature rises and falls within 5 minutes."""
+
+    number: int
+    channel: int
+    temperature_c: float
+    humidity: int
+    battery_ok: bool = True
+    first_s: float = 1.0
+    every_s: float = 20.0
+    relative_db: float = 0.0
+    offset_hz: float = 0.0
+
+    #: Longer than any of its transmissions.
+    longest_s: ClassVar[float] = 1.2
+
+    def envelope(self, start: float, at: Float64Array) -> np.ndarray:
+        """What it sends, at times since ``start``."""
+        from radiokit.sensors.encoder import thermometer_pulses
+
+        swing = math.sin(_TWO_PI * start / 300)
+        temperature = self.temperature_c + 1.5 * swing
+        humidity = round(self.humidity - 4 * swing)
+        edges = np.ravel(
+            thermometer_pulses(self.number, temperature, humidity, self.channel, self.battery_ok)
+        )
+        return (np.searchsorted(edges, at, "right") % 2).astype(np.complex128)
+
+
+@dataclass(frozen=True)
+class SimulatedTyre:
+    """An invented tyre pressure sensor. It sends each message three times."""
+
+    number: int
+    pressure_bar: float
+    temperature_c: int
+    first_s: float = 3.0
+    every_s: float = 10.0
+    relative_db: float = 0.0
+    offset_hz: float = 0.0
+
+    longest_s: ClassVar[float] = 0.2
+    _DEVIATION_HZ: ClassVar[float] = 35e3
+    _REPEAT_S: ClassVar[float] = 0.06
+
+    def envelope(self, start: float, at: Float64Array) -> np.ndarray:
+        """What it sends, at times since ``start``."""
+        from radiokit.sensors.encoder import TYRE_BIT_S, tyre_bits
+
+        bits = tyre_bits(self.number, self.pressure_bar, self.temperature_c)
+        steps = np.where(np.array(list(bits)) == "1", 1, -1)
+        turns = np.concatenate([[0], np.cumsum(steps)]) * self._DEVIATION_HZ * TYRE_BIT_S
+        within = at % self._REPEAT_S
+        phase = _TWO_PI * np.interp(within / TYRE_BIT_S, np.arange(turns.size), turns)
+        on = (within < steps.size * TYRE_BIT_S) & (at < 3 * self._REPEAT_S)
+        return np.asarray(np.where(on, np.exp(1j * phase), 0))
+
+
+@dataclass
+class SensorTraffic(Emitter):
+    """What wireless sensors send now and then (see :mod:`radiokit.sensors`)."""
+
+    freq: float
+    sensors: Sequence[SimulatedThermometer | SimulatedTyre]
+    power_dbfs: float = -20.0
+
+    def __post_init__(self) -> None:
+        self.bandwidth = 200e3
+
+    def baseband(self, t: Float64Array) -> np.ndarray:
+        out = np.zeros(t.size, dtype=np.complex128)
+        if t.size == 0:
+            return out
+        for s in self.sensors:
+            first = max(0, math.ceil((t[0] - s.longest_s - s.first_s) / s.every_s))
+            for n in range(first, math.floor((t[-1] - s.first_s) / s.every_s) + 1):
+                start = s.first_s + n * s.every_s
+                i, j = np.searchsorted(t, (start, start + s.longest_s))
+                at = t[i:j] - start
+                carrier = np.exp(1j * _TWO_PI * s.offset_hz * at)
+                out[i:j] += _amp(s.relative_db) * s.envelope(start, at) * carrier
+        return out
+
+
+def _sensors() -> list[SimulatedThermometer | SimulatedTyre]:
+    """Two thermometers, one with a low battery, and two tyres, one of them rather flat."""
+    return [
+        SimulatedThermometer(0x5A, 1, 18.5, 60, offset_hz=12e3),
+        SimulatedThermometer(0xC3, 2, 4.0, 82, battery_ok=False, first_s=6, relative_db=-5,
+                             offset_hz=-25e3),
+        SimulatedTyre(0xF0000001, 2.4, 21, offset_hz=-8e3),
+        SimulatedTyre(0xF0000002, 1.7, 19, first_s=4.5, relative_db=-4, offset_hz=15e3),
+    ]  # fmt: skip
+
+
 def _airband_traffic() -> list[Emitter]:
     """Invented stations, clear of 121.5 MHz. Each has its own tone, so it can be told by ear."""
 
@@ -1120,6 +1219,7 @@ def default_scene() -> list[Emitter]:
     * four invented weather balloons near 403 MHz: one rises, one bursts after 50 seconds, one is
       encrypted, and one is far from the others at 405.5 MHz,
     * an OOK/PWM ISM sensor at 433.92 MHz,
+    * two invented thermometers and two invented tyre sensors, also there,
     * six invented aircraft sending ADS-B at 1090 MHz, one of them without its position,
     * invented ships, buoys and a base station sending AIS at 161.975 and 162.025 MHz, one ship
       without its position,
@@ -1146,6 +1246,7 @@ def default_scene() -> list[Emitter]:
         FmTone(146.52e6, audio_hz=1000.0, deviation_hz=3e3, power_dbfs=-30),
         *(SondeTraffic(sonde) for sonde in _sondes()),
         OokPwm(433.92e6, power_dbfs=-25, interval_s=0.25),
+        SensorTraffic(433.92e6, _sensors()),
         AdsbTraffic(_aircraft()),
         *(AisTraffic(_ais_stations(), channel) for channel in (0, 1)),
         *(echo_traffic(t.freq) for t in built_in_transmitters().values()),

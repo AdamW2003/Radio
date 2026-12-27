@@ -14,11 +14,12 @@ command line or from Python.
 | **Satellites** | Predict and record passes. SSTV pictures and packet radio from the space station, weather images from Meteor-M (with [SatDump](https://github.com/SatDump/SatDump)) |
 | **Scanner** | Sweep a band and list the frequencies in use |
 | **Meteors** | Count the echoes of meteors, and compare them with the calendar of showers |
+| **Sensors** | Thermometers, weather stations and tyre pressure sensors nearby (with [rtl_433](https://github.com/merbanan/rtl_433)) |
 
 **No dongle?** Nearly all of it can be tried with a simulated radio.
 
-> **Mostly tested with simulated signals so far.** FM and aircraft have been received with a real dongle. Ships, balloons, meteors and
-> satellites have not. See [what is confirmed](docs/status.md).
+> **Mostly tested with simulated signals so far.** FM and aircraft have been received with a real dongle. Ships, balloons, meteors,
+> satellites and sensors have not. See [what is confirmed](docs/status.md).
 
 ![The Aircraft tab with simulated aircraft: a map, a table, and the details of one aircraft](docs/images/aircraft.png)
 
@@ -59,6 +60,7 @@ uv run radio play recordings/fm.sigmf-meta --demod wbfm      # play it back
 uv run radio scan --start 88M --stop 108M                    # list the stations in a band
 uv run radio decode adsb                                     # aircraft; also ais, rs41, sstv, packet, ook
 uv run radio meteors --list                                  # transmitters for listening to meteors
+uv run radio sensors                                         # wireless sensors nearby; needs rtl_433
 ```
 
 Add `--simulate` to try a live command without a dongle. All commands, decoders and presets: [docs/commands.md](docs/commands.md).
@@ -97,7 +99,7 @@ make test-hardware   # Python tests, with those that need a dongle
 ## Future work
 
 - Stereo and RDS for FM broadcasts
-- Decoders for pagers (POCSAG, FLEX) and for particular 433 MHz devices, and a Meteor-M decoder that doesn't need SatDump
+- Decoders for pagers (POCSAG, FLEX), and a Meteor-M decoder that doesn't need SatDump
 - More SSTV modes (Scottie, Martin), and Doppler correction for recorded passes
 - A scanner that stops on activity, or records it
 - `rtl_tcp` as a source, and several dongles at once

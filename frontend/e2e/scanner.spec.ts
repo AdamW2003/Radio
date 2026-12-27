@@ -170,6 +170,8 @@ test("other bands start a new list; a wrong range can't be scanned", async ({ pa
 test("tabs work from the keyboard and are remembered; keys act on the tab shown", async ({ page }) => {
   await tab(page, "Receiver").focus();
   await page.keyboard.press("End");
+  await expect(tab(page, "Sensors")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await expect(tab(page, "Meteors")).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(tab(page, "Scanner")).toBeFocused();

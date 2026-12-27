@@ -317,9 +317,9 @@ export interface Aircraft {
   trail: [latitude: number, longitude: number, altitude_ft: number | null][];
 }
 
-export type Tracked = "aircraft" | "ships" | "balloons";
+export type Tracked = "aircraft" | "ships" | "balloons" | "sensors";
 
-/** What tracking aircraft, ships and balloons has in common. */
+/** What tracking aircraft, ships and balloons, and listening for sensors, has in common. */
 export interface TrackingState {
   status: "live" | "paused" | "playback" | "stopped";
   /** By the command to track, which can therefore be undone. */
@@ -336,6 +336,95 @@ export interface AircraftState extends TrackingState {
   /** Farthest received in each of 36 directions, from north clockwise, km. */
   reach_km: (number | null)[] | null;
   aircraft: Aircraft[];
+}
+
+/** Where to listen for sensors. */
+export interface SensorBand {
+  /** "433", "868", "315", "915", or "custom". */
+  id: string;
+  /** Hz. */
+  freq: number;
+  name: string;
+  /** Where it is used. */
+  where: string;
+}
+
+export type SensorType = "tyre" | "weather" | "home" | "energy" | "other";
+
+export interface SensorReading {
+  name: string;
+  label: string;
+  value: number;
+  /** Pressure is in bar for tyres, otherwise in hPa. Empty if the unit isn't known. */
+  unit: string;
+  seen_s: number;
+  /** How many values there are for a chart. */
+  points: number;
+}
+
+/** What the user has set for a sensor. Without a name and not `mine`, nothing is stored. */
+export interface SensorSettings {
+  name: string;
+  mine: boolean;
+  warn_battery: boolean;
+  /** Warn if a tyre has less. */
+  min_pressure_bar: number | null;
+}
+
+/** A wireless sensor. Texts come from strangers' transmitters: never show them as HTML. */
+export interface Sensor extends SensorSettings {
+  key: string;
+  /** As sent. Others can have the same, and they can change with the battery. */
+  model: string;
+  id: string | null;
+  channel: string | null;
+  type: SensorType;
+  /** Only for the user's own. */
+  warnings: ("battery" | "pressure")[];
+  readings: SensorReading[];
+  /** `matters`: being on is a reason to look. */
+  flags: { label: string; on: boolean; matters: boolean }[];
+  /** What isn't understood, as it came. */
+  others: Record<string, string>;
+  /** 1 is good and 0 is low; some send values between. */
+  battery: number | null;
+  battery_low: boolean | null;
+  /** How rtl_433 knows that it was received as sent. null: it can't tell. */
+  checked: string | null;
+  freq: number | null;
+  signal_db: number | null;
+  snr_db: number | null;
+  transmissions: number;
+  /** Usually between two transmissions. null: too few to tell. */
+  interval_s: number | null;
+  /** null: not heard since listening was started. */
+  seen_s: number | null;
+  stale: boolean;
+}
+
+export interface SensorState extends TrackingState {
+  type: "sensors";
+  /** What is received, or was last. */
+  band: SensorBand;
+  /** rtl_433 is there. */
+  installed: boolean;
+  version: string | null;
+  /** Why nothing is decoded at the moment. */
+  problem: string | null;
+  /** It has to be started anew. */
+  gave_up: boolean;
+  listened_s: number;
+  lost_s: number;
+  malformed: number;
+  sensors: Sensor[];
+}
+
+/** For a chart, oldest first. */
+export interface SensorHistory {
+  name: string;
+  label: string;
+  unit: string;
+  points: [time: number, value: number][];
 }
 
 /**
@@ -942,6 +1031,7 @@ export interface Hello {
   fft_sizes: number[];
   rows_per_s: [number, number];
   scan: ScanOptions;
+  sensors: { bands: SensorBand[]; psi_per_bar: number };
 }
 
 export interface EngineState {
@@ -1046,6 +1136,7 @@ export type ServerMessage =
   | AircraftState
   | ShipState
   | BalloonState
+  | SensorState
   | ScanState
   | EchoState
   | Stats
@@ -1064,7 +1155,8 @@ export type Request =
   | { cmd: "record"; iq: boolean; audio: boolean }
   | { cmd: "stop_recording" }
   | { cmd: "playback"; paused?: boolean; position_s?: number }
-  | { cmd: "track"; on: boolean; what: Tracked; freq?: number }
+  | { cmd: "track"; on: boolean; what: Tracked; freq?: number; band?: string }
+  | ({ cmd: "sensor"; key: string } & Partial<SensorSettings>)
   | { cmd: "scan"; on: true; band: string | ScanRange; threshold_db: number }
   | { cmd: "scan"; on: false }
   | { cmd: "scan_clear" }

@@ -46,7 +46,7 @@ Run commands from the repository folder as `uv run radio …`, or as `radio …`
 | `rs41` | Weather balloons, 400–406 MHz | `rs41` | Every Vaisala RS41 in the received band at once |
 | `sstv` | Pictures: PD120, PD180, Robot 36 | `iss_sstv` | Also reads WAV. `-O output=DIR` saves the pictures |
 | `packet` | AX.25 and APRS, 1200 bit/s | `iss_packet` | Also reads WAV |
-| `ook` | Pulses of simple 433 MHz sensors and remotes | `ism_433` | Prints raw bits. It doesn't know particular devices |
+| `ook` | Pulses of simple 433 MHz sensors and remotes | `ism_433` | Prints raw bits. For particular devices, see [Sensors](#sensors) |
 
 Decoders from other packages appear here, too: see [extending.md](extending.md).
 
@@ -60,6 +60,19 @@ radio meteors -T ID --file REC    # look for echoes in a recording
 ```
 
 `--save NAME` keeps the narrow band around the transmitter, 230 MB per hour. How detection works: [meteors.md](meteors.md).
+
+## Sensors
+
+```bash
+radio sensors                     # wireless sensors at 433.92 MHz, until Ctrl+C
+radio sensors -b 868 -t 10m       # another band: 433, 868, 315 or 915
+radio sensors -f 434.4M           # or a frequency of your choice
+radio sensors --file REC --json   # a recording made in one of these bands, one JSON object per message
+```
+
+This needs [rtl_433](https://github.com/merbanan/rtl_433) (`sudo apt install rtl-433`). radiokit reads the dongle and hands it the samples, so it never
+opens the dongle itself, and none of its configuration files are used. What is printed contains the IDs of other people's sensors: think before you store
+or share it. The radio is tuned 250 kHz beside the band, at 1.024 MS/s and 40 dB of gain unless you set one.
 
 ## Browser interface
 
@@ -99,7 +112,7 @@ To add your own, see [extending.md](extending.md#adding-a-preset).
 | 145.825, 437.825 MHz | Packet radio |
 | 146.52 MHz | NBFM |
 | 162 MHz, 400–406 MHz, 1090 MHz | Ships, weather balloons, aircraft |
-| 433.92 MHz | OOK sensor |
+| 433.92 MHz | OOK sensor; two thermometers and two tyres for `radio sensors` |
 | 7.1 MHz | Steady carrier |
 
 The recordings in [`data/samples/`](../data/samples) work with every command that reads files:

@@ -32,6 +32,9 @@ import {
   type Row,
   type Satellite,
   type SatelliteState,
+  type Sensor,
+  type SensorSettings,
+  type SensorState,
   type ScanBand,
   type ScanChannel,
   type ScanRange,
@@ -72,6 +75,9 @@ export interface DisplayPrefs {
   echoTarget: EchoTarget | null;
   /** Show only probable meteors in the list. */
   onlyMeteors: boolean;
+  /** Where to listen for sensors next: the id of a band, or "custom" for `sensorFreq` in Hz. */
+  sensorBand: string;
+  sensorFreq: number;
 }
 
 export const ECHO_VIEWS = ["echoes", "history", "showers", "setup"] as const;
@@ -79,7 +85,7 @@ export type EchoView = (typeof ECHO_VIEWS)[number];
 /** The id of a transmitter, or a frequency of the user's. */
 export type EchoTarget = string | { freq: number; kind: TransmitterKind };
 
-export const TABS = ["receiver", "aircraft", "balloons", "ships", "satellites", "scanner", "meteors"] as const;
+export const TABS = ["receiver", "aircraft", "balloons", "ships", "satellites", "scanner", "meteors", "sensors"] as const;
 export type Tab = (typeof TABS)[number];
 export type RecordChoice = "both" | "iq" | "audio";
 
@@ -100,6 +106,8 @@ const DEFAULTS: DisplayPrefs = {
   echoView: "echoes",
   echoTarget: null,
   onlyMeteors: true,
+  sensorBand: "433",
+  sensorFreq: 434.4e6,
 };
 
 function loadPrefs(): DisplayPrefs {
@@ -123,6 +131,8 @@ function loadPrefs(): DisplayPrefs {
     }
     if (ECHO_VIEWS.includes(saved.echoView!)) prefs.echoView = saved.echoView!;
     if (typeof saved.onlyMeteors === "boolean") prefs.onlyMeteors = saved.onlyMeteors;
+    if (typeof saved.sensorBand === "string") prefs.sensorBand = saved.sensorBand;
+    if (Number.isFinite(saved.sensorFreq)) prefs.sensorFreq = saved.sensorFreq!;
     const target = saved.echoTarget;
     if (typeof target === "string") prefs.echoTarget = target;
     else if (target && Number.isFinite(target.freq) && ["carrier", "fm"].includes(target.kind)) {
@@ -203,6 +213,7 @@ class Radio {
   aircraft = $state.raw<AircraftState | null>(null);
   ships = $state.raw<ShipState | null>(null);
   balloons = $state.raw<BalloonState | null>(null);
+  sensors = $state.raw<SensorState | null>(null);
   scan = $state.raw<ScanState | null>(null);
   echoes = $state.raw<EchoState | null>(null);
   /** Channels that the scanner doesn't show, by frequency. Forgotten when the page is closed. */
@@ -289,6 +300,8 @@ class Radio {
           this.ships = m;
         } else if (m.type === "balloons") {
           this.balloons = m;
+        } else if (m.type === "sensors") {
+          this.sensors = m;
         } else if (m.type === "scan") {
           this.scan = m;
         } else if (m.type === "echoes") {
@@ -436,6 +449,17 @@ class Radio {
     return this.send({ cmd: "track", on: true, what: "balloons", ...(freq === null ? {} : { freq }) });
   }
 
+  /** Listen for sensors in a band, by its id, or at a frequency in Hz. */
+  listenForSensors(where: string | number): Promise<boolean> {
+    const at = typeof where === "string" ? { band: where } : { freq: where };
+    return this.send({ cmd: "track", on: true, what: "sensors", ...at });
+  }
+
+  /** Name a sensor, or mark it as one's own. radiokit stores it on its own computer. */
+  setSensor(sensor: Sensor, changes: Partial<SensorSettings>): Promise<boolean> {
+    return this.send({ cmd: "sensor", key: sensor.key, ...changes });
+  }
+
   /** What else that the radio was asked to do ends if it is asked for `next`. */
   endedBy(next: Tracked | "scanning" | "meteors"): string {
     const listening = this.echoes && this.echoes.status !== "stopped";
@@ -443,6 +467,7 @@ class Radio {
     if (next !== "aircraft" && this.aircraft?.started_here) return " and ends aircraft tracking";
     if (next !== "ships" && this.ships?.started_here) return " and ends ship tracking";
     if (next !== "balloons" && this.balloons?.started_here) return " and ends balloon tracking";
+    if (next !== "sensors" && this.sensors?.started_here) return " and ends listening for sensors";
     const scanning = this.scan && this.scan.status !== "stopped";
     if (next !== "scanning" && scanning) return " and ends scanning";
     return "";

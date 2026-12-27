@@ -1,7 +1,7 @@
 """``radio``: command-line interface.
 
-Commands that take live input (``record``, ``listen``, ``spectrum``, ``scan``, ``decode`` and
-``meteors``) accept ``--simulate`` to use a virtual radio instead of a dongle.
+Commands that take live input (``record``, ``listen``, ``spectrum``, ``scan``, ``decode``,
+``meteors`` and ``sensors``) accept ``--simulate`` to use a virtual radio instead of a dongle.
 """
 
 import contextlib
@@ -20,6 +20,7 @@ from radiokit.cli.common import (
     default_output,
     duration_opt,
     fail,
+    freq_opt,
     live_source,
     load_preset,
     open_source_or_fail,
@@ -987,6 +988,78 @@ def meteors(
         printer.print_summary(result)
         if saver is not None:
             console.print(f"Saved the narrow band to {saver.path}")
+
+
+@app.command()
+def sensors(
+    band: Annotated[str, typer.Option("--band", "-b", help="433, 868, 315 or 915 (MHz).")] = "433",
+    freq: Annotated[
+        str | None, typer.Option("--freq", "-f", help="Or a frequency of your choice.")
+    ] = None,
+    duration: Annotated[
+        str | None, typer.Option("--duration", "-t", help="e.g. 10m (default: until Ctrl+C).")
+    ] = None,
+    file: Annotated[Path | None, typer.Option("--file", help="Decode a recording instead.")] = None,
+    gain: GainOpt = None,
+    ppm: PpmOpt = None,
+    device: DeviceOpt = None,
+    json_out: Annotated[bool, typer.Option("--json", help="One JSON object per line.")] = False,
+    simulate: SimOpt = False,
+) -> None:
+    """Receive wireless sensors nearby: tyre pressure, weather, home, energy. Needs rtl_433."""
+    from radiokit.cli.sensors import SensorPrinter, band_of
+    from radiokit.pipeline import run_pipeline
+    from radiokit.sensors import BANDS, Rtl433Error, custom_band
+    from radiokit.sensors.bands import GAIN_DB, RATE
+    from radiokit.sensors.rtl433 import INSTALL_HINT, find
+    from radiokit.sources.base import SampleSource
+    from radiokit.sources.file import FileSource
+
+    if find() is None:
+        fail(
+            "this needs rtl_433, a separate program that decodes the signals. On Debian and "
+            f"Ubuntu: {INSTALL_HINT}"
+        )
+    if freq is None and band not in BANDS:
+        fail(f"unknown band {band!r}. There are {', '.join(BANDS)}, or use --freq")
+    hz = freq_opt(freq)
+    chosen = BANDS[band] if hz is None else custom_band(hz)
+    seconds = duration_opt(duration)
+    source: SampleSource
+    if file is not None:
+        try:
+            source = FileSource(file)
+        except (FileNotFoundError, ValueError) as exc:
+            fail(str(exc))
+    else:
+        settings = radio_settings(None, freq=str(chosen.center), rate=str(RATE),
+                                  gain=gain or str(GAIN_DB), ppm=ppm, device=device)  # fmt: skip
+        source = live_source(settings, simulate, realtime=True)
+    try:
+        if file is not None and hz is None:
+            chosen = band_of(source)
+        printer = SensorPrinter(source, chosen, console, json_out=json_out)
+    except ValueError as exc:
+        fail(f"can't look for sensors in this: {exc}")
+    if file is None:
+        open_source_or_fail(source)
+    if not json_out:
+        console.print(f"Listening for sensors on [bold]{chosen.name}[/]  (Ctrl+C to stop)")
+        if file is None:
+            console.print(
+                "They transmit now and then, and only over some tens of meters. Hearing none is "
+                "normal."
+            )
+    try:
+        run_pipeline(source, [printer], duration_s=seconds, block_size=16_384)
+    except Rtl433Error as exc:
+        fail(str(exc))
+    except RuntimeError as exc:  # unplugged, or the computer went to sleep
+        fail(f"the radio stopped, so listening ended: {exc}")
+    finally:
+        source.close()
+    if not json_out:
+        console.print(f"{printer.messages} message(s) from {len(printer.sensors)} sensor(s)")
 
 
 @app.command()

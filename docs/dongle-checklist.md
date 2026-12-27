@@ -347,7 +347,28 @@ uses: only the RS41 can be read.
 - [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before.
 - [ ] **Unplugged while tracking:** the tab says so, and *Start tracking balloons* works again after plugging in.
 
-## 14. When everything is ticked
+## 14. Sensors
+
+Needs rtl_433 (`sudo apt install rtl-433`). Set each leg to 16 cm for 433.92 MHz, antenna upright. **An own sensor is best**, such as an outdoor thermometer: hearing
+nothing without one proves nothing. Don't put the IDs of other people's sensors into this file. The first attempt, ten minutes in December 2026, brought none.
+
+- [ ] **Command line:** `uv run radio sensors -t 10m` shows at least one sensor.
+- [ ] **rtl_433 alone:** stop radiokit and run `rtl_433 -f 433.92M` for ten minutes at the same place. It finds no more sensors than radiokit. If it does, record IQ with
+  `uv run radio record -f 433.92M` and compare both with that file.
+- [ ] **Tab:** *Sensors → Start listening* shows the same sensors within seconds of their sending. *Dropped samples* (Receiver tab) stays at 0.
+- [ ] **Values are right (person):** the temperature and humidity are those on the sensor's own display.
+- [ ] **Tyres (person):** beside a car that has just been driven, its tyres appear. Compare the pressure with the car's display or a gauge.
+- [ ] **868 MHz:** the same with a sensor for that band, if there is one. In North America, try 315 and 915 MHz.
+- [ ] **Type:** what you know is under the right type.
+- [ ] **Gain:** try one or two steps more and less than 40 dB, for ten minutes each. If another gain is clearly better, change `GAIN_DB` in
+  `src/radiokit/sensors/bands.py`.
+- [ ] **Interval:** *Sends* agrees with the manual of your sensor.
+- [ ] **An hour:** listening goes on, sensors that are gone leave after ten minutes, and yours stay.
+- [ ] **Restart:** after restarting `radio ui`, your sensors are still named, and `~/.config/radiokit/sensors.json` has only those.
+- [ ] **Going back:** *Stop listening* returns to the station, mode and gain from before, and `pgrep rtl_433` prints nothing.
+- [ ] **Unplugged while listening:** the tab says so, and *Start listening* works again after plugging in.
+
+## 15. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update [status.md](status.md), and the note at the top of the [README](../README.md).

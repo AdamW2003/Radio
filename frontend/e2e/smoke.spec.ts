@@ -529,7 +529,7 @@ test("no tab is wider than a narrow window, whatever the font", async ({ page })
   const tooWide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   // (The scanner resumes if another test has already scanned this band.)
   const start = { Aircraft: /^Start tracking$/, Ships: /^Start tracking ships$/, Scanner: /^(Start|Resume) scanning$/ };
-  for (const name of ["Receiver", "Aircraft", "Balloons", "Ships", "Satellites", "Scanner", "Meteors"]) {
+  for (const name of ["Receiver", "Aircraft", "Balloons", "Ships", "Satellites", "Scanner", "Meteors", "Sensors"]) {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("tab", { name, exact: true }).click();
     for (const width of [800, 420]) {

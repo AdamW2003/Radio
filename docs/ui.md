@@ -32,8 +32,8 @@ uv run radio ui -f 145.8M     # start the dongle right away
   stays on its frequency if that is still inside the captured band. Tuning outside the band
   moves the hardware by itself.
 - **Each dipole leg** says how long to make both halves of the antenna for what the page receives: the
-  frequency you listen to, aircraft, balloons, ships, the next satellite, the middle of the band to scan, or the
-  transmitter for meteors. Below 30 MHz a dipole gets too long; use a long wire.
+  frequency you listen to, aircraft, balloons, ships, the next satellite, the middle of the band to scan, the
+  transmitter for meteors, or the band for sensors. Below 30 MHz a dipole gets too long; use a long wire.
 - FFT size, speed, tuning and mode are shared by all open pages. Colors, range, averaging and volume
   belong to each browser.
 
@@ -353,7 +353,7 @@ The **Meteors** tab listens for echoes of a distant transmitter from the trails 
 - **The map** shows the area above which a meteor can be seen both from you and from the transmitter: *where echoes can come from*. It isn't
   where any meteor was.
 - **Start listening** retunes the radio, 60 kHz beside the transmitter, at 256 kS/s. **Stop listening** goes back to the source, frequency, mode,
-  gain and running state from before. Meteors, aircraft, balloons, ships and scanning exclude each other: the note beside a start button says what it ends.
+  gain and running state from before. Meteors, aircraft, balloons, ships, sensors and scanning exclude each other: the note beside a start button says what it ends.
   Tuning elsewhere in the *Receiver* tab ends it, too. It isn't possible during a recording or while one is played. While a satellite pass is
   received it is *Paused*, and goes on afterwards.
 - **Gain.** Yours is used if you set one. Automatic gain is replaced by 40 dB, as it would turn down in an echo.
@@ -380,10 +380,41 @@ The **Meteors** tab listens for echoes of a distant transmitter from the trails 
 - With the simulated radio, the history is invented, kept in memory only, and marked *Simulated*.
 - Listening goes on with the page closed. It ends if the radio is unplugged or the computer goes to sleep, and doesn't start again by itself.
 
+### Sensors
+
+The **Sensors** tab lists wireless sensors that rtl_433 decodes. Opening the tab changes nothing.
+
+- **rtl_433** is looked for every few seconds, so the tab notices when you have installed it (`sudo apt install rtl-433`). Versions 23.11 and 25.12 were tried.
+  Without it the tab says what to do, and all other tabs work as usual.
+- **Bands:** 433.92, 868, 315 and 915 MHz, or another frequency from 24 to 1765 MHz. One at a time: the bar on top says which. 256 kHz around the frequency
+  are received, 512 kHz at 868 and 915 MHz.
+- **Start listening** retunes the radio, 250 kHz beside the band, at 1.024 MS/s with a gain of 40 dB. **Stop listening** goes back to the source, frequency,
+  mode, gain and running state from before. It can't start during a recording or while one is played. While a satellite pass is received it is *Paused*.
+  Choosing another band changes nothing until you press **Listen to this band**; the gain you have set meanwhile is kept.
+- **Recordings:** an IQ recording that contains one of the four bands shows its sensors when it is played.
+- **The table** is sorted by any column with a heading to click, and the other way round by a second click. Yours always come first. Rows stay in place while
+  you point at one. The list shows one type, yours only, or what contains the words you type.
+- **Types** (tyre, weather, home, energy and water, other) are inferred from the model and from what is sent.
+- **Identity:** model, ID and channel together. Two devices can have the same, and some get a new ID with a new battery.
+- **Units:** °C, bar and psi for tyres, hPa for other pressure, km/h, mm. radiokit converts only where rtl_433 names the unit. Everything else is under *Also
+  sent*, exactly as it came.
+- **Heard** counts transmissions: repetitions within two seconds are one. **Sends** is the usual interval, known from the fourth transmission on.
+- **Checked** says whether the sensor sends a checksum. Without one, a value can be wrong now and then, and so can a sensor that appears only once.
+- **Fading:** after three of its usual intervals of silence, at most 5 minutes. After 10 minutes it leaves the list, unless you have named or marked it.
+- **Starting again**, also on another band, begins a new list. Yours stay in it, as *not heard* until they send.
+- **The Receiver tab** can do it, too: while it is tuned so that one of the four bands is received, sensors appear here.
+- **Charts** show up to eight readings per sensor since listening was started. With more than 120 values, every other one is left out.
+- **Warnings** for a low battery or a tyre below your limit are only for sensors marked as yours. An alert that the sensor sends itself, such as a fast leak,
+  is shown for all.
+- **What is stored:** model, ID, channel, name and limits of the sensors that you have named or marked (at most 100), in `~/.config/radiokit/sensors.json`, which
+  only you can read. No readings. Everything else is only kept in memory, never in logs or files. **Nothing is looked up online.**
+- **Left out on purpose:** remote controls, car keys, doorbells, alarm systems and utility meters, and any raw codes. Nothing is decrypted or sent.
+- At most 200 sensors are kept, with 40 fields each.
+
 ### Narrow windows
 
 Everything can be reached in a window 420 px wide. The bars at the top then take several rows, and below 760 px the lists of aircraft,
-balloons, ships and satellites are under their map instead of beside it.
+balloons, ships and satellites are under their map instead of beside it. The details of a sensor are under the list.
 
 ### Status
 
@@ -417,6 +448,10 @@ flowchart LR
     ENG -->|"bounded queue"| SON["Balloons thread<br/>spectra → GFSK → frames → tracks"]
     SON --> HUB
     SON -->|"where to tune"| ENG
+    ENG -->|"bounded queue"| SEN["Sensors thread<br/>shift, filter → messages → list"]
+    SEN -->|"samples"| R433["rtl_433<br/>separate process"]
+    R433 -->|"JSON lines"| SEN
+    SEN --> HUB
     ENG -->|"bounded queue"| PKT["Packet thread<br/>FM → tones → AX.25 → stations"]
     PKT --> HUB
     ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
@@ -484,6 +519,14 @@ flowchart LR
 - **Listening for meteors leaves gaps out.** A block that was skipped or lost ends the echoes going on, and its time isn't counted as listened to.
   Detection is in `radiokit/meteors/`, which `radio meteors` uses as well. The part of the server is called *echoes* (`server/echoes.py`), because
   `server/meteor.py` is about the Meteor-M satellites.
+- **rtl_433 gets samples, never the dongle.** It is started with a list of arguments, without a shell, and reads from its standard input. An empty configuration file is
+  named, so none on this computer is used: such a file could make it send data elsewhere. Only the sensors thread waits for it, never the engine: if it stops
+  reading, blocks are skipped and counted as lost, and after 5 seconds it is ended. After a crash it is started again after 1, 5 and 30 seconds, and then no more
+  until you press **Try again**. What it prints is made by strangers' transmitters, so types, lengths and the number of fields are limited.
+- **Two habits of rtl_433 are worked around.** Above 800 MHz it ignores a sample rate of exactly 250 kS/s, so it is given 250 001. And it would use another
+  detector there, which misses simulated thermometers at 512 kS/s, so radiokit asks for the usual one (`-Y classic`). See `radiokit/sensors/rtl433.py`.
+- **Sensors are received beside the center.** The dongle's DC spike would hide weak ones. With simulated signals, shifting and filtering them before rtl_433 finds
+  sensors about 8 dB weaker than handing it the band as it is. This takes about 15% of one core on a Core i7-11800H, and rtl_433 itself under 1%.
 - **Files are found, never addressed.** The names a browser sends are looked up among the files
   in the recordings folder, so a request can't reach anything outside it. Links are ignored.
 - **Every block carries the frequency it was received at.** After a retune, blocks still in the

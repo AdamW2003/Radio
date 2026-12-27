@@ -42,6 +42,11 @@
     ["Esc", "Let go of it"],
     ["Space, M, R, ?", "As in the Receiver tab"],
   ];
+  const SENSOR_KEYS: [string, string][] = [
+    ["Click", "Show the details of a sensor; again to close them"],
+    ["Esc", "Close them"],
+    ["Space, M, R, ?", "As in the Receiver tab"],
+  ];
 </script>
 
 {#snippet list(keys: [string, string][])}
@@ -172,6 +177,21 @@
       <p>
         <b>What it can't tell:</b> where a meteor was, how bright it was, or which shower it belongs to. It only
         counts echoes and says what each probably was.
+      </p>
+      <h3 class="next">Sensors tab</h3>
+      {@render list(SENSOR_KEYS)}
+      <p>
+        Lists thermometers, weather stations, tyre pressure sensors and the like. They are decoded by <b>rtl_433</b>, a
+        free program that you install yourself. <b>Start listening</b> retunes the radio to one band; <b>Stop
+        listening</b> goes back to what you were receiving.
+      </p>
+      <p>
+        <b>Nothing there?</b> That is normal. Most sensors send only every minute or so. Those in tyres are weak, usually
+        heard over some tens of meters at most, and many are silent while parked. Try the band that is used where you live.
+      </p>
+      <p>
+        Click a sensor for its details. Name it, or mark it as yours, to keep it in the list. All others are forgotten after ten
+        minutes. A strong signal doesn't mean that a sensor is near.
       </p>
     </div>
   </div>
