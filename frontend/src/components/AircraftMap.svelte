@@ -3,7 +3,8 @@
   import type { Aviation } from "../lib/aviation";
   import { aheadOf, closestApproach, lookOf, positionOf, type Approach, type Look } from "../lib/flight";
   import { formatDistance } from "../lib/format";
-  import { destination, mapLine, mapPath, type Point, type Position } from "../lib/geo";
+  import { destination, mapLine, type Point, type Position } from "../lib/geo";
+  import { mapPath } from "../lib/land";
   import { highlight } from "../lib/highlight.svelte";
   import type { Aircraft, Location } from "../lib/protocol";
   import AircraftSymbol from "./AircraftSymbol.svelte";

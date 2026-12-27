@@ -36,11 +36,26 @@ function bearing([la, oa]: Position, [lb, ob]: Position): number {
 /** The same in degrees, from 0 to 360. */
 export const bearingDeg = (a: Position, b: Position): number => (bearing(a, b) / RAD + 360) % 360;
 
-export function project(origin: Position, p: Position): Point {
-  const r = distanceKm(origin, p);
-  const a = bearing(origin, p);
-  return [r * Math.sin(a), r * Math.cos(a)];
+/**
+ * Where places are on the map around `origin`. For many places this is much faster than `project`,
+ * because what depends on the origin is worked out once.
+ */
+export function projector([la, oa]: Position): (latitude: number, longitude: number) => Point {
+  const [sin, cos] = [Math.sin(la * RAD), Math.cos(la * RAD)];
+  return (lb, ob) => {
+    const [sb, cb] = [Math.sin(lb * RAD), Math.cos(lb * RAD)];
+    const d = (ob - oa) * RAD;
+    const toward = cb * Math.cos(d);
+    // The direction to the place, as seen from the middle of the Earth: east, north and up.
+    const [east, north, up] = [cb * Math.sin(d), cos * sb - sin * toward, sin * sb + cos * toward];
+    const across = Math.sqrt(east * east + north * north);
+    if (across === 0) return [0, up < 0 ? HALF_WAY_KM : 0];
+    const k = (EARTH_KM * Math.atan2(across, up)) / across;
+    return [k * east, k * north];
+  };
 }
+
+export const project = (origin: Position, p: Position): Point => projector(origin)(p[0], p[1]);
 
 /** Where something ends up after `km` in the direction `degrees`. */
 export function destination([lat, lon]: Position, degrees: number, km: number): Position {
@@ -173,7 +188,7 @@ export function edgeArrow(
 }
 
 /** Farther than this on the map isn't a step along a line, but one across its edge. */
-const JUMP_KM = 3000;
+export const JUMP_KM = 3000;
 
 /** The place in the middle of the shortest way between two. */
 function halfWay(a: Position, b: Position): Position {
@@ -181,18 +196,19 @@ function halfWay(a: Position, b: Position): Position {
 }
 
 /**
- * SVG path, in km, of a line through `points`, such as the path of a satellite or the edge of the
- * area it covers. Far from the origin the map stretches: pieces that become long are divided. Where
- * the line passes the point opposite the origin, it leaves the map at one edge and goes on at
- * another, so it is interrupted there.
+ * A line through `points` on the map, in km, such as the path of a satellite or the edge of the area it
+ * covers. Far from the origin the map stretches: pieces that become long are divided. Where the line
+ * passes the point opposite the origin, it leaves the map at one edge and goes on at another, so it
+ * comes in several pieces.
  */
-export function mapLine(points: readonly Position[], origin: Position, maxKm = MAX_KM): string {
+export function mapPieces(points: readonly Position[], origin: Position, maxKm = MAX_KM): Point[][] {
   const LONG_KM = 500;
-  let d = "";
+  const projected = projector(origin);
+  const pieces: Point[][] = [];
   let last: { place: Position; at: Point } | null = null;
   let drawing = false;
   const add = (place: Position, divisions: number) => {
-    const at = project(origin, place);
+    const at = projected(place[0], place[1]);
     const long = last !== null && Math.hypot(at[0] - last.at[0], at[1] - last.at[1]) > LONG_KM;
     if (long && divisions > 0) {
       add(halfWay(last!.place, place), divisions - 1);
@@ -200,11 +216,71 @@ export function mapLine(points: readonly Position[], origin: Position, maxKm = M
       return;
     }
     const inside = Math.hypot(...at) < maxKm * 1.4;
-    if (inside) d += `${drawing && !long ? "L" : "M"}${at[0].toFixed(1)} ${at[1].toFixed(1)}`;
+    if (inside) {
+      if (drawing && !long) pieces.at(-1)!.push(at);
+      else pieces.push([at]);
+    }
     drawing = inside;
     last = { place, at };
   };
   for (const p of points) add(p, 7);
+  return pieces;
+}
+
+/** The same as an SVG path. */
+export const mapLine = (points: readonly Position[], origin: Position, maxKm = MAX_KM): string =>
+  mapPieces(points, origin, maxKm)
+    .map((piece) => `M${piece.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L")}`)
+    .join("");
+
+/** The part of the way from `a` to `b` that is within `reach` of the middle on one axis. */
+function within(a: number, b: number, middle: number, reach: number): [number, number] {
+  const d = b - a;
+  if (d === 0) return Math.abs(a - middle) <= reach ? [0, 1] : [1, 0];
+  const [t, u] = [(middle - reach - a) / d, (middle + reach - a) / d];
+  return [Math.min(t, u), Math.max(t, u)];
+}
+
+/**
+ * SVG path, in km, of what is in view of lines from `mapPieces`. When looking closely, a browser would
+ * otherwise work out every dash of a line around the Earth. `dashPx` is the length of a dash and the
+ * gap after it: lines begin with a whole one, so that dashes stay where they are when the map moves.
+ */
+export function linesInView(
+  pieces: readonly (readonly Point[])[],
+  view: MapView,
+  { width, height }: Size,
+  dashPx = 0,
+): string {
+  const { x, y, scale } = view;
+  const dash = dashPx / scale;
+  // (Beyond the edge there is room for the beginning of a dash, and for a thick line.)
+  const margin = dash + 20 / scale;
+  const [reachX, reachY] = [width / 2 / scale + margin, height / 2 / scale + margin];
+  const digits = Math.max(1, Math.ceil(Math.log10(scale)) + 2);
+  const at = (px: number, py: number) => `${px.toFixed(digits)} ${py.toFixed(digits)}`;
+  let d = "";
+  for (const piece of pieces) {
+    let before = 0; // km along the line
+    let drawing = false;
+    for (let i = 1; i < piece.length; i++) {
+      const [[ax, ay], [bx, by]] = [piece[i - 1]!, piece[i]!];
+      const length = Math.hypot(bx - ax, by - ay);
+      const [[x0, x1], [y0, y1]] = [within(ax, bx, x, reachX), within(ay, by, y, reachY)];
+      const [from, to] = [Math.max(0, x0, y0), Math.min(1, x1, y1)];
+      if (from < to && length > 0) {
+        if (!drawing || from > 0) {
+          let start = before + from * length;
+          if (dash) start = Math.floor(start / dash) * dash;
+          const t = (start - before) / length;
+          d += `M${at(ax + t * (bx - ax), ay + t * (by - ay))}`;
+        }
+        d += `L${at(ax + to * (bx - ax), ay + to * (by - ay))}`;
+        drawing = to === 1;
+      } else drawing = false;
+      before += length;
+    }
+  }
   return d;
 }
 
@@ -214,41 +290,4 @@ export interface MapData {
   scale: number;
   coast: number[][];
   borders: number[][];
-}
-
-/**
- * SVG path, in km, of the lines near the origin. Long straight pieces are divided, both because
- * they are curved on the map and because their middle may be near when their ends aren't.
- */
-export function mapPath(
-  lines: readonly number[][],
-  scale: number,
-  origin: Position,
-  maxKm = MAX_KM,
-): string {
-  let d = "";
-  for (const line of lines) {
-    let lon = 0;
-    let lat = 0;
-    let drawing = false;
-    let last: Point = [0, 0];
-    const add = (o: number, l: number) => {
-      const [x, y] = project(origin, [l, o]);
-      const inside = Math.hypot(x, y) < maxKm * 1.4;
-      // On the other side of the Earth, a step can lead from one edge of the map to another.
-      if (drawing && Math.hypot(x - last[0], y - last[1]) > JUMP_KM) drawing = false;
-      if (inside) d += `${drawing ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
-      drawing = inside;
-      last = [x, y];
-    };
-    for (let i = 0; i + 1 < line.length; i += 2) {
-      const dx = line[i]! / scale;
-      const dy = line[i + 1]! / scale;
-      const pieces = i === 0 ? 1 : Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
-      for (let k = 1; k <= pieces; k++) add(lon + (dx * k) / pieces, lat + (dy * k) / pieces);
-      lon += dx;
-      lat += dy;
-    }
-  }
-  return d;
 }

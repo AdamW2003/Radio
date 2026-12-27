@@ -80,6 +80,18 @@ test("asks for the location first, then shows satellites and passes without the 
     await expect(tags).toHaveCount(pass.max_elevation > 30 ? 1 : 0);
   }
 
+  // The map stays quick only as long as the browser has little to paint again when something moves.
+  // The coastlines, with a million characters as a path, are therefore on a canvas.
+  for (let i = 0; i < 12; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(page.getByTestId("coast")).toHaveAttribute("data-points", /^\d+$/);
+  const drawn = () =>
+    page.getByTestId("map").evaluate((svg) =>
+      [...svg.querySelectorAll("path")].reduce((sum, p) => sum + p.getAttribute("d")!.length, 0),
+    );
+  expect(await drawn()).toBeLessThan(20_000);
+  await page.getByRole("button", { name: "Reset" }).click();
+  expect(await drawn()).toBeLessThan(60_000);
+
   // They move by themselves, a little at a time.
   const transform = () => symbol(page, "iss").getAttribute("transform");
   const before = await transform();
@@ -115,14 +127,14 @@ test("links the list, the map and the sky view", async ({ page }) => {
   await page.getByRole("group", { name: /^Map of satellites/ }).focus();
   await page.mouse.move(5, 5);
   await expect(row).toHaveClass(/highlighted/);
-  const land = page.locator("g.land");
-  const before = await land.getAttribute("transform");
+  const land = page.getByTestId("coast");
+  const before = await land.getAttribute("data-view");
   for (const key of ["+", "ArrowRight"]) await page.keyboard.press(key);
-  await expect(land).not.toHaveAttribute("transform", before!);
+  await expect(land).not.toHaveAttribute("data-view", before!);
   await page.keyboard.press("Escape"); // (while something is highlighted, the map stays as it is)
   await expect(button).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("0");
-  await expect(land).toHaveAttribute("transform", before!);
+  await expect(land).toHaveAttribute("data-view", before!);
 });
 
 test("shows where the satellite is during a pass", async ({ page }) => {

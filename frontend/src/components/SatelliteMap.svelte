@@ -11,7 +11,7 @@
 
 <script lang="ts">
   /** Satellites, the areas they cover and where they go next. */
-  import { distanceKm, HALF_WAY_KM, mapLine, type Position } from "../lib/geo";
+  import { distanceKm, HALF_WAY_KM, linesInView, mapPieces, type Position } from "../lib/geo";
   import { satelliteHighlight } from "../lib/highlight.svelte";
   import { describeStation } from "../lib/packets";
   import type { Location, PacketStation } from "../lib/protocol";
@@ -83,9 +83,29 @@
 
   // It hardly changes, so not with every step. (The line begins under the symbol.)
   const since = $derived(Math.floor(now / 4000) * 4);
+  /** The same array as long as the satellites are the same, so the paths aren't worked out with every step. */
+  let followed: Satellite[] = [];
+  const tracks = $derived.by(() => {
+    if (placed.length !== followed.length || placed.some((p, i) => p.satellite !== followed[i])) {
+      followed = placed.map((p) => p.satellite);
+    }
+    return followed;
+  });
+  const center = $derived<Position>([home.latitude, home.longitude]);
   const paths = $derived(
-    placed.flatMap(({ satellite: s }) => (s.track ? [{ id: s.id, points: pathAhead(s.track, since) }] : [])),
+    tracks.flatMap((s) =>
+      s.track ? [{ id: s.id, pieces: mapPieces(pathAhead(s.track, since), center, HALF_WAY_KM) }] : [],
+    ),
   );
+  const areas = $derived(
+    placed.map(({ satellite: { id }, fix }) => ({
+      id,
+      visible: fix.elevation > 0,
+      pieces: mapPieces(coverageOutline(fix), center, HALF_WAY_KM),
+    })),
+  );
+  /** Lengths of a dash and the gap after it, as below. */
+  const [PATH_DASH, AREA_DASH] = [2 + 5, 8 + 5];
 </script>
 
 {#snippet symbol(item: Item)}
@@ -108,18 +128,18 @@
   {/if}
 {/snippet}
 
-{#snippet under(origin: Position)}
-  {#each paths as { id, points } (id)}
+{#snippet under(_: Position, { view, size }: MapFrame)}
+  {#each paths as { id, pieces } (id)}
     <path
       class={["path", { chosen: id === highlighted }]}
-      d={mapLine(points, origin, HALF_WAY_KM)}
+      d={linesInView(pieces, view, size, PATH_DASH)}
       data-path={id}
     />
   {/each}
-  {#each placed as { satellite: { id }, fix } (id)}
+  {#each areas as { id, visible, pieces } (id)}
     <path
-      class={["coverage", { visible: fix.elevation > 0, chosen: id === highlighted }]}
-      d={mapLine(coverageOutline(fix), origin, HALF_WAY_KM)}
+      class={["coverage", { visible, chosen: id === highlighted }]}
+      d={linesInView(pieces, view, size, visible ? 0 : AREA_DASH)}
       data-coverage={id}
     />
   {/each}

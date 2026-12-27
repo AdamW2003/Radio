@@ -59,7 +59,13 @@
     return pass ? nameOf(pass) : "another satellite";
   };
 
-  const passes = $derived(remaining(info?.passes ?? [], second));
+  /** The same array as long as nothing has changed, so that the table isn't worked out again every second. */
+  let listed: SatellitePass[] = [];
+  const passes = $derived.by(() => {
+    const current = remaining(info?.passes ?? [], second);
+    if (current.length !== listed.length || current.some((p, i) => p !== listed[i])) listed = current;
+    return listed;
+  });
   const next = $derived(passes[0] ?? null);
   const fixes = $derived(
     shown.flatMap((s): Placed[] => {

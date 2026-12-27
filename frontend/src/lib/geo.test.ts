@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
-  chooseOrigin, clampMap, destination, distanceKm, edgeArrow, fitMap, HALF_WAY_KM, mapPath, MAX_KM, project,
-  rings, roundKm, toScreen, trackOnMap, zoomMap, type MapData, type Position,
+  chooseOrigin, clampMap, destination, distanceKm, edgeArrow, fitMap, HALF_WAY_KM, linesInView, mapPieces, MAX_KM, project,
+  projector, rings, roundKm, toScreen, trackOnMap, zoomMap, type Point, type Position,
 } from "./geo"; // prettier-ignore
 
 const LONDON: Position = [51.5, -0.13];
@@ -121,23 +120,6 @@ test("an arrow at the edge points to what is outside", () => {
   expect(corner.angle).toBeCloseTo(180 + 48.96, 1);
 });
 
-test("map lines are decoded, divided and left out when far away", () => {
-  // From 0°E 51°N, 2 degrees east; then a line on the other side of the world.
-  const d = mapPath([[0, 5100, 200, 0], [17000, -4000, 100, 0]], 100, [51, 0]); // prettier-ignore
-  expect(d).toMatch(/^M0\.0 0\.0L[\d.]+ [\d.]+L[\d.]+ [\d.]+$/);
-  expect(Number(d.split("L")[2]!.split(" ")[0])).toBeCloseTo(139.9, 0);
-});
-
-test("the bundled map is small enough and has coasts near London", () => {
-  const text = readFileSync(new URL("../assets/map.json", import.meta.url), "utf8");
-  expect(text.length).toBeLessThanOrEqual(500_000);
-  const map = JSON.parse(text) as MapData;
-  expect(map.source).toContain("Natural Earth");
-  const points = mapPath(map.coast, map.scale, LONDON).split(/[ML]/).slice(1);
-  const nearest = Math.min(...points.map((p) => Math.hypot(...(p.split(" ").map(Number) as [number, number]))));
-  expect(nearest).toBeLessThan(80);
-});
-
 test("a map has its own limit", () => {
   const far = { x: 5000, y: -30000, scale: 1e-6 };
   expect(clampMap(far, size)).toEqual({ x: MAX_KM, y: -MAX_KM, scale: 300 / MAX_KM });
@@ -148,19 +130,50 @@ test("a map has its own limit", () => {
   for (const km of rings({ x: 0, y: 0, scale: 300 / HALF_WAY_KM }, size, [0, 0])) expect(km).toBeLessThan(HALF_WAY_KM);
 });
 
-test("coastlines of the whole Earth have no lines across the map", () => {
-  const map = JSON.parse(readFileSync("src/assets/map.json", "utf-8")) as MapData;
-  for (const origin of [LONDON, [90, 0], [-17, 180]] as Position[]) {
-    const d = mapPath(map.coast, map.scale, origin, HALF_WAY_KM);
-    let longest = 0;
-    for (const line of d.split("M").slice(1)) {
-      const points = line.split("L").map((p) => p.split(" ").map(Number));
-      for (let i = 1; i < points.length; i++) {
-        longest = Math.max(longest, Math.hypot(points[i]![0]! - points[i - 1]![0]!, points[i]![1]! - points[i - 1]![1]!));
-      }
+test("many places at once are where single ones are", () => {
+  for (const origin of [LONDON, [90, 0], [-17, 179.9], [0, 0]] as Position[]) {
+    const at = projector(origin);
+    for (const place of [PARIS, [-60, 170], [0, -90], [89, 45], [51.5001, -0.1301]] as Position[]) {
+      const [x, y] = at(...place);
+      expect(Math.hypot(x, y)).toBeCloseTo(distanceKm(origin, place), 6);
+      const back = destination(origin, (Math.atan2(x, y) * 180) / Math.PI, Math.hypot(x, y));
+      expect(distanceKm(back, place)).toBeLessThan(0.001);
     }
-    expect(longest).toBeLessThan(3000);
+    expect(at(...origin)).toEqual([0, 0]);
   }
-  // Antarctica is there, but only its outline.
-  expect(map.coast.some((line) => line[1]! < -60 * map.scale)).toBe(true);
+});
+
+/** The points of an SVG path, line by line. */
+const parse = (d: string) =>
+  d.split("M").slice(1).map((l) => l.split("L").map((p) => p.split(" ").map(Number) as [number, number])); // prettier-ignore
+
+test("lines in view are whole, and little of the rest is drawn", () => {
+  const equator = Array.from({ length: 121 }, (_, i): Position => [0, i * 3 - 180]);
+  const pieces = mapPieces(equator, LONDON, HALF_WAY_KM);
+  const world = { x: 0, y: 0, scale: 0.0201 };
+  // All of it is in view: nothing is left out.
+  const all = parse(linesInView(pieces, { ...world, scale: 0.01 }, size));
+  expect(all.flat().length).toBe(pieces.flat().length);
+  expect(linesInView(pieces, { x: 0, y: 5000, scale: 1 }, size)).toBe("");
+
+  // Close to it, only what is in view, up to both edges.
+  const [x, y] = project(LONDON, [0, 0]);
+  const view = { x, y, scale: 100 };
+  const near = parse(linesInView(pieces, view, size, 13)).flat();
+  expect(near.length).toBeLessThan(6);
+  const xs = near.map((p) => (p[0] - x) * view.scale);
+  expect(Math.min(...xs)).toBeLessThan(-size.width / 2);
+  expect(Math.max(...xs)).toBeGreaterThan(size.width / 2);
+  for (const v of xs) expect(Math.abs(v)).toBeLessThan(size.width / 2 + 60);
+});
+
+test("dashes stay where they are when the map is moved", () => {
+  const pieces: Point[][] = [[[-9000, 10], [-20, 10], [9000, 10]]]; // prettier-ignore
+  const dash = 7;
+  const scale = 4;
+  for (const x of [0, 0.3, 1.1, 5.55, 300.7]) {
+    const [first] = parse(linesInView(pieces, { x, y: 0, scale }, size, dash))[0]!;
+    const dashes = ((first![0] + 9000) * scale) / dash;
+    expect(Math.abs(dashes - Math.round(dashes))).toBeLessThan(0.02);
+  }
 });

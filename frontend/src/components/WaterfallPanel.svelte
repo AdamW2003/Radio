@@ -270,7 +270,9 @@
         frames = 0;
         marked = now;
       }
-      if (!panel.clientWidth) return; // another tab is shown; rows are still collected
+      // Another tab is shown; rows are still collected. (Asking for the size of something instead would
+      // have the browser work out the layout of that tab for every picture.)
+      if (radio.prefs.tab !== "receiver") return;
       fit(traceCanvas);
       fit(waterfallCanvas);
       const { floor, ceiling } = radio.prefs;

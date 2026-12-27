@@ -103,11 +103,11 @@ test("the keyboard works in this tab only, which is remembered", async ({ page }
   await page.keyboard.press("Escape");
   await expect(button).toHaveAttribute("aria-pressed", "false");
 
-  const land = page.locator("g.land");
-  const before = await land.getAttribute("transform");
+  const land = page.getByTestId("coast");
+  const before = await land.getAttribute("data-view");
   await page.getByRole("group", { name: /^Map of ships/ }).focus();
   for (const key of ["+", "ArrowRight"]) await page.keyboard.press(key);
-  await expect(land).not.toHaveAttribute("transform", before!);
+  await expect(land).not.toHaveAttribute("data-view", before!);
   for (const key of ["s", "p", "f"]) await page.keyboard.press(key); // not in this tab
   await expect(status(page)).toContainText("Tracking");
 
