@@ -38,6 +38,7 @@ from radiokit.sources.base import SampleSource
 __all__ = [
     "ADSB_GAIN_DB",
     "AIS_GAIN_DB",
+    "BALLOON_GAIN_DB",
     "BLOCK_S",
     "FFT_SIZES",
     "ISS_SSTV_HZ",
@@ -70,6 +71,8 @@ MAX_ROWS_PER_S = 100.0
 
 #: Gain for tracking aircraft: all the tuner has, as in the ``adsb_1090`` preset.
 ADSB_GAIN_DB = 49.6
+#: Gain for tracking weather balloons, as in the ``rs41`` preset.
+BALLOON_GAIN_DB = 40.0
 #: Gain for tracking ships, as in the ``ais`` preset. Less, because VHF has strong neighbors.
 AIS_GAIN_DB = 40.0
 

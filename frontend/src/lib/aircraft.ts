@@ -5,13 +5,15 @@ import {
   airlineOf, airportOf, alertOf, CATEGORIES, closestApproach, elevationOf, phaseOf, PHASES, positionOf,
   SQUAWKS, turnOf, untilSelected, type Phase,
 } from "./flight"; // prettier-ignore
+import type { Detail } from "./details";
 import { compass, formatDistance, formatTrack, UNKNOWN } from "./format";
 import type { Position } from "./geo";
 import { holdOrder } from "./order";
 import type { Aircraft } from "./protocol";
+import { ALTITUDE_COLORS, colorIn, NO_ALTITUDE_COLOR, piecesOf, type AltitudeBand, type TrailPiece } from "./trail";
 import { countryOf, isUsMilitary, usRegistration } from "./registration";
 
-export { formatDistance, formatTrack, UNKNOWN };
+export { formatDistance, formatTrack, NO_ALTITUDE_COLOR, UNKNOWN };
 
 /** What an aircraft is called: its callsign or, until that is known, its address. */
 export const nameOf = (a: Aircraft): string => a.callsign ?? a.icao;
@@ -58,37 +60,23 @@ export function speedKind(a: Aircraft): string {
   ];
 }
 
-/** Colors for altitudes: one hue, lighter the higher. Checked for contrast and for color blindness. */
-export const ALTITUDE_BANDS: readonly { below: number; color: string; label: string }[] = [
-  { below: 5_000, color: "#2f6f9f", label: "below 5 000 ft" },
-  { below: 15_000, color: "#3f8fc4", label: "5 000 to 15 000 ft" },
-  { below: 25_000, color: "#63b0de", label: "15 000 to 25 000 ft" },
-  { below: 35_000, color: "#98d0ef", label: "25 000 to 35 000 ft" },
-  { below: Infinity, color: "#dff3fd", label: "above 35 000 ft" },
+/** Colors for altitudes. */
+export const ALTITUDE_BANDS: readonly AltitudeBand[] = [
+  { below: 5_000, color: ALTITUDE_COLORS[0], label: "below 5 000 ft" },
+  { below: 15_000, color: ALTITUDE_COLORS[1], label: "5 000 to 15 000 ft" },
+  { below: 25_000, color: ALTITUDE_COLORS[2], label: "15 000 to 25 000 ft" },
+  { below: 35_000, color: ALTITUDE_COLORS[3], label: "25 000 to 35 000 ft" },
+  { below: Infinity, color: ALTITUDE_COLORS[4], label: "above 35 000 ft" },
 ];
-/** On the ground, or at an unknown altitude. */
-export const NO_ALTITUDE_COLOR = "#93a1a4";
 
-const colorAt = (ft: number | null): string =>
-  ft === null ? NO_ALTITUDE_COLOR : ALTITUDE_BANDS.find((b) => ft < b.below)!.color;
-
-export const altitudeColor = (a: Aircraft): string => colorAt(a.on_ground ? null : a.altitude_ft);
+export const altitudeColor = (a: Aircraft): string =>
+  colorIn(ALTITUDE_BANDS, a.on_ground ? null : a.altitude_ft);
 
 /** The way it has come, up to where it is, in pieces of one color. */
-export function trailPieces(a: Aircraft): { color: string; points: Position[] }[] {
+export function trailPieces(a: Aircraft): TrailPiece[] {
   const here = positionOf(a);
   if (!here) return [];
-  const pieces: { color: string; points: Position[] }[] = [];
-  let last: Position | null = null;
-  for (const [lat, lon, ft] of [...a.trail, [...here, a.on_ground ? null : a.altitude_ft] as const]) {
-    const point: Position = [lat, lon];
-    const color = colorAt(ft);
-    const piece = pieces.at(-1);
-    if (piece?.color === color) piece.points.push(point);
-    else pieces.push({ color, points: last ? [last, point] : [point] });
-    last = point;
-  }
-  return pieces.filter((p) => p.points.length > 1);
+  return piecesOf([...a.trail, [...here, a.on_ground ? null : a.altitude_ft]], ALTITUDE_BANDS);
 }
 
 /** Hundreds of feet, as controllers see it, and whether it climbs or descends: "240 ↓". */
@@ -105,9 +93,6 @@ export const formatMinutes = (seconds: number): string =>
   seconds < 60 ? "less than a minute" : `${Math.round(seconds / 60)} min`;
 
 const feet = (ft: number): string => `${Math.round(ft)} ft (${(ft * 0.0003048).toFixed(1)} km)`;
-
-/** Name and value, and for what is inferred also from what. */
-export type Detail = [name: string, value: string, how?: string];
 
 /** What it has sent. */
 export function receivedOf(a: Aircraft): Detail[] {

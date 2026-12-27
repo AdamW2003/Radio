@@ -318,7 +318,34 @@ If there are none: is the transmitter on the air? (GRAVES is sometimes off for a
 `uv run radio spectrum -f 143.05M -r 256k --live` while an echo should come. Is there a strong, steady line, or a noise level that falls when a device
 in the house is switched off? Then move the antenna. Too strong a neighbor? Lower the gain. Keep the recording: it can tell.
 
-## 13. When everything is ticked
+## 13. Weather balloons
+
+Set each leg to 17.7 cm, antenna upright, outside or at a window. The bias tee isn't needed. Many stations launch only about twice a day, often
+shortly before 00 and 12 UTC, so hearing nothing at another time proves nothing. Find out first which sondes the station nearest to you
+uses: only the RS41 can be read.
+
+- [ ] **Command line:** `uv run radio decode rs41 --preset rs41 -t 5m` receives 402.45 to 404.85 MHz. With a sonde in the air, it prints a line per second
+  with a serial number like `T1250448`. With `-f` you can listen elsewhere, such as `-f 405M`.
+- [ ] **Keep a recording** of the first one, for tests: `uv run radio record --preset rs41 -t 60s -o out/sonde`. No sonde has been
+  received directly with this project so far. `uv run radio decode rs41 --file out/sonde.sigmf-meta --json` reads it.
+- [ ] **Tab:** *Balloons → Start tracking balloons* goes through the band in about 10 seconds, finds the same sonde, and stays there. *Dropped samples*
+  (Receiver tab) stays at 0.
+- [ ] **Position and altitude are right (person):** compare with a public tracking site, by serial number. (radiokit itself sends nothing there.)
+- [ ] **Measurements (person):** after a minute there are a temperature and a humidity, and they agree with such a site to about 1 °C and 5 %.
+- [ ] **Frequency:** *Frequency* is within a few kHz of *Set to*. If it is off by the same amount for all, enter a *Correction*.
+- [ ] **Corrected** stays small for a strong signal. If it rises at 15 dB SNR or more, the demodulator needs another look.
+- [ ] **Gain:** compare the frames received per minute at one or two steps more and less than 40 dB. If another gain is clearly better, change
+  `BALLOON_GAIN_DB` in `src/radiokit/server/config.py` and the preset `rs41`.
+- [ ] **A typed frequency** a few kHz beside the true one still finds the sonde.
+- [ ] **A whole flight:** the trail has no gaps apart from those in reception. At the burst the symbol becomes a parachute, and *Highest* stays.
+- [ ] **Silence:** after it has landed or gone below the horizon, the sonde fades, stays with its last position, and the radio searches again after
+  3 minutes.
+- [ ] **False signals:** with no sonde in the air, the search goes on and on, and *Nothing found yet?* appears. If it stops for signals that can't be
+  read, note their frequencies. It should leave them again after about 15 seconds.
+- [ ] **Going back:** *Stop tracking* returns to the station, mode and gain from before.
+- [ ] **Unplugged while tracking:** the tab says so, and *Start tracking balloons* works again after plugging in.
+
+## 14. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
 - [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).

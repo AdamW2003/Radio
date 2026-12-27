@@ -59,21 +59,24 @@
   <div class="columns">
     {@render list(KEYS)}
     <div>
-      <h3>Aircraft, Ships and Satellites tabs</h3>
+      <h3>Aircraft, Balloons, Ships and Satellites tabs</h3>
       {@render list(MAP_KEYS)}
       <p>
         <b>Start tracking</b> tunes the radio to 1090 MHz, where aircraft send their position, or to 162
-        MHz for ships. <b>Stop tracking</b> goes back to what you were receiving. Changing tabs doesn't
+        MHz for ships. For balloons it searches 400 to 406 MHz. <b>Stop tracking</b> goes back to what you were receiving. Changing tabs doesn't
         change what the radio does.
       </p>
       <p>
         Nothing there? Put the antenna near a window or outside, upright. For ships, as high as
         possible and with a view of the water. <b>Each dipole leg</b> at the top of every page says how long
         to make both halves of the antenna for what that page receives. Ships at anchor report only every 3 minutes.
+        Weather balloons are often launched only twice a day, shortly before 00 and 12 UTC, and only the Vaisala
+        RS41 can be read.
       </p>
       <p>
-        On the aircraft map, shapes are kinds of aircraft and colors are altitudes; <b>What the map shows</b>
-        below the list explains them. In the details, <b>Received</b> is what an aircraft sends.
+        On the aircraft map, shapes are kinds of aircraft and colors are altitudes. A weather balloon has the shape of a
+        balloon while it rises and of a parachute while it falls; <b>What the map shows</b>
+        below the list explains them. In the details, <b>Received</b> is what an aircraft or balloon sends.
         <b>Inferred</b> is what radiokit makes of it, such as airline, airport and closest approach, and can be
         wrong.
       </p>

@@ -178,6 +178,7 @@ def available_decoders() -> dict[str, type[Decoder]]:
     import radiokit.decoders.ais
     import radiokit.decoders.ook
     import radiokit.decoders.packet
+    import radiokit.decoders.rs41
     import radiokit.decoders.sstv  # noqa: F401 - registers the built-in decoders
 
     _load_entry_points()

@@ -1,4 +1,4 @@
-"""What tracking aircraft and tracking ships have in common.
+"""What tracking aircraft, ships and weather balloons has in common.
 
 Decoding is one more consumer of the engine's blocks, with its own thread and queue. It works
 whenever the radio is at the right frequency and sample rate, whether tracking was started here, a
@@ -30,7 +30,7 @@ __all__ = ["Tracked", "Tracker", "Tracking", "from_here"]
 _QUEUE = 256
 _PUBLISH_INTERVAL_S = 1.0
 
-Tracked = Literal["aircraft", "ships"]
+Tracked = Literal["aircraft", "ships", "balloons"]
 
 #: ``live``: receiving. ``paused``: a pass of the space station has the radio. ``playback``: the
 #: signal comes from a recording. ``stopped``: the radio is off or elsewhere.

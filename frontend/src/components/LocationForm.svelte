@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** Type in, change or forget where the antenna is. Used for satellites, aircraft and ships. */
+  /** Type in, change or forget where the antenna is. Used for satellites, aircraft, balloons and ships. */
   import { untrack } from "svelte";
   import { parseDegrees } from "../lib/format";
   import { radio } from "../lib/radio.svelte";

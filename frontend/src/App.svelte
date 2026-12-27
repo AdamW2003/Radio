@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import AircraftTab from "./components/AircraftTab.svelte";
+  import BalloonsTab from "./components/BalloonsTab.svelte";
   import Gallery from "./components/Gallery.svelte";
   import MeteorsTab from "./components/MeteorsTab.svelte";
   import MeteorGallery from "./components/MeteorGallery.svelte";
@@ -17,7 +18,7 @@
   import SstvPanel from "./components/SstvPanel.svelte";
   import TopBar from "./components/TopBar.svelte";
   import WaterfallPanel from "./components/WaterfallPanel.svelte";
-  import { channelHighlight, echoHighlight, highlight, satelliteHighlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
+  import { balloonHighlight, channelHighlight, echoHighlight, highlight, satelliteHighlight, shipHighlight, type Highlight } from "./lib/highlight.svelte";
   import { radio, type Tab } from "./lib/radio.svelte";
 
   let topBar = $state<TopBar>();
@@ -27,6 +28,7 @@
   let gallery = $state<Gallery>();
   let weather = $state<MeteorGallery>();
   let aircraft = $state<AircraftTab>();
+  let balloons = $state<BalloonsTab>();
   let ships = $state<ShipsTab>();
   let satellites = $state<SatellitesTab>();
 
@@ -73,7 +75,7 @@
       p: () => (radio.prefs.sstvOpen = !radio.prefs.sstvOpen),
       s: toggleRadio,
     };
-    const map = (tab: AircraftTab | ShipsTab | SatellitesTab | undefined, highlight: Highlight) => ({
+    const map = (tab: AircraftTab | BalloonsTab | ShipsTab | SatellitesTab | undefined, highlight: Highlight) => ({
       "+": () => tab?.zoom(1.6),
       "=": () => tab?.zoom(1.6),
       "-": () => tab?.zoom(1 / 1.6),
@@ -85,6 +87,7 @@
     const byTab: Record<Tab, Record<string, () => void>> = {
       receiver,
       aircraft: map(aircraft, highlight),
+      balloons: map(balloons, balloonHighlight),
       ships: map(ships, shipHighlight),
       satellites: map(satellites, satelliteHighlight),
       scanner,
@@ -127,6 +130,15 @@
     hidden={radio.prefs.tab !== "aircraft"}
   >
     {#if radio.prefs.tab === "aircraft"}<AircraftTab bind:this={aircraft} />{/if}
+  </div>
+  <div
+    class="balloons"
+    role="tabpanel"
+    id="view-balloons"
+    aria-labelledby="tab-balloons"
+    hidden={radio.prefs.tab !== "balloons"}
+  >
+    {#if radio.prefs.tab === "balloons"}<BalloonsTab bind:this={balloons} />{/if}
   </div>
   <div
     class="ships"
@@ -188,6 +200,7 @@
 
   .receiver,
   .aircraft,
+  .balloons,
   .ships,
   .satellites,
   .scanner,
@@ -200,6 +213,7 @@
   }
 
   .aircraft,
+  .balloons,
   .ships,
   .satellites,
   .scanner,

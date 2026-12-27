@@ -4,9 +4,9 @@
 gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``hello`` (once),
 ``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``packets`` (likewise, at most
 twice a second), ``satellites`` (on every change,
-and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft`` and
-``ships`` and ``echoes`` (at most once a second, when they have changed) and ``scan`` (at most twice
-a second, likewise).
+and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft``,
+``ships``, ``balloons`` and ``echoes`` (at most once a second, when they have changed) and ``scan``
+(at most twice a second, likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -69,6 +69,52 @@ can contain any of the characters `` !"#$%&'()*+,-./0-9:;<=>?@A-Z[\\]^_``::
       stale                 not heard for several times as long as usual: 2 min, or 10 min if it
                             isn't moving. After 10 and 30 min it leaves the list
       trail                 up to 40 positions, [latitude, longitude], oldest first
+
+The ``balloons`` message is the same for weather balloons (Vaisala RS41 radiosondes). Texts can
+contain any printable ASCII character. A value that a sonde didn't send is ``null``::
+
+    status, started_here, source, time   as above, receiving any part of 400.15 to 406 MHz
+    messages      frames received since the stream began; each sonde sends one per second
+    problem       why tracking ended by itself, or null
+    search        where the radio listens
+      phase         "searching": going through the band; "staying": where something was found;
+                    "manual": at a frequency that was typed in; "fixed": the radio was not tuned
+                    for balloons, but receives a part of their band; null if it doesn't
+      freq          Hz, what was typed in
+      window        [from, to] in Hz: what is received or searched now, or null
+      part, parts   how far the sweep is, from 1; null unless searching
+      sweeps        sweeps in which no sonde was found, since one last was
+      patience_s    staying: seconds until it searches again, unless a sonde is read before
+    signals       a list of what is as wide as a sonde, but can't be read (freq in Hz, snr_db): too
+                  weak, of another type, or no sonde at all
+    balloons      a list of, at most 50
+      serial, kind          such as "RS41-SGP"; "RS41" until it is known exactly
+      encrypted             a military one: only serial, frame, battery_v and the signal are known
+      freq, set_freq        measured with the dongle; what the transmitter is set to. Hz
+      frame                 seconds since the sonde was switched on
+      time, time_scale      ISO 8601; "GPS" (18 s ahead of UTC) or "UTC"
+      latitude, longitude, altitude_m (above the WGS84 ellipsoid)
+      speed_ms, track       over the ground, and degrees from north
+      climb_ms              up is positive
+      satellites            used for the position, or received (time_scale "UTC")
+      battery_v, temperature_c, humidity (%), pressure_hpa (only with a sensor)
+      calibration           parts of 51 received; temperature and humidity need most of them
+      noticed_descent       the sonde itself has noticed that it falls
+      kill_countdown_s      until the transmitter switches off; null while the timer isn't running
+      kill_after_s          what that timer is set to
+      xdata                 a list of texts from attached instruments, not interpreted
+      signal_db, snr_db (relative to the noise in the same width)
+      frames, corrected     received, and bytes in them that were wrong and repaired
+      seen_s, position_s, stale, distance_km, bearing_deg   as above. Stale after 30 s; after
+                            3 hours it leaves the list
+      trail                 up to 240 positions of the whole flight, [latitude, longitude,
+                            altitude_m], oldest first. The longer it is, the farther apart
+     and these, which radiokit infers:
+      flight                "ascending", "burst" (within the last minute), "descending", "level"
+      burst                 it was seen rising and now falls
+      highest_m             highest altitude received
+      elevation_deg         above the horizon, from the stored location
+      estimated_pressure_hpa   from the altitude in a standard atmosphere, without a sensor
 
 The ``scan`` message is likewise everything the scanner knows::
 
@@ -295,6 +341,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from radiokit.device import TUNER_FREQ_RANGE
 from radiokit.dsp.types import Float64Array, FloatArray
 from radiokit.meteors.transmitters import TransmitterKind
+from radiokit.rs41 import BAND
 from radiokit.server.config import Location, SourceConfig, SpectrumSettings, SstvSettings
 from radiokit.server.echoclips import ClipSettings
 from radiokit.server.receiver import AUDIO_RATE, ReceiverSettings
@@ -511,11 +558,25 @@ class Playback(_Request):
 
 
 class Track(_Request):
-    """Start tracking aircraft or ships, which retunes the radio, or stop and go back."""
+    """Start tracking aircraft, ships or balloons, which retunes the radio, or stop and go back.
+
+    ``freq`` is only for balloons: where to listen, instead of searching the band. The command can
+    be repeated to listen elsewhere, or without ``freq`` to search again.
+    """
 
     cmd: Literal["track"]
     on: bool
     what: Tracked = "aircraft"
+    freq: float | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.freq is not None:
+            if self.what != "balloons":
+                raise ValueError("only balloons can be tracked on a frequency of your choice")
+            if not BAND[0] <= self.freq <= BAND[1]:
+                raise ValueError("Weather balloons transmit between 400.15 and 406 MHz.")
+        return self
 
 
 class ScanRange(_Message):

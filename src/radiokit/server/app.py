@@ -183,7 +183,9 @@ def _dispatch(engine: Engine, cmd: EngineCommand) -> Future[None]:
         case Playback():
             return engine.set_playback(cmd.paused, cmd.position_s)
         case Track():
-            return engine.start_tracking(cmd.what) if cmd.on else engine.stop_tracking(cmd.what)
+            if cmd.on:
+                return engine.start_tracking(cmd.what, cmd.freq)
+            return engine.stop_tracking(cmd.what)
         case Scan():
             if cmd.on:
                 return engine.start_scanning(cmd.scan_band, cmd.threshold_db)

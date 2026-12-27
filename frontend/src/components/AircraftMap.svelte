@@ -8,6 +8,7 @@
   import type { Aircraft, Location } from "../lib/protocol";
   import AircraftSymbol from "./AircraftSymbol.svelte";
   import AviationLayer from "./AviationLayer.svelte";
+  import ColorTrail from "./ColorTrail.svelte";
   import TrackMap, { type MapFrame, type MapItem } from "./TrackMap.svelte";
 
   interface Props {
@@ -101,13 +102,7 @@
 {#snippet overlay(frame: MapFrame)}
   {#if aviation}<AviationLayer {aviation} {frame} />{/if}
   {#each aircraft as a (a.icao)}
-    {#each trailPieces(a) as { color, points }, i (i)}
-      <polyline
-        class={["trail", { stale: a.stale, chosen: a.icao === highlighted }]}
-        points={points.map((p) => px(frame.at(p))).join(" ")}
-        style:stroke={color}
-      />
-    {/each}
+    <ColorTrail pieces={trailPieces(a)} {frame} stale={a.stale} chosen={a.icao === highlighted} />
   {/each}
   {#each moving as { id, chosen, from, marks } (id)}
     <g class={["ahead", { chosen }]} data-ahead={id}>
@@ -172,20 +167,6 @@
   polyline {
     fill: none;
     stroke-linejoin: round;
-  }
-
-  .trail {
-    stroke-width: 2;
-    opacity: 0.75;
-  }
-
-  .trail.stale {
-    opacity: 0.3;
-  }
-
-  .trail.chosen {
-    stroke-width: 4;
-    opacity: 1;
   }
 
   .ahead polyline {

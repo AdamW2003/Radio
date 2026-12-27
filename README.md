@@ -4,7 +4,7 @@ A clean, tested Python foundation for working with an **RTL-SDR Blog V3** on Lin
 **acquire** IQ from the dongle, **record** it to SigMF without dropping samples, **play it back**
 as if it were live, **look at it** (spectrum, waterfall, band scan), **demodulate** it
 (WBFM, NBFM, AM, USB/LSB) and **decode** it with plug-in decoders, including ADS-B from
-aircraft, AIS from ships, and SSTV pictures and packet radio (APRS) as sent by the International Space Station. All of it works from the command line, from Python, and
+aircraft, AIS from ships, weather balloons (RS41 radiosondes), and SSTV pictures and packet radio (APRS) as sent by the International Space Station. All of it works from the command line, from Python, and
 most of it in a [browser interface](#browser-interface).
 
 It is also a base to build on (weather satellites, ISM sensors, pagers, scanners…). Hardware is just one interchangeable source, so every part works on a machine without a
@@ -122,7 +122,7 @@ Only one program can use the dongle at a time, so close other SDR programs first
 
 ### The screen
 
-- **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Ships*](#ships), [*Satellites*](#satellites), [*Scanner*](#scanner) and [*Meteors*](#meteors), frequency, tuning step, mode, Play, volume, Record,
+- **Top bar:** the tabs *Receiver*, [*Aircraft*](#aircraft), [*Balloons*](#weather-balloons), [*Ships*](#ships), [*Satellites*](#satellites), [*Scanner*](#scanner) and [*Meteors*](#meteors), frequency, tuning step, mode, Play, volume, Record,
   Recordings and SSTV.
 - **Spectrum** (upper graph): how strong each frequency is right now. Peaks are signals.
 - **Waterfall** (below): the same over time. The newest is at the top, warm colors are strong.
@@ -164,6 +164,7 @@ don't matter, except for aircraft. Every page of the browser interface shows the
 | Airband (voice) | 125 MHz | 57 cm |
 | Amateur radio (2 m), space station | 146 MHz | 49 cm |
 | Ships (AIS), marine radio | 162 MHz | 44 cm |
+| Weather balloons | 403 MHz | 17.7 cm |
 | Sensors, remote controls, space station (packet radio, 70 cm) | 434 MHz | 16 cm |
 | Aircraft positions (ADS-B) | 1090 MHz | 6.5 cm |
 
@@ -245,6 +246,25 @@ stops updating. Type in the frequency of your local tower or approach; the prese
 and usually silent. Nothing in a voice transmission tells which aircraft on the map it comes from.
 
 The map is rough, works offline and isn't meant for navigation.
+
+### Weather balloons
+
+Weather services launch balloons that carry a radiosonde: a small transmitter that sends its position, altitude, temperature and humidity
+every second. The **Balloons** tab shows them on a map and in a table, for the whole flight of about two hours: up to 30 km or more, where the
+balloon bursts, and back down on a parachute. Only the Vaisala RS41 can be read. It is the most common one, but some countries use other types.
+
+1. Set each leg of the dipole to 17.7 cm. Hold it upright, outside or at a window. High up, a balloon can be received from more than 200 km away.
+2. Open **Balloons** and press **Start tracking balloons**. This retunes the radio. **Stop tracking** goes back to what you were receiving.
+3. The radio first searches the band from 400.15 to 406 MHz, which takes about 10 seconds, and then stays where most balloons are. If it finds none,
+   it goes on searching. If you know the frequency, type it in next to **Only at**.
+4. Enter your location if you want distances, and the direction to look in. It is stored only on this computer.
+
+**Nothing there?** That is normal for most of the day. Many stations launch only about twice, often shortly before 00 and 12 UTC. Leave it running.
+
+Point at a balloon to see everything it sends, and apart from that what radiokit infers: whether it is rising, has burst or is falling, and
+the highest altitude. Temperature and humidity can take most of a minute to appear, because the sonde sends the calibration for them in 51
+pieces. A balloon that isn't received any more stays for 3 hours at its last position. Military sondes encrypt what they send: they are listed as
+*encrypted*, without a position. To try it without a dongle, use `--simulate`: one of the balloons bursts within a minute.
 
 ### Ships
 
@@ -376,7 +396,7 @@ More, also about adding transmitters of your own: [docs/meteors.md](docs/meteors
 | S | Start / stop the radio | P | Show / hide SSTV |
 | ? | Show this list | | |
 
-In the **Aircraft**, **Ships** and **Satellites** tabs, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows everything, **Esc** lets go of the
+In the **Aircraft**, **Balloons**, **Ships** and **Satellites** tabs, Space, M, R and ? work the same. **+ / −** zoom the map, **0** shows everything, **Esc** lets go of the
 highlighted one, and the arrow keys move the map when it has the focus. In the **Scanner** and **Meteors** tabs, Space, M, R, ? and Esc work the
 same way. The other keys do nothing in these tabs.
 
@@ -403,6 +423,7 @@ same way. The other keys do nothing in these tabs.
 | Only noise | Check the antenna, the mode and the gain. Try a strong FM station first |
 | *Nothing heard yet* (Aircraft) | Antenna near a window or outside, upright, each leg 6.5 cm. Wait a minute |
 | *Nothing heard yet* (Ships) | Each antenna leg about 44 cm, upright, as high as possible, with a view of the water. Wait several minutes |
+| Nothing found (Balloons) | Try around 00 and 12 UTC. Each antenna leg 17.7 cm, upright, outside or at a window. Leave it running |
 | *Nothing heard yet* (Scanner) | Try *FM broadcast* first: it is always busy. Then check the antenna, and move *Sensitivity* to the left |
 | *No echoes yet* (Meteors) | Listen in the hours before dawn. Is the antenna right for the frequency, and outdoors? Try the next transmitter |
 | No sound | Press **Play**; check **Mute**, the volume, and that squelch isn't *closed* |
@@ -430,11 +451,11 @@ More detail and how it works inside: [docs/ui.md](docs/ui.md).
 | `radio listen -f 100.1M --demod wbfm` | Live demodulation |
 | `radio spectrum -f 433.92M [--live] [--file REC] [-o img.png]` | PSD + waterfall, detected signals, clipping |
 | `radio scan --start 88M --stop 108M --step 2M [--plot p.png] [--csv s.csv]` | Sweep a band; list signals above the noise floor |
-| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb`, `packet` (AX.25 and APRS at 1200 baud; also reads WAV) or `ais` (`--nmea` prints AIVDM sentences for other programs) |
+| `radio decode NAME -f … \| --file REC [-O key=value] [--json]` | Run a decoder plugin: `ook`, `sstv` (also reads WAV; `-O output=DIR` saves pictures), `adsb`, `packet` (AX.25 and APRS at 1200 baud; also reads WAV), `ais` (`--nmea` prints AIVDM sentences for other programs) or `rs41` (weather balloons, all in the band received; `--preset rs41`) |
 | `radio decoders` | List decoders and their options |
 | `radio meteors --list` | List transmitters whose echoes meteors cause, the most suitable for your location first |
 | `radio meteors -T ID \| -f 143.05M [-t 1h] [--save band] [--json]` | Listen for meteors: print echoes of a distant transmitter and what each probably was. `--fm` with a distant FM station; `--save` keeps the narrow band around it (230 MB per hour); `--file REC` looks for echoes in a recording |
-| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft and ship maps, scanner, meteors and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
+| `radio ui [--simulate] [--preset NAME] [--port 8073] [--recordings DIR]` | Receiver, recorder, aircraft, balloon and ship maps, scanner, meteors and SSTV in the browser (needs the `ui` extra); `--host`, `--allow-host` for network access |
 
 Frequencies accept `100.1M`, `433.92e6`, `1090MHz`, `500k`; durations accept `10s`, `500ms`,
 `1m30s`. Every command has `--help`.
@@ -458,7 +479,7 @@ flowchart LR
     end
     subgraph Proc["processing"]
         DEM["demod/<br/>WBFM · NBFM · AM · USB · LSB"]
-        DEC["decoders/<br/>plugin registry (ook, sstv, packet, adsb, ais, …)"]
+        DEC["decoders/<br/>plugin registry (ook, sstv, packet, adsb, ais, rs41, …)"]
         ANA["analysis/<br/>spectrum · detection · scanner"]
     end
     subgraph Sinks["sinks/ (Sink)"]
@@ -538,10 +559,12 @@ src/radiokit/
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
-  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, packet radio, ADS-B, AIS
+  decoders/   Decoder base, registry (+ entry points), OOK/PWM/PPM, SSTV, packet radio, ADS-B, AIS, RS41
   sstv/       SSTV modes (PD120, PD180, Robot 36), receiver, encoder for tests
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
+  rs41/       weather balloons: GFSK demodulator for all of the band received, Reed-Solomon code, frames,
+              calibration, encoder for simulation
   packet/     1200 baud AFSK demodulator, AX.25 frames, APRS reports, encoder for simulation
   meteors/    echoes of meteors: narrow band, detector, transmitters, history, showers, clips,
               simulated echoes
@@ -551,7 +574,7 @@ src/radiokit/
   config/     pydantic models, presets.toml, satellites.toml, meteors.toml, showers.toml
   cli/        `radio` (typer)
   server/     `radio ui`: engine, recorder, SSTV, satellites, weather images (SatDump), packet radio,
-              aircraft, ships, scanner, meteors (echoes),
+              aircraft, ships, balloons, scanner, meteors (echoes),
               WebSocket protocol, web server
               (optional `ui` extra)
   device.py   discovery, capabilities, safe open/close, `radio doctor` checks
@@ -628,6 +651,15 @@ been received yet.
 AIS decoding has been checked against published sentences with known contents, and its demodulator only against simulated signals:
 no recording by others was found whose license allows using it. A dongle received on 162 MHz for four
 minutes without errors but heard no ship, which may only mean that none was in range. Receiving real ships is unconfirmed.
+
+RS41 decoding has been checked against one real frame and one set of raw measurements with known results, published with
+[ra-firmware](https://github.com/einergehtnochrein/ra-firmware): position, serial number, temperature, humidity and pressure come out as they
+should. In a sound recording of a real, encrypted sonde
+([RS41_Decoding](https://github.com/bazjo/RS41_Decoding)), turned back into a radio signal, all 41 frames were read; it has no license, so it isn't
+among the tests. Everything else about the demodulator was tried with simulated sondes made by this project: it reads every frame at an Eb/N0 of 9 dB
+and nearly all at 8 dB. The newer blocks for position (0x82, 0x83) follow descriptions by others and have not been
+checked against real data. A dongle has searched the band for some minutes without losing samples, but heard no sonde. A simulated sonde
+added to a recording of the interference there was read. **No real balloon has been received yet.**
 
 The scanner in the browser has run for a few minutes with a dongle: a sweep of the airband took 1.2 seconds, and the
 strong FM station at 104.8 MHz appeared where it belongs. The rest of what it listed has not been compared with another source.

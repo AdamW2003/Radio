@@ -15,6 +15,7 @@ from radiokit.decoders.base import (
     register_decoder,
 )
 from radiokit.decoders.ook import OokDecoder
+from radiokit.decoders.rs41 import Rs41Decoder
 from radiokit.decoders.sstv import SstvDecoder
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "Decoder",
     "Detection",
     "OokDecoder",
+    "Rs41Decoder",
     "SstvDecoder",
     "available_decoders",
     "create_decoder",
