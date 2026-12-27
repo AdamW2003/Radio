@@ -44,6 +44,18 @@ jobs:
         env:
           MPLBACKEND: Agg
 
+  sensors:
+    # With the real rtl_433, which the other jobs do without. (It brings librtlsdr along.)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-default-groups --group test
+      - run: sudo apt-get update && sudo apt-get install -y rtl-433 && rtl_433 -V
+      - run: uv run --no-sync pytest tests/test_sensors.py
+
   ui:
     runs-on: ubuntu-latest
     steps:
