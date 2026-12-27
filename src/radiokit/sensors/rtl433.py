@@ -41,6 +41,9 @@ _ASK_TIMEOUT_S = 10.0
 _STOP_TIMEOUT_S = 2.0
 #: A program that takes no samples for so long hangs.
 _HANG_S = 5.0
+#: Above 800 MHz, rtl_433 takes its own default for not having been told a rate, and uses 1 MS/s
+#: instead. Nothing would be decoded. One sample per second more makes no difference otherwise.
+_DEFAULT_RATE = 250_000
 #: Longer lines are no messages. Real ones have some hundred bytes.
 _MAX_LINE = 16_384
 #: Lines waiting to be fetched, before old ones are dropped.
@@ -197,6 +200,8 @@ class Rtl433:
     @staticmethod
     def command(program: Program, freq: float, rate: float, settings: Path) -> list[str]:
         """What is run."""
+        if round(rate) == _DEFAULT_RATE:
+            rate = _DEFAULT_RATE + 1
         return [
             program.path,
             *("-c", str(settings)),  # must come first
@@ -208,6 +213,9 @@ class Rtl433:
             *("-M", "protocol"),
             # Otherwise signals below about -15 dBFS are ignored, however clear they are.
             *("-Y", "autolevel"),
+            # Above 800 MHz it would use its other detector. At 512 kS/s that one finds as many of
+            # the real FSK sensors that were tried, but none of the simulated ones with OOK.
+            *("-Y", "classic"),
             *(x for number in program.switched_off for x in ("-R", f"-{number}")),
         ]
 

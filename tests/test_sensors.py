@@ -18,7 +18,7 @@ from typer.testing import CliRunner
 import fake_rtl433
 from radiokit.cli.main import app
 from radiokit.config.models import RadioSettings
-from radiokit.sensors import BANDS, Rtl433Error, SensorReceiver, custom_band, rtl433
+from radiokit.sensors import BANDS, Band, Rtl433Error, SensorReceiver, custom_band, rtl433
 from radiokit.sensors.bands import RATE, Channel, covers
 from radiokit.sensors.encoder import thermometer_pulses, tyre_bits
 from radiokit.sensors.message import Message, parse
@@ -376,6 +376,17 @@ def test_how_it_is_started(install: Install, monkeypatch: pytest.MonkeyPatch) ->
     assert not alive(call["pid"])
 
 
+def test_the_rate_that_rtl_433_would_ignore(tmp_path: Path) -> None:
+    program = rtl433.Program("rtl_433", "25.12", ())
+
+    def rate(freq: float, given: float) -> str:
+        command = rtl433.Rtl433.command(program, freq, given, tmp_path)
+        return command[command.index("-s") + 1]
+
+    assert rate(868.3e6, 250e3) == "250001"
+    assert rate(868.3e6, 512e3) == "512000"
+
+
 def test_messages_come_while_receiving(install: Install) -> None:
     install(traffic=[(0.05, 1e9, fake_rtl433.TYRE)])
     receiver = SensorReceiver(BAND, BAND.center, RATE)
@@ -570,11 +581,13 @@ SENSORS = [
 ]
 
 
-def decode(center: float, rate: float, blocks: Callable[[], int], **kw: Any) -> dict[Any, Message]:
+def decode(
+    center: float, rate: float, blocks: Callable[[], int], band: Band = BAND, **kw: Any
+) -> dict[Any, Message]:
     source = SyntheticSource(
-        rate, center, [SensorTraffic(BAND.freq, SENSORS)], noise_dbfs=-42, emulate_rtlsdr=True, **kw
+        rate, center, [SensorTraffic(band.freq, SENSORS)], noise_dbfs=-42, emulate_rtlsdr=True, **kw
     )
-    receiver = SensorReceiver(BAND, center, rate)
+    receiver = SensorReceiver(band, center, rate)
     found, left = [], round(4.2 * rate)
     while left > 0:
         n = min(left, blocks())
@@ -609,6 +622,22 @@ def test_the_real_one_decodes_the_simulated_sensors(center: float, rate: float) 
     assert flat.readings["pressure"].value == pytest.approx(1.7, abs=0.01)
     assert good.type == "tyre"
     assert warm.freq == pytest.approx(BAND.freq + 12e3, abs=10e3)
+
+
+@real
+@pytest.mark.parametrize(
+    ("band", "rate"),
+    [("868", RATE), ("915", RATE), ("868", 1e6), ("915", 250e3), ("315", RATE), ("315", 250e3)],
+)
+def test_the_real_one_decodes_in_every_band(band: str, rate: float) -> None:
+    where = BANDS[band]
+    # (Recordings of others are often made right on the band, at 250 kS/s or 1 MS/s.)
+    center = where.center if rate == RATE else where.freq
+    found = decode(center, rate, lambda: 65_536, where)
+    assert len(found) == 4
+    warm = found["Nexus-TH", "90", "1"]
+    assert warm.readings["temperature"].value == 18.5
+    assert warm.freq == pytest.approx(where.freq + 12e3, abs=20e3)
 
 
 @real
