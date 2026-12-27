@@ -76,6 +76,16 @@ test("searches, stays where most are, links the table and the map, and goes back
   await expect(received).toContainText("0501"); // of its instruments, as it is
   await expect(symbol(page, BURSTING).locator('[data-shape="parachute"]')).toHaveCount(1, { timeout: 60_000 });
   await expect(inferred).toContainText("burst, falling now");
+  // Where it will land: a cross for each, and for this one also how sure that is.
+  const landing = page.locator(`g.landing[data-landing="${BURSTING}"]`);
+  await expect(landing).toHaveClass(/chosen/);
+  await expect(landing).toContainText(/Landing ±\d+ km/);
+  await expect(landing.locator("circle")).toHaveCount(50);
+  await expect(page.getByTestId("landing-area")).toHaveCount(1);
+  await expect(page.locator(`g.landing[data-landing="${RISING}"]`)).toHaveCount(1);
+  await expect(page.locator(`g.landing[data-landing="${ENCRYPTED}"]`)).toHaveCount(0);
+  await expect(inferred).toContainText(/Within *\d+ km of that/);
+  await expect(received).not.toContainText("Landing");
   await expect(row(page, BURSTING)).toContainText("↓");
 
   await row(page, ENCRYPTED).hover();

@@ -391,6 +391,32 @@ export interface ShipState extends TrackingState {
 }
 
 /**
+ * Where a balloon will probably land: the rest of its flight, simulated a thousand times with the
+ * winds that it has measured itself. Places are [latitude, longitude].
+ */
+export interface Landing {
+  /** The middle of the simulated landings. */
+  latitude: number;
+  longitude: number;
+  /** 9 of 10 of them are this close to it. */
+  radius_km: number;
+  /** Seconds until then. Negative if that has passed. */
+  in_s: number;
+  /** 8 of 10 are between these. */
+  between_s: [earliest: number, latest: number];
+  /** At which altitude it was taken to burst, in the middle. null once it has. */
+  burst_m: number | null;
+  /** Part of the time until then with a wind that was measured, 0 to 1. */
+  wind_known: number;
+  distance_km: number | null;
+  bearing_deg: number | null;
+  /** Outlines with 50% and 90% of the landings inside, and some of these. */
+  half: [number, number][];
+  most: [number, number][];
+  points: [number, number][];
+}
+
+/**
  * A weather balloon (RS41 radiosonde). null means that it wasn't received. Texts can contain any
  * printable character.
  */
@@ -439,10 +465,12 @@ export interface Balloon {
   position_s: number | null;
   stale: boolean;
   // What radiokit infers.
-  flight: "ascending" | "burst" | "descending" | "level" | null;
+  flight: "ascending" | "burst" | "descending" | "level" | "landed" | null;
   /** It was seen rising, and now falls. */
   burst: boolean;
   highest_m: number | null;
+  /** null if it can't be said (yet), or on the ground. */
+  landing: Landing | null;
   estimated_pressure_hpa: number | null;
   distance_km: number | null;
   bearing_deg: number | null;

@@ -261,10 +261,16 @@ balloon bursts, and back down on a parachute. Only the Vaisala RS41 can be read.
 
 **Nothing there?** That is normal for most of the day. Many stations launch only about twice, often shortly before 00 and 12 UTC. Leave it running.
 
-Point at a balloon to see everything it sends, and apart from that what radiokit infers: whether it is rising, has burst or is falling, and
-the highest altitude. Temperature and humidity can take most of a minute to appear, because the sonde sends the calibration for them in 51
+Point at a balloon to see everything it sends, and apart from that what radiokit infers: whether it is rising, has burst or is falling,
+the highest altitude, and where it will probably land. Temperature and humidity can take most of a minute to appear, because the sonde sends the calibration for them in 51
 pieces. A balloon that isn't received any more stays for 3 hours at its last position. Military sondes encrypt what they send: they are listed as
 *encrypted*, without a position. To try it without a dongle, use `--simulate`: one of the balloons bursts within a minute.
+
+**Where will it land?** The cross on the map is an estimate, and the areas around it show how sure that is: half of 1000 simulated flights end in the inner
+one, 9 of 10 in the outer one. They use the winds that the balloon has measured itself, and nothing from the internet. In a test with 30 real flights,
+the estimate was typically 4 km off right after the burst, and 1 km when the sonde was down to 6 km. Before the burst it is only a rough guess, tens of km off,
+because nobody knows when the balloon will burst. It works best if you receive the balloon from low altitude on. Don't climb, trespass or go near roads,
+rails or power lines for a sonde, and don't rely on the estimate for anybody's safety.
 
 ### Ships
 
@@ -564,7 +570,7 @@ src/radiokit/
   adsb/       Mode S demodulator, ADS-B messages, positions (CPR), encoder for simulation
   ais/        two-channel GMSK demodulator, framing, AIS messages, AIVDM sentences, encoder for simulation
   rs41/       weather balloons: GFSK demodulator for all of the band received, Reed-Solomon code, frames,
-              calibration, encoder for simulation
+              calibration, estimate of the landing, encoder for simulation
   packet/     1200 baud AFSK demodulator, AX.25 frames, APRS reports, encoder for simulation
   meteors/    echoes of meteors: narrow band, detector, transmitters, history, showers, clips,
               simulated echoes
@@ -659,7 +665,9 @@ should. In a sound recording of a real, encrypted sonde
 among the tests. Everything else about the demodulator was tried with simulated sondes made by this project: it reads every frame at an Eb/N0 of 9 dB
 and nearly all at 8 dB. The newer blocks for position (0x82, 0x83) follow descriptions by others and have not been
 checked against real data. A dongle has searched the band for some minutes without losing samples, but heard no sonde. A simulated sonde
-added to a recording of the interference there was read. **No real balloon has been received yet.**
+added to a recording of the interference there was read. The estimate of the landing has been tested with 30 real flights published by others
+([MiRadOr](https://doi.org/10.5281/zenodo.24111862), CC BY 4.0), all from two places in northern Germany and the Netherlands and from balloons that burst at
+about 20 km. In mountains, and in stronger or more changeable winds, it will be worse. **No real balloon has been received yet.**
 
 The scanner in the browser has run for a few minutes with a dongle: a sweep of the airband took 1.2 seconds, and the
 strong FM station at 104.8 MHz appeared where it belongs. The rest of what it listed has not been compared with another source.

@@ -2,9 +2,9 @@ import { expect, test } from "vitest";
 import { formatLeg, dipoleLeg } from "./antenna";
 import {
   ALTITUDE_BANDS, altitudeColor, compareBalloons, doingOf, formatClimb, formatMeters, foundNothing,
-  inferredOf, labelOf, orderBalloons, receivedOf, shapeOf, trailPieces,
+  inferredOf, labelOf, landingLabel, landingTime, orderBalloons, receivedOf, shapeOf, trailPieces,
 } from "./balloons"; // prettier-ignore
-import { makeBalloon as make, makeState } from "./balloons.fixture";
+import { makeBalloon as make, makeLanding, makeState } from "./balloons.fixture";
 import { NO_ALTITUDE_COLOR } from "./trail";
 
 const value = (details: [string, string, string?][], name: string) =>
@@ -54,6 +54,31 @@ test("an estimated pressure is inferred, a measured one is received", () => {
   const measured = make("A", { pressure_hpa: 584.11, estimated_pressure_hpa: 580 });
   expect(value(receivedOf(measured), "Pressure")).toBe("584.1 hPa");
   expect(value(inferredOf(measured), "Pressure")).toBeUndefined();
+});
+
+test("the landing is inferred, with how sure it is", () => {
+  const b = make("A", { landing: makeLanding({ distance_km: 45.2, bearing_deg: 123, burst_m: 30_400, wind_known: 0.4 }) });
+  const names = inferredOf(b);
+  expect(value(names, "Landing")).toBe("51.200°, 3.400°");
+  expect(value(names, "Within")).toBe("4.8 km of that");
+  expect(value(names, "Lands in")).toBe("25 min (20 to 33)");
+  expect(value(names, "From you")).toBe("45 km, 123° SE");
+  expect(value(names, "Bursts at")).toBe("perhaps 30 km");
+  expect(value(names, "Winds")).toBe("40% measured");
+  expect(receivedOf(b).some(([n]) => n.startsWith("Land"))).toBe(false);
+  // After the burst, and without a location.
+  const falling = inferredOf(make("A", { landing: makeLanding() }));
+  expect(value(falling, "Bursts at")).toBeUndefined();
+  expect(value(falling, "From you")).toBeUndefined();
+  // Silent for longer than it takes to land.
+  const past = makeLanding({ in_s: -700, between_s: [-900, -300] });
+  expect(landingTime(past)).toBe("perhaps 11 min ago");
+  expect(landingLabel(past)).toBe("Landed here? ±4.8 km");
+  expect(landingLabel(makeLanding())).toBe("Landing ±4.8 km");
+  // On the ground its position is the landing place.
+  const down = inferredOf(make("A", { flight: "landed" }));
+  expect(value(down, "Flight")).toBe("landed");
+  expect(value(down, "Landing")).toBeUndefined();
 });
 
 test("time is named after the clock it is from", () => {

@@ -631,7 +631,7 @@ def test_simulated_flight() -> None:
         change = (sonde.altitude(age + 1) - sonde.altitude(age - 1)) / 2
         assert change == pytest.approx(sonde.climb(age), rel=0.02)
         p, q = sonde.position(age), sonde.position(age + 10)
-        assert distance_km(p, q) * 100 == pytest.approx(sonde.speed_ms, rel=0.02)
+        assert distance_km(p, q) * 100 == pytest.approx(sonde.speed(age + 5), rel=0.02)
         assert abs((bearing_deg(p, q) - sonde.course(age + 5) + 180) % 360 - 180) < 1
     # It lands, is silent, and another one is launched.
     assert sonde.altitude(sonde.burst_s + 4000) == 0

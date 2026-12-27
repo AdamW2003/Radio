@@ -3,7 +3,9 @@
   import { balloonHighlight } from "../lib/highlight.svelte";
   import type { Balloon, Location } from "../lib/protocol";
   import BalloonSymbol from "./BalloonSymbol.svelte";
+  import type { Position } from "../lib/geo";
   import ColorTrail from "./ColorTrail.svelte";
+  import LandingMark from "./LandingMark.svelte";
   import TrackMap, { type MapFrame, type MapItem } from "./TrackMap.svelte";
 
   interface Props {
@@ -20,6 +22,9 @@
   export const zoom = (factor: number) => map?.zoom(factor);
   export const reset = () => map?.reset();
 
+  const landings = $derived(
+    balloons.flatMap(({ landing: l }): Position[] => (l ? [[l.latitude, l.longitude]] : [])),
+  );
   const items = $derived(
     balloons.map((b): BalloonItem => ({
       id: b.serial,
@@ -43,6 +48,7 @@
 
 {#snippet overlay(frame: MapFrame)}
   {#each balloons as b (b.serial)}
+    <LandingMark balloon={b} {frame} chosen={b.serial === highlighted} />
     <ColorTrail pieces={trailPieces(b)} {frame} stale={b.stale} chosen={b.serial === highlighted} />
   {/each}
 {/snippet}
@@ -66,6 +72,7 @@
   {symbol}
   {overlay}
   {legend}
+  also={landings}
   fine
   noun="balloons"
   mark="balloon"

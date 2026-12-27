@@ -936,16 +936,20 @@ class SimulatedSonde:
         return -self._LANDING_MS * math.exp(height / (2 * self._SCALE_M)) if height > 0 else 0.0
 
     def course(self, age: float) -> float:
-        """The wind turns slowly."""
-        return (self.track + age / 100) % 360
+        """Where the wind blows to. That depends on the altitude, on the way down as well."""
+        return (self.track + self.altitude(age) / 400) % 360
+
+    def speed(self, age: float) -> float:
+        """Of the wind, which is strongest at 11 km."""
+        height = self.altitude(age)
+        return self.speed_ms * (0.6 + 0.8 * math.exp(-(((height - 11_000) / 5_000) ** 2)))
 
     def position(self, age: float) -> tuple[float, float]:
-        turn = math.radians(1 / 100)  # per second
-        a, b = math.radians(self.track), math.radians(self.track) + turn * age
-        east = self.speed_ms / turn * (math.cos(a) - math.cos(b))
-        north = self.speed_ms / turn * (math.sin(b) - math.sin(a))
+        way, second = _drift(self), min(int(age), self._FLIGHT_S - 1)
+        east, north = way[:, second] + (age - second) * (way[:, second + 1] - way[:, second])
         latitude = self.latitude + north / 111_200
-        return latitude, self.longitude + east / 111_200 / math.cos(math.radians(self.latitude))
+        across = 111_200 * math.cos(math.radians(self.latitude))
+        return float(latitude), self.longitude + float(east) / across
 
     def frame(self, second: int) -> bytes | None:
         """What it sends in a second of the simulation. ``None`` after it has landed."""
@@ -984,7 +988,7 @@ class SimulatedSonde:
             counts = enc.with_pressure(counts, pressure)
         blocks.append(enc.measurements_block(counts))
         now = dt.datetime(2026, 1, 1) + dt.timedelta(seconds=second)
-        movement = (*self.position(age), height, self.speed_ms, self.course(age), self.climb(age))
+        movement = (*self.position(age), height, self.speed(age), self.course(age), self.climb(age))
         if self.newer:
             blocks += [enc.position_and_time_block(now, *movement), enc.satellites_block(14)]
         else:
@@ -993,6 +997,19 @@ class SimulatedSonde:
             # Like an ozone sensor of type 05, but with numbers that count up.
             blocks.append(enc.xdata_block(f"0501{second % 65536:04X}0BB80064"))
         return build_frame(blocks, long=self.instrument)
+
+
+@lru_cache(maxsize=16)
+def _drift(sonde: SimulatedSonde) -> np.ndarray:
+    """How far to the east and north the wind has carried it, in m, for each second of a flight."""
+    way = np.zeros((2, sonde._FLIGHT_S + 1))
+    for age in range(sonde._FLIGHT_S):
+        if sonde.altitude(age + 0.5) <= 0:
+            break  # on the ground
+        course = math.radians(sonde.course(age + 0.5))
+        way[:, age + 1] = math.sin(course), math.cos(course)
+        way[:, age + 1] *= sonde.speed(age + 0.5)
+    return np.asarray(np.cumsum(way, axis=1))
 
 
 @lru_cache(maxsize=256)

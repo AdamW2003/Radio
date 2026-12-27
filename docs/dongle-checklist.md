@@ -338,6 +338,8 @@ uses: only the RS41 can be read.
   `BALLOON_GAIN_DB` in `src/radiokit/server/config.py` and the preset `rs41`.
 - [ ] **A typed frequency** a few kHz beside the true one still finds the sonde.
 - [ ] **A whole flight:** the trail has no gaps apart from those in reception. At the burst the symbol becomes a parachute, and *Highest* stays.
+- [ ] **Landing:** note the estimate right after the burst and at 10, 5 and 2 km. Compare with where it was last heard, or with a public tracking site: about 9 of 10
+  landings should be inside the outer area. If they aren't, the spreads in `src/radiokit/rs41/landing.py` need another look.
 - [ ] **Silence:** after it has landed or gone below the horizon, the sonde fades, stays with its last position, and the radio searches again after
   3 minutes.
 - [ ] **False signals:** with no sonde in the air, the search goes on and on, and *Nothing found yet?* appears. If it stops for signals that can't be
