@@ -40,7 +40,7 @@ test("tracks aircraft, links the table and the map, and goes back", async ({ pag
   await track(page);
   await expect(status(page)).toContainText("Simulated aircraft");
   await expect(row(page, "NOPOS6")).toContainText("no position");
-  await expect(page.getByTestId("coast")).toHaveAttribute("d", /^M.{1000}/);
+  await expect(page.getByTestId("coast")).toHaveAttribute("data-points", /^\d{3,}$/);
   await expect(page.locator("g.aircraft")).toHaveCount(5);
 
   // From the table to the map, for longer than a few updates.
@@ -152,21 +152,26 @@ test("a click pins an aircraft, pointing takes precedence, Escape lets go", asyn
 test("the map zooms, moves and resets, and points to what is outside", async ({ page }) => {
   await track(page);
   const map = page.getByRole("group", { name: /^Map of aircraft/ });
-  const land = page.locator("g.land");
-  const before = await land.getAttribute("transform");
+  const land = page.getByTestId("coast");
+  // What the coastlines show, once they have been drawn: that is done with the next picture.
+  const shown = async () => {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return land.getAttribute("data-view");
+  };
+  const before = await shown();
   await map.focus();
   for (let i = 0; i < 8; i++) await page.keyboard.press("+");
   for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowRight");
-  const moved = await land.getAttribute("transform");
+  const moved = await shown();
   expect(moved).not.toBe(before);
   await row(page, "TEST1").hover();
   await expect(page.getByTestId("edge-arrow")).toContainText("TEST1");
-  expect(await land.getAttribute("transform")).toBe(moved); // pointing doesn't move the map
+  expect(await shown()).toBe(moved); // pointing doesn't move the map
   await page.mouse.move(5, 5);
 
   // Dragging doesn't pin what it ends on.
   await page.getByRole("button", { name: "Reset" }).click();
-  await expect(land).not.toHaveAttribute("transform", moved!);
+  await expect(land).not.toHaveAttribute("data-view", moved!);
   const at = (await symbol(page, "F00001").locator(".hit").boundingBox())!;
   await page.mouse.move(at.x + 14, at.y + 14);
   await page.mouse.down();

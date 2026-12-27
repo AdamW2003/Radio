@@ -49,12 +49,14 @@
   /** The map of what is tracked: coastlines, distances, symbols and trails. */
   import { onMount, untrack, type Snippet } from "svelte";
   import {
-    chooseOrigin, clampMap, distanceKm, edgeArrow, fitMap, mapPath, MAX_KM, project,
+    chooseOrigin, clampMap, distanceKm, edgeArrow, fitMap, MAX_KM, project,
     rings, roundKm, toScreen, trackOnMap, zoomMap,
   } from "../lib/geo"; // prettier-ignore
   import { formatDistance } from "../lib/format";
   import type { Highlight } from "../lib/highlight.svelte";
+  import { Land } from "../lib/land";
   import type { Location } from "../lib/protocol";
+  import LandLayer from "./LandLayer.svelte";
 
   interface Props {
     items: T[];
@@ -85,7 +87,7 @@
     /** Under everything, even the coastlines. Not part of the SVG. */
     beneath?: Snippet<[frame: MapFrame]>;
     /** Lines under the items, in km from the origin. */
-    under?: Snippet<[origin: Position]>;
+    under?: Snippet<[origin: Position, frame: MapFrame]>;
     /** More under the items, in px. */
     overlay?: Snippet<[frame: MapFrame]>;
     /** In a corner, what colors mean. Not part of the SVG. */
@@ -161,15 +163,11 @@
     view = fitMap(points, size, shown.length ? minKm : emptyKm, maxKm);
   });
 
-  const paths = (m: MapData | null, km: number) =>
-    m && origin
-      ? { coast: mapPath(m.coast, m.scale, origin, km), borders: mapPath(m.borders, m.scale, origin, km) }
-      : null;
-  const wholePaths = $derived(paths(map, maxKm));
-  const finePaths = $derived(paths(fineMap, FINE_KM));
+  const wholeLand = $derived(map && origin ? new Land(map, origin, maxKm) : null);
+  const fineLand = $derived(fineMap && origin ? new Land(fineMap, origin, FINE_KM) : null);
   /** From the origin to the farthest corner of the view, km. */
   const cornerKm = $derived(Math.hypot(view.x, view.y) + Math.hypot(width, height) / 2 / view.scale);
-  const land = $derived((cornerKm < FINE_KM && finePaths) || wholePaths);
+  const land = $derived((cornerKm < FINE_KM && fineLand) || wholeLand);
 
   const frame = $derived.by((): MapFrame | null => {
     if (!origin) return null;
@@ -295,12 +293,9 @@
 >
   {#if origin && width && height}
     {#if beneath && frame}{@render beneath(frame)}{/if}
+    <LandLayer {land} {view} {size} />
     <svg {width} {height} data-testid="map">
-      <g class="land" {transform}>
-        <path class="coast" d={land?.coast ?? ""} data-testid="coast" />
-        <path class="border" d={land?.borders ?? ""} />
-      </g>
-      {#if under}<g class="under" {transform}>{@render under(origin)}</g>{/if}
+      {#if under && frame}<g class="under" {transform}>{@render under(origin, frame)}</g>{/if}
 
       {#if homeAt}
         {#each ringKm as km (km)}
@@ -418,21 +413,6 @@
   svg {
     display: block;
     position: absolute;
-  }
-
-  .land path {
-    fill: none;
-    vector-effect: non-scaling-stroke;
-    stroke-linejoin: round;
-  }
-
-  .coast {
-    stroke: #56707a;
-  }
-
-  .border {
-    stroke: #4a5659;
-    stroke-dasharray: 5 4;
   }
 
   .ring {

@@ -504,6 +504,10 @@ flowchart LR
 - **Satellites move without messages.** Every ten minutes browsers get the path of each satellite for the next orbit, one point per minute, and
   calculate the positions between (`frontend/src/lib/satellites.ts`). These are within 1 km and 0.1° of the server's own. The place as seen by the
   user is sent in km east, north and up, because angles change too abruptly when a satellite passes overhead.
+- **Maps repaint only what changed.** Coastlines and borders have a canvas of their own (`LandLayer.svelte`), so moving symbols or
+  pointing at them doesn't paint 80,000 points again. For each doubling of the zoom there is a version without the points that would be
+  less than half a pixel from the line, and what is out of view is left out (`lib/land.ts`). Paths and coverage of satellites are cut to the view
+  as well, since a browser otherwise works out every dash of a line around the Earth.
 - **Which pass is received** is decided in `server/passplan.py`, once a second, from what is asked for at that moment. A pass that can't be
   recorded is taken out, so that another one gets its turn.
 - **Settings survive changes of the program.** A part of `station.json` that isn't understood is left out; the location is kept.
