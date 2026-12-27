@@ -26,7 +26,6 @@ import pytest
 from typer.testing import CliRunner
 
 from radiokit.cli.main import app
-from radiokit.config.models import RadioSettings
 from radiokit.decoders import create_decoder
 from radiokit.dsp.types import ComplexArray
 from radiokit.rds import CHANNEL_HZ, BitReceiver, Block, Group, GroupFinder, RdsReceiver, Station
@@ -37,7 +36,7 @@ from radiokit.rds.framing import OFFSETS, checkword
 from radiokit.rds.text import decode, encode, programme_type, region_for
 from radiokit.server.config import SAMPLE_RATES
 from radiokit.sinks import SigMFRecorder
-from radiokit.sources.synthetic import FmStation, FmTone, simulated_radio
+from radiokit.sources.synthetic import FmStation, FmTone, SyntheticSource, default_scene
 from test_ui_optional import run as run_without_ui
 
 FS = 250e3
@@ -624,11 +623,14 @@ def test_it_keeps_up() -> None:
 
 
 # --- the simulated stations and the command -----------------------------------------------------
+def same_radio(freq: float, fs: float) -> SyntheticSource:
+    """Like ``simulated_radio``, whose noise is different each time, but always the same."""
+    return SyntheticSource(fs, freq, default_scene(), noise_dbfs=-42, emulate_rtlsdr=True, seed=1)
+
+
 def simulated(freq: float, seconds: float, fs: float = 1.024e6) -> list[dict[str, Any]]:
     """Everything the decoder reports."""
-    source = simulated_radio(
-        RadioSettings(center_freq=freq + 200e3, sample_rate=fs), realtime=False
-    )
+    source = same_radio(freq + 200e3, fs)
     decoder = create_decoder("rds", fs, offset_hz=-200e3)
     found = []
     for _ in range(round(seconds * fs / 65_536)):
@@ -657,7 +659,7 @@ def test_a_simulated_station_with_a_changing_name() -> None:
 
 
 def test_the_strongest_simulated_station_has_everything() -> None:
-    source = simulated_radio(RadioSettings(center_freq=100.1e6, sample_rate=FS), realtime=False)
+    source = same_radio(100.1e6, FS)
     receiver = RdsReceiver(FS)
     texts: list[str | None] = []
     for _ in range(round(64 * FS / 65_536)):
@@ -667,12 +669,13 @@ def test_the_strongest_simulated_station_has_everything() -> None:
     assert texts == [None, "This station is simulated", "Now: Sample Song - The Test Tones"]
     assert receiver.station.name == "SIM ONE"
     assert str(receiver.station.clock) == "2026-01-01 00:01:00+01:00"
-    assert receiver.groups.quality == 1
+    # The simulated dongle's DC spike lies on the station here, which costs a block now and then.
+    assert receiver.groups.quality > 0.98
 
 
 def test_the_simulated_signal_does_not_depend_on_blocks() -> None:
     def make(size: int) -> np.ndarray:
-        source = simulated_radio(RadioSettings(center_freq=100.2e6, sample_rate=FS), realtime=False)
+        source = same_radio(100.2e6, FS)
         return np.concatenate([source.generate(size) for _ in range(100_000 // size)])
 
     whole = make(100_000)
@@ -702,7 +705,7 @@ def test_fields_can_be_written_as_json() -> None:
 
 def test_decode_command(tmp_path: Path) -> None:
     fs = 1.024e6
-    source = simulated_radio(RadioSettings(center_freq=94.9e6, sample_rate=fs), realtime=False)
+    source = same_radio(94.9e6, fs)
     path = f"{tmp_path}/fm"
     with SigMFRecorder.from_source_info(path, source.info()) as rec:
         rec.write(source.generate(round(3 * fs)))
@@ -734,7 +737,7 @@ def test_a_text_with_markup_is_printed_as_it_is(tmp_path: Path) -> None:
         0.0, rds=repeat(enc.programme(enc.name_groups(PI, NAME), enc.text_groups(PI, text)))
     )
     iq = station.baseband(np.arange(round(3 * FS)) / FS) * 0.5
-    source = simulated_radio(RadioSettings(center_freq=100.1e6, sample_rate=FS), realtime=False)
+    source = same_radio(100.1e6, FS)
     with SigMFRecorder.from_source_info(f"{tmp_path}/x", source.info()) as rec:
         rec.write(iq.astype(np.complex64))
     result = CliRunner().invoke(app, ["decode", "rds", "--file", f"{tmp_path}/x.sigmf-meta"])
