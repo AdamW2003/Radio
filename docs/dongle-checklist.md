@@ -350,5 +350,5 @@ uses: only the RS41 can be read.
 ## 14. When everything is ticked
 
 - [ ] Put the measured numbers next to the simulated ones in [ui.md](ui.md#performance).
-- [ ] Update "Verified vs. needs hardware" in the [README](../README.md#verified-vs-needs-hardware).
+- [ ] Update [status.md](status.md), and the note at the top of the [README](../README.md).
 - [ ] Delete this file, or keep it for the next dongle with the boxes cleared.

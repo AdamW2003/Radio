@@ -333,6 +333,13 @@
     border-bottom: 1px solid var(--line);
   }
 
+  @media (max-width: 600px) {
+    .head {
+      flex-wrap: wrap;
+      gap: 6px 14px;
+    }
+  }
+
   .head p {
     margin: 0;
   }
@@ -365,6 +372,18 @@
     gap: 10px;
     margin-left: auto;
     white-space: nowrap;
+  }
+
+  /* The note and the buttons are too long for one line of a narrow window. */
+  @media (max-width: 900px) {
+    .action {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .action .muted {
+      white-space: normal;
+    }
   }
 
   .body {

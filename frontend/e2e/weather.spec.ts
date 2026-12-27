@@ -20,6 +20,10 @@ function installSatDump(behavior: object) {
   writeFileSync(`${bin}/satdump`, `${start}import fake_satdump\nsys.exit(fake_satdump.main())\n`);
   writeFileSync(`${bin}/satdump.json`, JSON.stringify(behavior));
   chmodSync(`${bin}/satdump`, 0o755);
+  // Without the low priority that the real one gets: on a busy machine with few processors, drawing
+  // the page without a GPU can keep it from getting any time at all. (Called as: nice -n 19 ...)
+  writeFileSync(`${bin}/nice`, '#!/bin/sh\nshift 2\nexec "$@"\n');
+  chmodSync(`${bin}/nice`, 0o755);
 }
 
 /** A recording of a pass, as radiokit makes it. The stand-in doesn't care what is in it. */

@@ -63,10 +63,8 @@ Rules that make a decoder behave the same on live and recorded data:
 6. Option names and defaults come from the constructor signature, and the first line of the
    class docstring shows in `radio decoders`. CLI `-O key=value` values are parsed as
    bool/None/int/frequency (`200k`)/str before reaching the constructor.
-
 7. **If losing samples would confuse it**, implement `skip(samples)`. It is called with the number of samples that are
    missing before the next block, as `AdsbDecoder` needs for not joining the halves of two messages.
-
 8. **If the center frequency matters**, take an option `center_freq`. `radio decode` fills it in from the radio or the recording. A
    decoder with `nmea = True` and a list of sentences in the field `nmea` works with `--nmea`. `AisDecoder` does both.
 
@@ -174,4 +172,4 @@ about 15 lines.
 Implement `SampleSource` (`sample_rate`, `center_freq`, `_stream(block_size)`, and optionally
 `open`/`close`) or `Sink` (`write`, optionally `on_dropped`). `run_pipeline` and every CLI
 command that takes a source work unchanged. An `rtl_tcp` source is the natural next one (see
-README → Future work).
+[README](../README.md#future-work)).

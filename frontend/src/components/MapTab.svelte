@@ -55,6 +55,13 @@
     border-bottom: 1px solid var(--line);
   }
 
+  @media (max-width: 600px) {
+    .head {
+      flex-wrap: wrap;
+      gap: 6px 14px;
+    }
+  }
+
   /* There is more to say here. In a small window it takes a second row. */
   .head.balloons {
     flex-wrap: wrap;
@@ -107,17 +114,19 @@
 
   /* In a narrow window, the map is above the list rather than out of it. */
   @media (max-width: 760px) {
-    .body.balloons {
+    .body {
       flex-direction: column;
       overflow-y: auto;
     }
 
-    .body.balloons > :global(:first-child) {
+    .body > :global(:first-child) {
       flex: none;
       height: 300px;
     }
 
-    aside.balloons {
+    aside,
+    aside.ships,
+    aside.aircraft {
       width: auto;
       border-left: none;
       border-top: 1px solid var(--line);
