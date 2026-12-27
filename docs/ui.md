@@ -31,7 +31,7 @@ uv run radio ui -f 145.8M     # start the dongle right away
   stays on its frequency if that is still inside the captured band. Tuning outside the band
   moves the hardware by itself.
 - **Each dipole leg** says how long to make both halves of the antenna for what the page receives: the
-  frequency you listen to, aircraft, ships, the next satellite, the middle of the band to scan, or the
+  frequency you listen to, aircraft, balloons, ships, the next satellite, the middle of the band to scan, or the
   transmitter for meteors. Below 30 MHz a dipole gets too long; use a long wire.
 - FFT size, speed, tuning and mode are shared by all open pages. Colors, range, averaging and volume
   belong to each browser.
@@ -178,7 +178,7 @@ mean the water is empty. Everything shown is what a transmitter claims. Names an
 the ship's own receiver, and anybody can send anything.
 
 - **Start tracking ships** retunes the radio (162 MHz, 288 kS/s, gain 40 dB). **Stop tracking** goes back to the source, frequency, mode,
-  gain and running state from before, also after going directly from one of ship tracking, aircraft tracking and scanning to another.
+  gain and running state from before, also after going directly from one of ship tracking, aircraft tracking, balloon tracking and scanning to another.
   Using the radio for something else also ends tracking. It can't start while something is recorded or played, and is *Paused* during an
   automatically recorded pass.
 - **Messages read:** position (types 1, 2, 3, 18, 19), base station (4, 11), ship data (5, 19, 24), search and rescue aircraft (9) and aids to
@@ -196,6 +196,36 @@ the ship's own receiver, and anybody can send anything.
 - An IQ recording made at 162 MHz with exactly 288 kS/s shows its ships when it is played.
 - On the command line: `radio decode ais`, with `--json` for all fields or `--nmea` for AIVDM sentences, which other programs read. With
   `--file`, a recording may have any center and sample rate that include both channels.
+- What may be received, and passed on, differs by country: see the legal note in the [README](../README.md).
+
+### Balloons
+
+The **Balloons** tab receives weather balloons with a Vaisala RS41 radiosonde: one frame per second with position, speed, temperature, humidity and
+more. Other types, such as Graw DFM or Meteomodem M10 and M20, can't be read. Opening the tab changes nothing.
+
+- **Start tracking balloons** retunes the radio (2.4 MS/s, gain 40 dB). There is no fixed frequency, so it first listens to each of three parts of
+  400.15 to 406 MHz for 3 seconds and then stays where the most sondes are. All of those inside the window are read at once. The window is placed so that
+  none is on the dongle's DC spike.
+- **The status line always says what the radio is doing:** *Searching* and where, or *Receiving* and on which frequencies, or *Listening* where nothing
+  is heard, and when it will search again.
+- **It searches again** after 3 minutes without a frame, but never while a sonde is received. A signal that is recognized but too weak gets a minute; one that is
+  only as wide as a sonde 15 seconds, and is then left out for 10 minutes. **Search again** does it at once, for sondes that started elsewhere in the band.
+- **Only at** listens around one frequency and never searches. The frequency may be some kHz off.
+- **Stop tracking** goes back to the source, frequency, mode, gain and running state from before, like tracking ships. It can't start while something is
+  recorded or played, and is *Paused* during an automatically recorded pass. An IQ recording can start while the radio stays, but not while it is searching.
+- **Symbols:** a balloon while it rises, a parachute while it falls, a diamond otherwise. The color of the symbol and of the trail is the altitude.
+  The trail covers the whole flight, with at most 240 points: when it is full, every other one is dropped.
+- **Received** is what the sonde sends. A dash means that it wasn't received, or isn't in this type. **Inferred** is what follows: rising or falling, the burst,
+  the highest altitude, distance, bearing and elevation, and, without a pressure sensor, a pressure estimated from the altitude in a standard atmosphere.
+- **Temperature and humidity** need the calibration, which comes in 51 pieces, one per frame. So does the exact type. *Pressure* is only measured by some.
+- **Time** is GPS time, 18 seconds ahead of UTC, or UTC with sondes that send the newer blocks. **Altitude** is above the WGS84 ellipsoid, which differs from
+  sea level by up to about 100 m, depending on where you are.
+- **Silent ones** fade after 30 seconds and disappear after 3 hours. This includes those left behind in another part of the band.
+- **Encrypted ones** (RS41-SGM, military) are in the table with their serial number, frequency and battery. Nothing tries to decrypt them.
+- **XDATA** from attached instruments, such as ozone sensors, is shown as it was sent.
+- An IQ recording of a part of the band shows its sondes when it is played.
+- On the command line: `radio decode rs41 --preset rs41`, with `--json` for all fields. `--file` reads a recording.
+- Balloons are only kept in memory. **Nothing is looked up online, and nothing is uploaded.** Your location is only used on this computer.
 - What may be received, and passed on, differs by country: see the legal note in the [README](../README.md).
 
 ### Satellites
@@ -275,7 +305,7 @@ times are **calculated from orbit data**. They need no radio and don't mean that
 The **Scanner** tab sweeps a band, lists the frequencies in use, and counts how often each was heard. Opening it changes nothing.
 
 - **Start scanning** retunes the radio several times a second. Audio is silent, and the waterfall stands still. **Stop scanning** goes back
-  to the source, frequency, mode, gain and running state from before. Going back and forth between scanning and tracking aircraft or ships doesn't lose
+  to the source, frequency, mode, gain and running state from before. Going back and forth between scanning and tracking aircraft, balloons or ships doesn't lose
   them. After **Listen**, *Resume* and *Stop* lead back to the frequency listened to.
 - Using the radio for anything else ends scanning. Changing gain or correction doesn't. Scanning isn't possible during a recording or
   while one is played. During an automatically recorded pass it is *Paused*.
@@ -319,7 +349,7 @@ The **Meteors** tab listens for echoes of a distant transmitter from the trails 
 - **The map** shows the area above which a meteor can be seen both from you and from the transmitter: *where echoes can come from*. It isn't
   where any meteor was.
 - **Start listening** retunes the radio, 60 kHz beside the transmitter, at 256 kS/s. **Stop listening** goes back to the source, frequency, mode,
-  gain and running state from before. Meteors, aircraft, ships and scanning exclude each other: the note beside a start button says what it ends.
+  gain and running state from before. Meteors, aircraft, balloons, ships and scanning exclude each other: the note beside a start button says what it ends.
   Tuning elsewhere in the *Receiver* tab ends it, too. It isn't possible during a recording or while one is played. While a satellite pass is
   received it is *Paused*, and goes on afterwards.
 - **Gain.** Yours is used if you set one. Automatic gain is replaced by 40 dB, as it would turn down in an echo.
@@ -375,6 +405,9 @@ flowchart LR
     AIR --> HUB
     ENG -->|"bounded queue"| AIS["Ships thread<br/>GMSK → messages → tracks"]
     AIS --> HUB
+    ENG -->|"bounded queue"| SON["Balloons thread<br/>spectra → GFSK → frames → tracks"]
+    SON --> HUB
+    SON -->|"where to tune"| ENG
     ENG -->|"bounded queue"| PKT["Packet thread<br/>FM → tones → AX.25 → stations"]
     PKT --> HUB
     ENG -->|"bounded queue (0.9 s)<br/>settled samples only"| SCN["Scanner thread<br/>PSD → signals → counts"]
@@ -402,9 +435,13 @@ flowchart LR
   position that would need an impossible speed is dropped. At most 300 aircraft are kept, and browsers get one picture per second.
 - **So must ship messages.** Only those whose 16-bit checksum, length and sender fit are used; none are repaired. A position that would
   need more than 100 knots (300 for aircraft) is dropped, unless the next one agrees with it: then the earlier ones were wrong. At most 300
-  ships with 40 earlier positions each are kept. What tracking aircraft and ships have in common is in `server/tracking.py`.
+  ships with 40 earlier positions each are kept. What tracking aircraft, ships and balloons has in common is in `server/tracking.py`.
 - **Both AIS channels come from one capture.** 288 kS/s around 162 MHz puts them 25 kHz to each side of the DC spike, outside the filters, and
   is 30 samples per bit. A message is found by its training sequence and start flag, which also give the timing and the frequency error.
+- **Balloons are looked for in the spectrum.** One FFT per 10 ms finds what is as wide as a sonde, and only those places get a receiver, at most 24. So the
+  work hardly depends on how many there are: on a laptop with a Core i7 of 2021, 2.4 MS/s took 10% of one core without a sonde and 13% with eight.
+  Bytes are repaired with the Reed-Solomon code, and then each block's checksum must fit as well. Impossible positions and jumps are dropped.
+  Which part of the band comes next is decided in `server/balloonplan.py`, from seconds of signal, without a thread or the radio.
 - **Packets are found without knowing the Doppler shift.** Receivers 3 kHz apart cover 11 kHz to each side, which is enough for the space station at
   437.825 MHz and for the dongle's error. The one that fits best is used, and the frequency measured from it. So this needs neither an orbit nor a
   location. At most 200 stations are kept. AIS uses the same framing (`radiokit/hdlc.py`).

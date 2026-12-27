@@ -89,7 +89,7 @@ it on first use of the registry. A plugin that fails to import produces a warnin
 skipped; it doesn't break the CLI.
 
 **Inside radiokit**, put the module in `src/radiokit/decoders/` and import it in
-`available_decoders()`, as is done for `ook`, `sstv`, `adsb`, `ais` and `packet`.
+`available_decoders()`, as is done for `ook`, `sstv`, `adsb`, `ais`, `rs41` and `packet`.
 
 **Decoders that work on demodulated audio** can also accept WAV files: implement the class method
 `for_audio(sample_rate, **options)` and `process_audio(audio)`, as `SstvDecoder` and `PacketDecoder` do. `radio decode mything
@@ -109,7 +109,7 @@ iq = src.capture(200_000)
 dets = MyDecoder(1.024e6).process(iq) + ...
 ```
 
-For whole transmissions there are ready-made emitters, such as `SstvStation`, `AdsbTraffic`, `AisTraffic` and `PacketTraffic`.
+For whole transmissions there are ready-made emitters, such as `SstvStation`, `AdsbTraffic`, `AisTraffic`, `SondeTraffic` and `PacketTraffic`.
 
 If your signal has HDLC frames (flags, bit stuffing and a 16-bit checksum), [`radiokit/hdlc.py`](../src/radiokit/hdlc.py) reads and makes them.
 AIS and packet radio share it.
