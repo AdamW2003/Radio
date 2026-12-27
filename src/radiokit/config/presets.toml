@@ -49,6 +49,15 @@ notes = """Both channels at once, 25 kHz to each side of the DC spike. Vertical 
 about 44 cm, as high as possible and with a view of the water. Turn the gain down if strong
 transmitters nearby overload the tuner."""
 
+[rs41]
+description = "Weather balloons: Vaisala RS41 radiosondes, 402.5 to 404.8 MHz, 2.4 MS/s (decoder: rs41)"
+radio = { center_freq = "403.65M", sample_rate = "2.4M", gain = 40 }
+decoder = "rs41"
+notes = """Reads every RS41 in the received band at once. Sondes use any frequency from 400.15 to
+406 MHz: for others, set another center with -f, at least 20 kHz beside the sonde because of the DC
+spike. Many stations launch only about twice a day, often shortly before 00 and 12 UTC. Vertical antenna
+outside or at a window, each leg about 17.7 cm. Temperature and humidity take about a minute."""
+
 [hf_direct]
 description = "HF via direct sampling (Q branch), 40 m amateur band, LSB"
 radio = { center_freq = "7.1M", sample_rate = "2.048M", direct_sampling = 2, gain = "auto" }
