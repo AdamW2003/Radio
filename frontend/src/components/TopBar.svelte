@@ -22,6 +22,7 @@
     { id: "satellites", label: "Satellites" },
     { id: "scanner", label: "Scanner" },
     { id: "meteors", label: "Meteors" },
+    { id: "sensors", label: "Sensors" },
   ];
 
   let input = $state<HTMLInputElement>();

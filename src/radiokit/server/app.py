@@ -83,7 +83,7 @@ from radiokit.server.protocol import (
 from radiokit.server.receiver import mode_options
 from radiokit.server.scanplan import scan_options
 from radiokit.server.security import LocalOnlyMiddleware
-from radiokit.server.sensors import SensorError, SensorService, band_options
+from radiokit.server.sensors import SensorError, SensorService, sensor_options
 from radiokit.server.sstv import SstvError, SstvService, mode_choices
 from radiokit.server.swath import SwathError
 
@@ -140,7 +140,7 @@ def _hello() -> str:
             "fft_sizes": FFT_SIZES,
             "rows_per_s": [MIN_ROWS_PER_S, MAX_ROWS_PER_S],
             "scan": scan_options(),
-            "sensor_bands": band_options(),
+            "sensors": sensor_options(),
         }
     )
 
@@ -489,13 +489,7 @@ def _set_sensor(sensors: SensorService | None, cmd: SetSensor) -> None:
     if sensors is None:
         raise EngineError("invalid", "Listening for sensors is not available")
     try:
-        sensors.set_own(
-            cmd.key,
-            name=cmd.name,
-            mine=cmd.mine,
-            warn_battery=cmd.warn_battery,
-            min_pressure_bar=cmd.min_pressure_bar,
-        )
+        sensors.set_own(cmd.key, cmd.changes)
     except SensorError as exc:
         raise EngineError("invalid", str(exc)) from exc
 

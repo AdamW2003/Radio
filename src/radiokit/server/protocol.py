@@ -135,7 +135,7 @@ strangers' transmitters: short, printable, and never to be shown as HTML::
     band          what is received, or was last: id ("433", "868", "315", "915" or "custom"), freq
                   in Hz, name, where
     installed     whether rtl_433 is there; version   of it, once it has been used, or null
-    problem       why nothing is decoded at the moment, or null
+    problem       why nothing is decoded at the moment, or null; gave_up   it has to be started anew
     listened_s    seconds listened since the stream began
     lost_s        seconds of signal that were lost or skipped
     malformed     lines of rtl_433 that weren't understood
@@ -308,7 +308,8 @@ those of the map from ``GET /api/meteor/{pass}/{file}/coast``
 (:class:`radiokit.server.swath.Comparison`, or null if that can't be told).
 
 ``hello`` has the bands and limits on offer in ``scan``, see
-:func:`radiokit.server.scanplan.scan_options`, and those for sensors in ``sensor_bands``.
+:func:`radiokit.server.scanplan.scan_options`, and the bands for sensors in ``sensors``,
+with ``psi_per_bar`` for showing the pressure of tyres in both units.
 
 **Binary frames** from the server start with a type byte. Everything is little-endian.
 
@@ -655,7 +656,7 @@ class Track(_Request):
 class SetSensor(_Request):
     """Name a sensor, or mark it as the user's own. With neither, it is forgotten.
 
-    ``key`` is from the ``sensors`` message.
+    ``key`` is from the ``sensors`` message. What isn't given stays as it is.
     """
 
     cmd: Literal["sensor"]
@@ -664,6 +665,11 @@ class SetSensor(_Request):
     mine: bool = False
     warn_battery: bool = True
     min_pressure_bar: float | None = Field(default=None, ge=0.5, le=15)
+
+    @property
+    def changes(self) -> dict[str, Any]:
+        """The settings that were given."""
+        return self.model_dump(exclude_unset=True, exclude={"id", "cmd", "key"})
 
 
 class ScanRange(_Message):

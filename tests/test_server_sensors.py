@@ -119,8 +119,7 @@ class Setup:
         return sensor
 
     def own(self, **settings: Any) -> None:
-        defaults = {"name": "", "mine": True, "warn_battery": True, "min_pressure_bar": None}
-        self.service.set_own(self.one["key"], **(defaults | settings))
+        self.service.set_own(self.one["key"], {"mine": True} | settings)
 
 
 @pytest.fixture
@@ -251,7 +250,7 @@ def test_nothing_of_others_is_stored_or_logged(
     setup.hear(TYRE)
     setup.hear(THERMOMETER)
     key = setup.list["Nexus-TH 90"]["key"]
-    setup.service.set_own(key, name="Garden", mine=True, warn_battery=True, min_pressure_bar=None)
+    setup.service.set_own(key, {"name": "Garden", "mine": True})
     setup.service.close()
     written = "".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
     assert "Garden" in written
@@ -282,9 +281,24 @@ def test_naming_and_marking(setup: Setup, out: SensorRecorder) -> None:
         0,
     )
     # With neither a name nor a mark it is forgotten.
-    again.set_own(s["key"], name="", mine=False, warn_battery=True, min_pressure_bar=2.0)
+    again.set_own(s["key"], {"name": "", "mine": False})
     assert again.state()["sensors"] == []
     assert json.loads(setup.file.read_text())["sensors"] == []
+
+
+def test_settings_that_follow_quickly_dont_undo_each_other(setup: Setup) -> None:
+    setup.hear(TYRE)
+    key = setup.one["key"]
+    # As browsers send them, before they know that the one before has been carried out.
+    for change in ({"name": "Front left"}, {"mine": True}, {"min_pressure_bar": 2.5}):
+        cmd = parse_command(json.dumps({"id": 1, "cmd": "sensor", "key": key, **change}))
+        assert isinstance(cmd, SetSensor)
+        assert cmd.changes == change
+        setup.service.set_own(key, cmd.changes)
+    s = setup.one
+    assert (s["name"], s["mine"], s["min_pressure_bar"]) == ("Front left", True, 2.5)
+    setup.service.set_own(key, {"min_pressure_bar": None})
+    assert (setup.one["name"], setup.one["min_pressure_bar"]) == ("Front left", None)
 
 
 def test_ones_own_stay_in_the_list(setup: Setup) -> None:
@@ -322,9 +336,8 @@ def test_warnings(
 
 
 def test_what_cant_be_set(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
-    nothing = {"name": "x", "mine": True, "warn_battery": True, "min_pressure_bar": None}
     with pytest.raises(SensorError, match="no longer"):
-        setup.service.set_own("0" * 12, **nothing)  # type: ignore[arg-type]
+        setup.service.set_own("0" * 12, {"name": "x"})
     setup.hear(TYRE)
     with pytest.raises(SensorError, match="sense"):
         setup.own(min_pressure_bar=99.0)
@@ -660,7 +673,7 @@ def test_commands() -> None:
 def test_over_the_web(program: str, port: int) -> None:
     with ws(port) as conn:
         hello = json.loads(conn.recv(timeout=5))
-        assert [b["id"] for b in hello["sensor_bands"]] == ["433", "868", "315", "915"]
+        assert [b["id"] for b in hello["sensors"]["bands"]] == ["433", "868", "315", "915"]
         reply = request(conn, cmd="track", on=True, what="sensors", band="433")
         assert reply["ok"], reply
         while not (state := until(conn, "sensors"))["sensors"]:

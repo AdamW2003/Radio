@@ -22,7 +22,7 @@ import os
 import statistics
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Protocol
@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from radiokit.dsp.types import ComplexArray
 from radiokit.sensors import BANDS, Band, SensorReceiver, rtl433
 from radiokit.sensors.bands import RATE, covers
-from radiokit.sensors.message import Message, Reading, SensorType, classify
+from radiokit.sensors.message import PSI_PER_BAR, Message, Reading, SensorType, classify
 from radiokit.server.config import Location
 from radiokit.server.tracking import Tracker, Tracking
 from radiokit.server.workers import IqBlock
@@ -43,7 +43,7 @@ __all__ = [
     "SensorError",
     "SensorListener",
     "SensorService",
-    "band_options",
+    "sensor_options",
 ]
 
 log = logging.getLogger(__name__)
@@ -80,9 +80,12 @@ class SensorError(Exception):
     """Something about a sensor could not be changed; the message is for the user."""
 
 
-def band_options() -> list[dict[str, Any]]:
-    """The bands to choose from."""
-    return [_describe_band(band) for band in BANDS.values()]
+def sensor_options() -> dict[str, Any]:
+    """The bands to choose from, and what else browsers need to know once."""
+    return {
+        "bands": [_describe_band(band) for band in BANDS.values()],
+        "psi_per_bar": PSI_PER_BAR,
+    }
 
 
 def _describe_band(band: Band) -> dict[str, Any]:
@@ -412,6 +415,7 @@ class SensorService(Tracker[_Sensor, Message]):
             "installed": self.installed,
             "version": self._version,
             "problem": self._problem,
+            "gave_up": self._problem is not None and self.gave_up,
             "listened_s": int(self._listened_s),
             "lost_s": round(self._lost_s, 1),
             "malformed": self._malformed,
@@ -486,19 +490,19 @@ class SensorService(Tracker[_Sensor, Message]):
     def set_own(
         self,
         key: str,
-        *,
-        name: str,
-        mine: bool,
-        warn_battery: bool,
-        min_pressure_bar: float | None,
+        changes: Mapping[str, Any],
     ) -> None:
         """Name a sensor, or mark it as one's own. With neither, it is forgotten.
+
+        ``changes``: only what changes, of the settings of :class:`OwnSensor`. (Browsers may not
+        know yet what was set a moment ago.)
 
         Raises:
             SensorError: There is no such sensor, or it can't be stored.
         """
         with self._lock:
-            known = self._own.by_key.get(key) or self._items.get(key)
+            before = self._own.by_key.get(key)
+            known = before or self._items.get(key)
             if known is None:
                 raise SensorError("This sensor is no longer in the list.")
             try:
@@ -507,10 +511,7 @@ class SensorService(Tracker[_Sensor, Message]):
                     id=known.id,
                     channel=known.channel,
                     type=known.type,
-                    name=name,
-                    mine=mine,
-                    warn_battery=warn_battery,
-                    min_pressure_bar=min_pressure_bar,
+                    **(_settings(before) | dict(changes)),
                 )
             except ValidationError as exc:
                 raise SensorError("These settings make no sense.") from exc
