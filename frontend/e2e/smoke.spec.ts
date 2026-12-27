@@ -532,6 +532,12 @@ test("no tab is wider than a narrow window, whatever the font", async ({ page })
   for (const name of ["Receiver", "Aircraft", "Balloons", "Ships", "Satellites", "Scanner", "Meteors", "Sensors"]) {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("tab", { name, exact: true }).click();
+    if (name === "Receiver") {
+      // With what the station says, in the details, too
+      await expect(page.getByTestId("station-name")).toHaveText("SIM ONE", { timeout: process.env.CI ? 60_000 : 15_000 });
+      await page.getByRole("button", { name: "Details" }).click();
+      await expect(page.getByTestId("station-details")).toBeVisible();
+    }
     for (const width of [800, 420]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(tooWide, `${name}, ${width} px`).toBeLessThanOrEqual(0);
