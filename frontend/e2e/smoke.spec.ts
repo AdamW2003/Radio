@@ -527,7 +527,8 @@ test("no tab is wider than a narrow window, whatever the font", async ({ page })
   // Fonts differ between computers. This makes any of them as wide as the widest usual ones.
   await page.addStyleTag({ content: "* { letter-spacing: 0.6px !important; }" });
   const tooWide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  const start = { Aircraft: "Start tracking", Ships: "Start tracking ships", Scanner: "Start scanning" };
+  // (The scanner resumes if another test has already scanned this band.)
+  const start = { Aircraft: /^Start tracking$/, Ships: /^Start tracking ships$/, Scanner: /^(Start|Resume) scanning$/ };
   for (const name of ["Receiver", "Aircraft", "Balloons", "Ships", "Satellites", "Scanner", "Meteors"]) {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("tab", { name, exact: true }).click();
@@ -536,7 +537,7 @@ test("no tab is wider than a narrow window, whatever the font", async ({ page })
       await expect.poll(tooWide, `${name}, ${width} px`).toBeLessThanOrEqual(0);
     }
     if (!(name in start)) continue;
-    await page.getByRole("button", { name: start[name as keyof typeof start], exact: true }).click();
+    await page.getByRole("button", { name: start[name as keyof typeof start] }).click();
     const stop = page.getByRole("button", { name: name === "Scanner" ? "Stop scanning" : "Stop tracking" });
     await expect(stop).toBeVisible();
     await expect.poll(tooWide, `${name} running`).toBeLessThanOrEqual(0);
