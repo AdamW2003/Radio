@@ -156,6 +156,18 @@
     white-space: nowrap;
   }
 
+  /* The note and the buttons are too long for one line of a narrow window. */
+  @media (max-width: 900px) {
+    .action {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .action .muted {
+      white-space: normal;
+    }
+  }
+
   /* With a field in it, this is too long for one line of a narrow window. */
   .action.balloons {
     flex-wrap: wrap;

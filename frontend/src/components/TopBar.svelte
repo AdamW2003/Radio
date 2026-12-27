@@ -237,13 +237,15 @@
 
   .tabs {
     display: flex;
+    /* As many rows as the tabs need in a window narrower than all of them. */
+    flex-wrap: wrap;
     align-self: stretch;
     margin: -8px 0;
   }
 
   .tabs button {
     height: auto;
-    padding: 0 9px;
+    padding: 4px 9px;
     background: none;
     border: none;
     border-bottom: 2px solid transparent;
@@ -343,6 +345,8 @@
   }
 
   .end {
+    flex-wrap: wrap;
+    justify-content: flex-end;
     margin-left: auto;
   }
 
@@ -384,7 +388,7 @@
     }
 
     .tabs button {
-      padding: 0 5px;
+      padding: 4px 5px;
     }
 
     .volume {

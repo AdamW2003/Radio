@@ -522,6 +522,15 @@
     color: var(--muted);
   }
 
+  @media (max-width: 600px) {
+    footer {
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      height: auto;
+      padding: 4px 12px;
+    }
+  }
+
   footer button {
     height: 22px;
     color: var(--text);

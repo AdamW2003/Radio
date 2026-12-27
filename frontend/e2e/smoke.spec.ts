@@ -522,3 +522,25 @@ test("every page says how long the legs of the dipole should be", async ({ page 
   await page.getByRole("button", { name: "Change location" }).click();
   await page.getByRole("button", { name: "Forget it" }).click();
 });
+
+test("no tab is wider than a narrow window, whatever the font", async ({ page }) => {
+  // Fonts differ between computers. This makes any of them as wide as the widest usual ones.
+  await page.addStyleTag({ content: "* { letter-spacing: 0.6px !important; }" });
+  const tooWide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  const start = { Aircraft: "Start tracking", Ships: "Start tracking ships", Scanner: "Start scanning" };
+  for (const name of ["Receiver", "Aircraft", "Balloons", "Ships", "Satellites", "Scanner", "Meteors"]) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole("tab", { name, exact: true }).click();
+    for (const width of [800, 420]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(tooWide, `${name}, ${width} px`).toBeLessThanOrEqual(0);
+    }
+    if (!(name in start)) continue;
+    await page.getByRole("button", { name: start[name as keyof typeof start], exact: true }).click();
+    const stop = page.getByRole("button", { name: name === "Scanner" ? "Stop scanning" : "Stop tracking" });
+    await expect(stop).toBeVisible();
+    await expect.poll(tooWide, `${name} running`).toBeLessThanOrEqual(0);
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+  }
+});
