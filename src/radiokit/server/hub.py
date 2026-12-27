@@ -231,6 +231,9 @@ class Hub:
     def on_packets(self, state: dict[str, Any]) -> None:
         self._announce("packets", state)
 
+    def on_rds(self, state: dict[str, Any]) -> None:
+        self._announce("rds", state)
+
     def on_scan(self, state: dict[str, Any]) -> None:
         self._announce("scan", state)
 

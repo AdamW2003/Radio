@@ -5,8 +5,8 @@ gets ``{"type": "reply", "id": …, "ok": …}`` back. The server also pushes ``
 ``state``, ``sstv``, ``meteor`` and ``passes`` (on every change), ``packets`` (likewise, at most
 twice a second), ``satellites`` (on every change,
 and every ten minutes), ``stats`` (twice a second), ``meter`` (ten times a second), ``aircraft``,
-``ships``, ``balloons``, ``sensors`` and ``echoes`` (at most once a second, when they have changed)
-and ``scan`` (at most twice a second, likewise).
+``ships``, ``balloons``, ``sensors``, ``echoes`` and ``rds`` (at most once a second, when they have
+changed) and ``scan`` (at most twice a second, likewise).
 
 While the radio is scanning, ``state`` has ``"scanning": true``. Its ``source`` and ``receiver`` are
 then those that the radio goes back to, ``tuner`` shows the dongle as it is, and there are no
@@ -301,6 +301,26 @@ contain any printable character::
       symbol, course, speed_kn, altitude_m, text
       distance_km, bearing_deg   from the stored location
     job           the latest recording, or null: recording, running, progress, found, problem, freq
+
+The ``rds`` message is what the FM station that is listened to says about itself. All of it is what
+somebody sent, but texts only contain characters of the RDS set, so no control characters. After a
+change of frequency an empty one is sent at once::
+
+    status        "receiving"; "searching": for less than 5 seconds; "none": nothing so far, as is
+                  normal for a weak station and one without RDS; "edge": less than 100 kHz of the
+                  band on one side of the station; "off": not listening in WBFM
+    freq          the station that all of this is about, or null
+    quality       blocks received without errors in the last 5 seconds, in percent and steps of 5,
+                  or null
+    pi            code of the programme, four hex digits
+    name          up to 8 characters, confirmed; null until then
+    name_changes  the station sends changing texts in place of its name
+    text          radio text, up to 64 characters
+    programme_type, programme_type_name, names_from
+                  0 to 31, what that means, or null, and in which list: "RDS" (Europe) or "RBDS"
+                  (North America), which is used with 75 µs of de-emphasis
+    traffic_programme, traffic_announcement, music   true, false or null; music false is speech
+    clock         local time as the station sends it, ISO 8601 with its time zone. Often wrong
 
 Where a weather image is on the ground comes from ``GET /api/meteor/{pass}/{file}/map``, a grid of
 calculated places (:meth:`radiokit.server.swath.Swath.mesh`), and how far its coastlines are from
