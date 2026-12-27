@@ -350,7 +350,7 @@ uses: only the RS41 can be read.
 ## 14. Sensors
 
 Needs rtl_433 (`sudo apt install rtl-433`). Set each leg to 16 cm for 433.92 MHz, antenna upright. **An own sensor is best**, such as an outdoor thermometer: hearing
-nothing without one proves nothing. Don't put the IDs of other people's sensors into this file. The first attempt, six minutes in December 2026, brought none.
+nothing without one proves nothing. Don't put the IDs of other people's sensors into this file. The first attempt, ten minutes in December 2026, brought none.
 
 - [ ] **Command line:** `uv run radio sensors -t 10m` shows at least one sensor.
 - [ ] **rtl_433 alone:** stop radiokit and run `rtl_433 -f 433.92M` for ten minutes at the same place. It finds no more sensors than radiokit. If it does, record IQ with

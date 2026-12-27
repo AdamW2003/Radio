@@ -155,7 +155,7 @@ strangers' transmitters: short, printable, and never to be shown as HTML::
       signal_db (dBFS), snr_db
       transmissions         repetitions within two seconds count as one
       interval_s            usually between two of them, or null: too few to tell
-      seen_s                null: not heard since radiokit was started
+      seen_s                null: not heard since listening was started
       stale                 not heard for three of its intervals, at most 5 min. After 10 min it
                             leaves the list, unless it is the user's own
 

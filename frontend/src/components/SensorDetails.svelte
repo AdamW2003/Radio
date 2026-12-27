@@ -66,7 +66,7 @@
   {/if}
 
   {#if sensor.seen_s === null}
-    <p>Not heard since radiokit was started.</p>
+    <p>Not heard since listening was started.</p>
   {:else}
     <dl>
       {#each readings as r (r.name)}

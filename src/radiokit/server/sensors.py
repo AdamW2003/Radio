@@ -346,6 +346,8 @@ class SensorService(Tracker[_Sensor, Message]):
     def _reset(self) -> None:
         self._close_receiver()
         with self._lock:
+            # Perhaps another band: the list has what was heard in the time that is shown with it.
+            self._clear()
             self._listened_s = self._lost_s = 0.0
             self._malformed = 0
             self._problem = self._receiving = None
@@ -530,7 +532,7 @@ def _settings(own: OwnSensor | None) -> dict[str, Any]:
 
 
 def _not_heard(own: OwnSensor) -> dict[str, Any]:
-    """An entry of the list for a sensor that hasn't been heard since radiokit was started."""
+    """An entry of the list for a sensor that hasn't been heard since listening was started."""
     unknown = ("battery", "battery_low", "checked", "freq", "signal_db", "snr_db", "interval_s")
     return {
         "key": own.key,

@@ -551,6 +551,33 @@ def test_what_the_dongle_is_told(out: SensorRecorder, tmp_path: Path, program: s
         radio.engine.close()
 
 
+def test_the_list_is_of_the_band_that_is_received(
+    out: SensorRecorder, tmp_path: Path, program: str
+) -> None:
+    # With a dongle: what it has heard stays when it goes from ships to something else and back.
+    def dongle(c: SourceConfig) -> SampleSource:
+        return RtlSdrSource(
+            c.center_freq,
+            c.sample_rate,
+            c.gain,
+            sdr_factory=lambda: FakeRtlSdr(callback_interval_s=0.005),
+            read_timeout_s=1,
+        )
+
+    radio = Radio(out, tmp_path, dongle, FM.model_copy(update={"kind": "rtlsdr"}))
+    try:
+        radio.listen("433")
+        wait_for(lambda: heard(out) == {"Ford", "Nexus-TH"}, 9)
+        fake_rtl433.install(tmp_path / "bin", traffic=[])
+        radio.listen("868")
+        wait_for(lambda: out.sensors[-1]["band"]["id"] == "868")
+        wait_for(lambda: heard(out) == set())
+        time.sleep(1.2)
+        assert heard(out) == set()
+    finally:
+        radio.engine.close()
+
+
 def test_going_from_ships_to_sensors_and_back(radio: Radio) -> None:
     radio.engine.start(FM).result(5)
     radio.engine.start_tracking("ships").result(5)

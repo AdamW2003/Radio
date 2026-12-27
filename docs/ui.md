@@ -401,6 +401,8 @@ The **Sensors** tab lists wireless sensors that rtl_433 decodes. Opening the tab
 - **Heard** counts transmissions: repetitions within two seconds are one. **Sends** is the usual interval, known from the fourth transmission on.
 - **Checked** says whether the sensor sends a checksum. Without one, a value can be wrong now and then, and so can a sensor that appears only once.
 - **Fading:** after three of its usual intervals of silence, at most 5 minutes. After 10 minutes it leaves the list, unless you have named or marked it.
+- **Starting again**, also on another band, begins a new list. Yours stay in it, as *not heard* until they send.
+- **The Receiver tab** can do it, too: while it is tuned so that one of the four bands is received, sensors appear here.
 - **Charts** show up to eight readings per sensor since listening was started. With more than 120 values, every other one is left out.
 - **Warnings** for a low battery or a tyre below your limit are only for sensors marked as yours. An alert that the sensor sends itself, such as a fast leak,
   is shown for all.

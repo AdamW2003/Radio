@@ -61,7 +61,7 @@
     {s.id ?? UNKNOWN}{#if s.channel !== null}{" "}<small>ch {s.channel}</small>{/if}
   </td>
   {#if s.seen_s === null}
-    <td class="left none" colspan="5">Not heard since radiokit was started</td>
+    <td class="left none" colspan="5">Not heard since listening was started</td>
   {:else}
     <td class="left">{readings.text}{#if readings.more}{" "}<small>and {readings.more} more</small>{/if}</td>
     <td class={["words", { low: s.battery_low }]}>{formatBattery(s)}</td>

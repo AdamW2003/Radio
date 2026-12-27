@@ -397,7 +397,7 @@ export interface Sensor extends SensorSettings {
   transmissions: number;
   /** Usually between two transmissions. null: too few to tell. */
   interval_s: number | null;
-  /** null: not heard since radiokit was started. */
+  /** null: not heard since listening was started. */
   seen_s: number | null;
   stale: boolean;
 }
