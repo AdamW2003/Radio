@@ -61,19 +61,22 @@ class Tracker(ABC, Generic[Item, Found]):
         self.location = location
         self._publish = publish
         self._clock = clock
-        self._lock = threading.Lock()  # guards everything up to the next comment
+        self._lock = threading.RLock()  # guards everything up to the next comment
         self._status: Tracking = "stopped"
         self._started_here = False
         self._items: dict[str, Item] = {}
         self._messages = 0
         self._source: SourceKind | None = None  # of what is in the list
         self._next_source: SourceKind | None = None  # of the stream that has begun
+        self._announced = 0  # streams, by the engine
+        self._listed = 0  # the one of them that the list is of
         self._as_of = clock()  # when the picture was last live
         self._updated: float | None = None  # the same as time of day
 
         # Only touched by the worker's thread.
         self._worker = BlockWorker(self.kind, self._decode, _QUEUE)
         self._begun = False
+        self._stream = 0
         self._expected: int | None = None
         self._epoch = 0
 
@@ -140,9 +143,13 @@ class Tracker(ABC, Generic[Item, Found]):
 
     def begin(self, source: SourceKind, receives: bool) -> None:
         """A new, unrelated stream follows. ``receives``: it starts at the right frequency."""
+        with self._lock:
+            self._announced += 1
+            stream = self._announced
 
         def change() -> None:
             self._begun = True
+            self._stream = stream
             with self._lock:
                 self._next_source = source
             if receives:
@@ -206,6 +213,7 @@ class Tracker(ABC, Generic[Item, Found]):
                 self._clear()
             self._messages = 0
             self._source = self._next_source
+            self._listed = self._stream
         self._dirty.set()
 
     # -- output (publisher thread) ---------------------------------------------------------------
@@ -220,14 +228,18 @@ class Tracker(ABC, Generic[Item, Found]):
     def _run_publisher(self) -> None:
         """Send the picture when it has changed, at most once a second.
 
-        A change of status is sent at once, unless the last message is less than a second old.
+        A change of status is sent at once, unless the last message is less than a second old. Only
+        that a new stream is received waits for the worker to begin its list: until then, what was
+        received before would look like part of it.
         """
         published: dict[str, Any] | None = None
         allowed = time.monotonic()
         while not self._closed.wait(max(0, allowed - time.monotonic())):
             self._dirty.clear()
-            state = self.state()
-            if state != published:
+            with self._lock:
+                outdated = self._live and self._listed != self._announced
+                state = published if outdated else self.state()
+            if state is not None and state != published:
                 published = state
                 self._publish(state)
                 allowed = time.monotonic() + _PUBLISH_INTERVAL_S
