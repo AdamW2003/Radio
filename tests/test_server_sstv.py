@@ -355,6 +355,20 @@ def test_unusable_recordings_are_refused(service: SstvService, tmp_path: Path, n
         service.decode_file(name)
 
 
+def test_a_recording_that_vanishes_is_refused(
+    service: SstvService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleted after it was found, by another browser or program."""
+    shutil.copy(SAMPLE, tmp_path / "a.wav")
+
+    def gone(recording_id: str) -> None:
+        raise FileNotFoundError("this recording no longer exists")
+
+    monkeypatch.setattr(service._library, "started", gone)
+    with pytest.raises(SstvError, match="can't be decoded: this recording no longer exists"):
+        service.decode_file("a.wav")
+
+
 # -- over the web --------------------------------------------------------------------------------
 def test_gallery_over_http(port: int, tmp_path: Path) -> None:
     assert get(port, "/api/sstv/live")[0] == 404

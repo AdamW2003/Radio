@@ -200,16 +200,15 @@ class PacketService:
             ),
             PacketDecoder.for_audio,
         )
-        started = self._library.started(recording_id)
         cleared = False
 
         def take(found: list[Detection]) -> None:
             nonlocal cleared
             if not cleared:  # (not earlier: the job may be refused)
                 cleared = True
-                self._clear(recording_id, job.freq, started)
+                self._clear(recording_id, job.freq, job.started)
             if found:
-                self._add(found, started)
+                self._add(found, job.started)
                 self._jobs.add_found(len(found))
 
         self._jobs.start(recording_id, job, take)

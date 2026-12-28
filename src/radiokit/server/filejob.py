@@ -6,6 +6,7 @@ reception.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import math
 import threading
@@ -41,6 +42,7 @@ class FileJob:
         steps: Each step decodes a piece and returns what was found in it.
         count: How many steps there are.
         freq: What is decoded, or ``None`` if that isn't known, because the file has audio.
+        started: When it was recorded, as well as can be told.
         close: Closes the file.
     """
 
@@ -49,6 +51,7 @@ class FileJob:
     steps: Iterator[list[Detection]]
     count: float
     freq: float | None
+    started: dt.datetime
     close: Callable[[], None]
 
     @classmethod
@@ -74,8 +77,9 @@ class FileJob:
         """
         try:
             files = library.files(recording_id)
+            started = library.started(recording_id)
             if "audio" in files:
-                return cls._open_wav(files["audio"], for_audio)
+                return cls._open_wav(files["audio"], started, for_audio)
             info = library.info(files["meta"].name)
             freq = choose_freq(info)
             decoder = for_iq(info, freq)
@@ -89,11 +93,14 @@ class FileJob:
             map(decoder.process, source.stream(size)),
             math.ceil(info.num_samples / size),
             freq,
+            started,
             source.close,
         )
 
     @classmethod
-    def _open_wav(cls, path: Path, for_audio: Callable[[float], Decoder]) -> FileJob:
+    def _open_wav(
+        cls, path: Path, started: dt.datetime, for_audio: Callable[[float], Decoder]
+    ) -> FileJob:
         reader = WavReader(path)
         try:
             decoder = for_audio(reader.sample_rate)
@@ -102,7 +109,7 @@ class FileJob:
             raise
         size = max(1, round(reader.sample_rate * _STEP_S * 4))
         steps = map(decoder.process_audio, reader.blocks(size=size))
-        return cls(path.name, decoder, steps, reader.frames / size, None, reader.close)
+        return cls(path.name, decoder, steps, reader.frames / size, None, started, reader.close)
 
 
 class FileJobs:
