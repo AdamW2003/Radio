@@ -308,9 +308,11 @@ class MeteorService:
 
     def close(self) -> None:
         """Stop SatDump if it is running."""
-        self._cancel.set()
-        if self._thread is not None:
-            self._thread.join(15)
+        with self._lock:  # a job that is about to start does so first
+            self._cancel.set()
+            thread = self._thread
+        if thread is not None:
+            thread.join(15)
 
     def look(self) -> bool:
         """See whether SatDump is installed (now). It isn't started for that."""
@@ -395,6 +397,7 @@ class MeteorService:
         with self._lock:
             if self._job is not None and self._job["running"]:
                 raise MeteorError("Another recording is being decoded.")
+            self._cancel.clear()  # (not later: from here on, others can cancel this job)
             self._found = True
             self._job = {
                 "recording": recording_id,
@@ -407,14 +410,13 @@ class MeteorService:
                 "problem": None,
                 "snr_db": float(snr) if isinstance(snr, int | float) else None,
             }
-        self._cancel.clear()
-        self._thread = threading.Thread(
-            target=self._work,
-            args=(path, recording_id, info, received, freq, source, started),
-            name="radiokit-meteor",
-            daemon=True,
-        )
-        self._thread.start()
+            self._thread = threading.Thread(
+                target=self._work,
+                args=(path, recording_id, info, received, freq, source, started),
+                name="radiokit-meteor",
+                daemon=True,
+            )
+            self._thread.start()
         self._publish()
 
     def cancel(self) -> None:

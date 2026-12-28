@@ -252,6 +252,48 @@ def test_it_can_be_stopped(setup: Setup) -> None:
     assert setup.leftovers() == []
 
 
+def test_it_can_be_stopped_from_its_first_moment(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once others see that it runs, nothing may undo that they stop it."""
+    setup.install()
+    clear = setup.service._cancel.clear
+    running: list[bool] = []
+
+    def watched() -> None:
+        running.append(setup.service._job is not None)  # (its lock may be held)
+        clear()
+
+    monkeypatch.setattr(setup.service._cancel, "clear", watched)
+    setup.decode()
+    assert running == [False]
+
+
+def test_closing_waits_for_a_job_that_is_just_starting(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup.install()
+    start = threading.Thread.start
+    closers: list[threading.Thread] = []
+    closed: list[bool] = []
+
+    def close() -> None:
+        setup.service.close()
+        closed.append(setup.service.busy_with(RECORDING))
+
+    def closed_meanwhile(thread: threading.Thread) -> None:
+        if thread.name == "radiokit-meteor":
+            closers.append(threading.Thread(target=close))
+            start(closers[0])
+            time.sleep(0.1)
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", closed_meanwhile)
+    setup.service.decode(RECORDING)
+    closers[0].join(20)
+    assert closed == [False]
+
+
 def test_it_does_not_run_forever(tmp_path: Path) -> None:
     program = fake_satdump.install(tmp_path / "bin", result="hang")
     (tmp_path / "in").write_bytes(b"")

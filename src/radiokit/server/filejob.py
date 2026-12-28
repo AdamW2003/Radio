@@ -149,6 +149,7 @@ class FileJobs:
             if self._state is not None and self._state["running"]:
                 job.close()
                 raise JobError("Another recording is being decoded.")
+            self._cancel.clear()  # (not later: from here on, others can cancel this job)
             self._state = {
                 "recording": recording_id,
                 "running": True,
@@ -157,11 +158,10 @@ class FileJobs:
                 "problem": None,
                 "freq": job.freq,
             }
-        self._cancel.clear()
-        self._thread = threading.Thread(
-            target=self._run, args=(job, take), name=f"radiokit-{self._name}-file", daemon=True
-        )
-        self._thread.start()
+            self._thread = threading.Thread(
+                target=self._run, args=(job, take), name=f"radiokit-{self._name}-file", daemon=True
+            )
+            self._thread.start()
         self._changed()
 
     def cancel(self) -> None:
@@ -170,9 +170,11 @@ class FileJobs:
 
     def close(self) -> None:
         """Stop the job and wait for its thread."""
-        self._cancel.set()
-        if self._thread is not None:
-            self._thread.join(10)
+        with self._lock:  # a job that is about to start does so first
+            self._cancel.set()
+            thread = self._thread
+        if thread is not None:
+            thread.join(10)
 
     def add_found(self, count: int = 1) -> None:
         """Something was found."""
