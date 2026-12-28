@@ -303,6 +303,7 @@ class Engine:
         )
         self._closing = False
         self._ended = False  # no command is carried out any more
+        self._completed: deque[Recording] = deque()  # recordings whose files are complete
         self._thread = threading.Thread(target=self._run, name="radiokit-engine", daemon=True)
 
         # Everything below is only touched by the engine thread.
@@ -360,8 +361,7 @@ class Engine:
         """Close the source, complete any recording and end all threads. Safe to call twice."""
         self._closing = True
         if self._thread.is_alive():
-            with contextlib.suppress(queue.Full):  # full: it sees _closing while draining
-                self._commands.put_nowait((lambda: None, Future()))  # wake it if idle
+            self._wake()
             self._thread.join(timeout)
             if self._thread.is_alive():
                 log.warning("engine did not stop within %g s", timeout)
@@ -381,6 +381,11 @@ class Engine:
             self.echoes.close()
         if self.rds is not None:
             self.rds.close()
+
+    def _wake(self) -> None:
+        """Have an idle engine look at what has changed. With a full queue it isn't idle."""
+        with contextlib.suppress(queue.Full):
+            self._commands.put_nowait((lambda: None, Future()))
 
     # -- commands (any thread) -----------------------------------------------------------------
     def _submit(self, fn: Callable[[], None]) -> Future[None]:
@@ -567,6 +572,8 @@ class Engine:
     def _run_commands(self) -> None:
         """Run queued commands; when idle, wait for one."""
         while not self._closing:
+            while self._completed:
+                self._recording_done(self._completed.popleft())
             try:
                 fn, done = self._commands.get(block=self._stream is None)
             except queue.Empty:
@@ -957,12 +964,17 @@ class Engine:
             self._block_size / source.sample_rate,
             iq=iq,
             audio=audio,
-            on_done=lambda rec: self._submit(lambda: self._recording_done(rec)),
+            on_done=self._report_done,
             label=target.label if target else None,
             details=target.details if target else None,
         )
         self._recording.start()
         self._publish_state()
+
+    def _report_done(self, recording: Recording) -> None:  # any thread
+        """The files of a recording are complete. This must arrive even if the queue is full."""
+        self._completed.append(recording)
+        self._wake()
 
     def _stop_recording(self) -> None:
         self._end_recording()

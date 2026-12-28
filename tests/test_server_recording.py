@@ -227,6 +227,36 @@ def test_a_stalled_disk_loses_only_old_samples(
     assert [n["radiokit:dropped_samples"] for n in notes] == [status["lost_samples"]]
 
 
+@pytest.mark.parametrize("given_up", [False, True])
+def test_the_end_of_a_recording_is_noticed_however_busy_the_engine_is(
+    make: Callable[..., Engine], out: Recorder, monkeypatch: pytest.MonkeyPatch, *, given_up: bool
+) -> None:
+    """Also if nobody waits any more for the commands before it."""
+    engine = make()
+    engine.start(SIM).result(5)
+    engine.start_recording(iq=True, audio=False).result(5)
+    recording = engine._recording
+    assert recording is not None
+    busy, go_on = threading.Event(), threading.Event()
+    pump = engine._pump
+
+    def wait(stream: Any) -> None:  # the radio takes its time
+        busy.set()
+        assert go_on.wait(10)
+        pump(stream)
+
+    monkeypatch.setattr(engine, "_pump", wait)
+    assert busy.wait(5)
+    while not engine._commands.full():
+        command = engine._submit(lambda: None)
+        assert not given_up or command.cancel()
+    recording.finish("The disk is almost full.")  # as it does by itself
+    assert recording.join(5)
+    go_on.set()
+    wait_for(lambda: out.states[-1]["recording"] is None)
+    assert out.states[-1]["recording_problem"]["message"] == "The disk is almost full."
+
+
 def test_blocks_from_before_a_retune_are_left_out(library: RecordingLibrary) -> None:
     rec = Recording(library, SourceInfo(FS, 101e6, "cu8"), NBFM, 1000 / FS, iq=True, audio=False,
                     on_done=lambda _: None)  # fmt: skip
