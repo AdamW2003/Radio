@@ -716,9 +716,15 @@ def test_simulated_clips_are_kept_apart(clips: tuple[Bench, Path]) -> None:
 
 def test_choosing_clips_from_a_browser(port: int) -> None:
     with ws(port) as conn:
-        assert request(conn, cmd="clips", settings={"on": True, "limit_mb": 100})["ok"]
-        while not until(conn, "echoes")["clips"]["on"]:
-            pass
+        # (Not with request(): what is new can come before the reply, and that would skip it.)
+        settings = {"on": True, "limit_mb": 100}
+        conn.send(json.dumps({"id": 8, "cmd": "clips", "settings": settings}))
+        shown = replied = False
+        while not (shown and replied):
+            message = conn.recv(timeout=5)
+            state = json.loads(message) if isinstance(message, str) else {}
+            shown = shown or (state.get("type") == "echoes" and state["clips"]["on"])
+            replied = replied or (state.get("type") == "reply" and state["ok"])
         assert request(conn, cmd="clips", settings={"on": False, "limit_mb": 100})["ok"]
         assert not request(conn, cmd="clips", settings={"on": True, "limit_mb": 1})["ok"]
     assert get(port, "/api/echoes/12345/clip.wav")[0] == 404
