@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Generic, Literal, TypeVar
 from radiokit.adsb.cpr import bearing_deg, distance_km
 from radiokit.dsp.types import ComplexArray
 from radiokit.server.config import Location, SourceKind
+from radiokit.server.publisher import Publisher
 from radiokit.server.workers import BlockWorker, IqBlock
 
 __all__ = ["Tracked", "Tracker", "Tracking", "from_here"]
@@ -59,7 +60,6 @@ class Tracker(ABC, Generic[Item, Found]):
         clock: Callable[[], float],
     ) -> None:
         self.location = location
-        self._publish = publish
         self._clock = clock
         self._lock = threading.RLock()  # guards everything up to the next comment
         self._status: Tracking = "stopped"
@@ -80,10 +80,8 @@ class Tracker(ABC, Generic[Item, Found]):
         self._expected: int | None = None
         self._epoch = 0
 
-        self._dirty = threading.Event()
-        self._closed = threading.Event()
-        self._publisher = threading.Thread(
-            target=self._run_publisher, name=f"radiokit-{self.kind}-list", daemon=True
+        self._publisher = Publisher(
+            f"{self.kind}-list", self._news, publish, _PUBLISH_INTERVAL_S, polls=True
         )
 
     # -- what is different (the first four on the worker's thread) -------------------------------
@@ -136,10 +134,7 @@ class Tracker(ABC, Generic[Item, Found]):
     def close(self) -> None:
         """End the threads."""
         self._worker.stop()
-        self._closed.set()
-        self._dirty.set()
-        if self._publisher.is_alive():
-            self._publisher.join(5)
+        self._publisher.close()
 
     def begin(self, source: SourceKind, receives: bool) -> None:
         """A new, unrelated stream follows. ``receives``: it starts at the right frequency."""
@@ -177,7 +172,7 @@ class Tracker(ABC, Generic[Item, Found]):
             if self._live and self._items:
                 self._touch()
             self._status, self._started_here = status, started_here
-        self._dirty.set()
+        self._publisher.changed()
 
     # -- decoding (worker thread) ----------------------------------------------------------------
     def _decode(self, block: IqBlock) -> None:
@@ -214,7 +209,7 @@ class Tracker(ABC, Generic[Item, Found]):
             self._messages = 0
             self._source = self._next_source
             self._listed = self._stream
-        self._dirty.set()
+        self._publisher.changed()
 
     # -- output (publisher thread) ---------------------------------------------------------------
     @property
@@ -225,25 +220,14 @@ class Tracker(ABC, Generic[Item, Found]):
         """The picture is right as of now."""
         self._as_of, self._updated = self._clock(), time.time()
 
-    def _run_publisher(self) -> None:
-        """Send the picture when it has changed, at most once a second.
+    def _news(self) -> dict[str, Any] | None:
+        """The message for browsers, unless what was received before would look live in it.
 
-        A change of status is sent at once, unless the last message is less than a second old. Only
-        that a new stream is received waits for the worker to begin its list: until then, what was
-        received before would look like part of it.
+        That a new stream is received is only told once the worker has begun its list.
         """
-        published: dict[str, Any] | None = None
-        allowed = time.monotonic()
-        while not self._closed.wait(max(0, allowed - time.monotonic())):
-            self._dirty.clear()
-            with self._lock:
-                outdated = self._live and self._listed != self._announced
-                state = published if outdated else self.state()
-            if state is not None and state != published:
-                published = state
-                self._publish(state)
-                allowed = time.monotonic() + _PUBLISH_INTERVAL_S
-            self._dirty.wait(_PUBLISH_INTERVAL_S)
+        with self._lock:
+            outdated = self._live and self._listed != self._announced
+            return None if outdated else self.state()
 
     def state(self) -> dict[str, Any]:
         """The message for browsers."""

@@ -518,7 +518,7 @@ class SensorService(Tracker[_Sensor, Message]):
             except ValidationError as exc:
                 raise SensorError("These settings make no sense.") from exc
             self._own.put(own)
-        self._dirty.set()
+        self._publisher.changed()
 
 
 def _settings(own: OwnSensor | None) -> dict[str, Any]:

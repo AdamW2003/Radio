@@ -44,6 +44,7 @@ from radiokit.meteors.transmitters import Transmitter, load_transmitters, user_t
 from radiokit.server.config import Location, SourceKind
 from radiokit.server.echoclips import ClipSettings, EchoClips
 from radiokit.server.orbit import Observer, Orbit
+from radiokit.server.publisher import Publisher
 from radiokit.server.receiver import ReceiverSettings
 from radiokit.server.reflections import satellite_behind
 from radiokit.server.workers import BlockWorker, IqBlock
@@ -280,10 +281,8 @@ class EchoService:
         self._next_source: SourceKind = "rtlsdr"
         self._row_number = 0
 
-        self._dirty = threading.Event()
-        self._closed = threading.Event()
-        self._publisher = threading.Thread(
-            target=self._run_publisher, name="radiokit-echo-list", daemon=True
+        self._publisher = Publisher(
+            "echo-list", self.state, publish.on_echoes, _PUBLISH_INTERVAL_S, polls=True
         )
 
     # -- any thread; never blocks ----------------------------------------------------------------
@@ -296,10 +295,7 @@ class EchoService:
         """End the threads."""
         self._worker.call(self._end_run)
         self._worker.stop()
-        self._closed.set()
-        self._dirty.set()
-        if self._publisher.is_alive():
-            self._publisher.join(5)
+        self._publisher.close()
         self._histories.close()
 
     @property
@@ -312,7 +308,7 @@ class EchoService:
         with self._lock:
             self._target = target
             self._problem = None
-        self._dirty.set()
+        self._publisher.changed()
 
     def receives(self, center_freq: float, sample_rate: float) -> bool:
         """Whether the radio is where it has to be for the chosen transmitter."""
@@ -360,7 +356,7 @@ class EchoService:
                 self._ready, self._following = False, 0
         if status != "live":
             self._worker.call(self._end_run)
-        self._dirty.set()
+        self._publisher.changed()
 
     def set_clips(self, settings: ClipSettings) -> None:
         """Choose whether clips of probable meteors are saved, and how much.
@@ -369,13 +365,13 @@ class EchoService:
             OSError: The choice could not be stored.
         """
         self._clips.configure(settings)
-        self._dirty.set()
+        self._publisher.changed()
 
     def report(self, problem: str) -> None:
         """Listening has ended by itself, and why."""
         with self._lock:
             self._problem = problem
-        self._dirty.set()
+        self._publisher.changed()
 
     # -- worker thread ---------------------------------------------------------------------------
     def _listen(self, block: IqBlock) -> None:
@@ -462,7 +458,7 @@ class EchoService:
             return
         self._take(run, run.listener.flush())
         self._write(run, run.heard_at)
-        self._dirty.set()
+        self._publisher.changed()
 
     def _take(self, run: _Run, echoes: list[Echo]) -> None:
         if not echoes or self._judge is None:
@@ -483,7 +479,7 @@ class EchoService:
                 self._heard.append(Heard(number, entry, run.target.freq, echo, satellite))
                 self._recent.append((when, entry.probable))
                 self._usual_shift = judge.usual_shift_hz
-        self._dirty.set()
+        self._publisher.changed()
 
     def _write(self, run: _Run, until: float) -> None:
         """Note in the history that someone listened until then."""
@@ -567,18 +563,6 @@ class EchoService:
         run.counted_s = position
 
     # -- output ----------------------------------------------------------------------------------
-    def _run_publisher(self) -> None:
-        """Send the state when it has changed, at most once a second."""
-        published: dict[str, Any] | None = None
-        while not self._closed.is_set():
-            self._dirty.clear()
-            state = self.state()
-            if state != published:
-                published = state
-                self._publish.on_echoes(state)
-                self._closed.wait(_PUBLISH_INTERVAL_S)
-            self._dirty.wait(_PUBLISH_INTERVAL_S)
-
     def state(self) -> dict[str, Any]:
         """The message for browsers."""
         now = self._clock()

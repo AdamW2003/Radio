@@ -22,7 +22,6 @@ from fake_rtlsdr import FakeRtlSdr
 from radiokit.sensors import BANDS, custom_band, rtl433
 from radiokit.sensors.bands import RATE
 from radiokit.sensors.message import parse
-from radiokit.server import tracking
 from radiokit.server.config import SourceConfig, build_source
 from radiokit.server.engine import Engine, EngineError, PassTarget
 from radiokit.server.protocol import SetSensor, Track, parse_command
@@ -270,7 +269,7 @@ def test_what_was_heard_before_is_never_shown_as_live(
     setup: Setup, out: SensorRecorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A name given to it then would be lost, because the server has begun a new list."""
-    monkeypatch.setattr(tracking, "_PUBLISH_INTERVAL_S", 0.01)
+    monkeypatch.setattr(setup.service._publisher, "_interval_s", 0.01)
     setup.hear(TYRE)
     setup.service.set_status("stopped", False)
     wait_for(lambda: out.said("stopped", 1))
@@ -290,7 +289,7 @@ def test_what_was_heard_before_is_never_shown_as_live(
 def test_tuning_in_later_begins_a_new_list_first(
     setup: Setup, out: SensorRecorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(tracking, "_PUBLISH_INTERVAL_S", 0.01)
+    monkeypatch.setattr(setup.service._publisher, "_interval_s", 0.01)
     setup.hear(TYRE)
     setup.service.set_status("stopped", False)
     setup.service.begin("rtlsdr", False)  # elsewhere

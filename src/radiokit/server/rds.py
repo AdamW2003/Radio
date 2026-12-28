@@ -17,6 +17,7 @@ import threading
 from typing import Any, Literal, Protocol
 
 from radiokit.rds import CHANNEL_HZ, RdsReceiver, Station, describe, region_for
+from radiokit.server.publisher import Publisher
 from radiokit.server.receiver import ReceiverSettings, channel_fits
 from radiokit.server.workers import BlockWorker, IqBlock
 
@@ -50,7 +51,6 @@ class RdsService:
     """
 
     def __init__(self, listener: RdsListener) -> None:
-        self._listener = listener
         self._lock = threading.Lock()  # guards everything up to the next comment
         self._wanted: ReceiverSettings | None = None
         #: Counts up whenever everything is forgotten. What was begun before then doesn't count.
@@ -70,12 +70,7 @@ class RdsService:
         self._silent_s = 0.0  # without a good block
         self._outside_s = 0.0  # with too little of the band around the station
 
-        self._dirty = threading.Event()
-        self._urgent = threading.Event()
-        self._closed = threading.Event()
-        self._publisher = threading.Thread(
-            target=self._run_publisher, name="radiokit-rds-list", daemon=True
-        )
+        self._publisher = Publisher("rds-list", self.state, listener.on_rds, _PUBLISH_INTERVAL_S)
 
     # -- any thread ------------------------------------------------------------------------------
     def launch(self) -> None:
@@ -86,11 +81,7 @@ class RdsService:
     def close(self) -> None:
         """End the threads."""
         self._worker.stop()
-        self._closed.set()
-        self._urgent.set()
-        self._dirty.set()
-        if self._publisher.is_alive():
-            self._publisher.join(5)
+        self._publisher.close()
 
     def follow(self, receiver: ReceiverSettings | None) -> None:
         """Receive RDS from this station, or from none."""
@@ -102,7 +93,7 @@ class RdsService:
                 return
             if receiver is None or before is None or receiver.freq != before.freq:
                 self._forget()
-        self._dirty.set()  # (the names of types depend on the settings, too)
+        self._publisher.changed()  # (the names of types depend on the settings, too)
 
     def begin(self) -> None:
         """A stream follows that has nothing to do with the one before."""
@@ -124,8 +115,7 @@ class RdsService:
         self._station = Station()
         self._quality = None
         self._status = "off" if self._wanted is None else "searching"
-        self._dirty.set()
-        self._urgent.set()
+        self._publisher.changed(urgent=True)
 
     # -- receiving (worker thread) ---------------------------------------------------------------
     def _receive(self, block: IqBlock) -> None:
@@ -181,23 +171,9 @@ class RdsService:
         with self._lock:
             if generation == self._generation:
                 self._status, self._quality = status, quality
-        self._dirty.set()
+        self._publisher.changed()
 
     # -- output (publisher thread) ---------------------------------------------------------------
-    def _run_publisher(self) -> None:
-        published: dict[str, Any] | None = None
-        while True:
-            self._urgent.clear()
-            self._dirty.clear()
-            if self._closed.is_set():
-                return
-            state = self.state()
-            if state != published:
-                published = state
-                self._listener.on_rds(state)
-                self._urgent.wait(_PUBLISH_INTERVAL_S)
-            self._dirty.wait()
-
     def state(self) -> dict[str, Any]:
         """The message for browsers."""
         with self._lock:
