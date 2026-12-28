@@ -27,6 +27,8 @@ from websockets.sync.client import ClientConnection, connect
 from radiokit.cli.main import app as cli
 from radiokit.server import app as app_module
 from radiokit.server.config import SourceConfig
+from radiokit.server.engine import Engine
+from radiokit.server.hub import Hub
 from radiokit.server.recordings import RecordingLibrary
 from radiokit.server.runner import bind, make_server
 from radiokit.server.security import LocalOnlyMiddleware, host_name
@@ -178,6 +180,33 @@ def test_errors_that_nobody_expected_are_logged(caplog: pytest.LogCaptureFixture
     caplog.clear()
     assert answer(cmd="meteor_cancel")["error"]["code"] == "invalid"
     assert not caplog.records
+
+
+def test_a_connection_that_is_cancelled_leaves_nothing_behind() -> None:
+    class Socket:
+        async def accept(self) -> None: ...
+
+        async def send_text(self, text: str) -> None: ...
+
+        async def receive(self) -> None:
+            await asyncio.Event().wait()
+
+    async def scenario() -> None:
+        before = asyncio.all_tasks()
+        hub = Hub()
+        app = app_module.create_app(Engine(hub), hub)
+        route: Any = next(r for r in app.routes if getattr(r, "path", "") == "/ws")
+        connection = asyncio.create_task(route.endpoint(Socket()))
+        while len(asyncio.all_tasks() - before) < 3:  # the connection and its two
+            await asyncio.sleep(0.01)
+        assert len(hub._clients) == 1
+        connection.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await connection
+        assert asyncio.all_tasks() == before
+        assert not hub._clients
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
 
 
 @pytest.mark.parametrize(

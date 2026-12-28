@@ -662,22 +662,21 @@ def create_app(
                 if reply is not None:
                     await client.put_reply(json.dumps(reply))
 
-        pusher: asyncio.Task[None] | None = None
+        tasks: set[asyncio.Task[None]] = set()
         try:
             await ws.send_text(await asyncio.to_thread(_hello))
             hub.connect(client)
-            pusher = asyncio.create_task(push())
-            server = asyncio.create_task(serve())
-            done, _ = await asyncio.wait({pusher, server}, return_when=asyncio.FIRST_COMPLETED)
-            server.cancel()
+            tasks = {asyncio.create_task(push()), asyncio.create_task(serve())}
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         except (WebSocketDisconnect, RuntimeError) as exc:  # browser went away mid-send
             log.debug("websocket ended: %s", exc)
         finally:
             hub.disconnect(client)
-            if pusher is not None:
-                pusher.cancel()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     _add_recordings_api(app, engine, meteor)
     if engine.sstv is not None:
