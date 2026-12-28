@@ -20,8 +20,9 @@ from radiokit.config.presets import get_preset
 from radiokit.sources.base import SampleSource
 from radiokit.units import parse_duration, parse_freq, parse_rate
 
-console = Console()
-err_console = Console(stderr=True)
+# Text like ":100:" stays as it is, because most of what is shown comes from elsewhere.
+console = Console(emoji=False)
+err_console = Console(stderr=True, emoji=False)
 
 
 def setup_logging(verbose: bool) -> None:
