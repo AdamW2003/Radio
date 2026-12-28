@@ -452,6 +452,9 @@ class EchoService:
             self._listened = deque([begin, end] for begin, end in listened)
             self._usual_shift = None
             self._rows.clear()
+            # What was said about the signal was about another one.
+            self._ready, self._noise_db, self._following = False, None, 0
+            self._overloaded_at = -math.inf
 
     def _end_run(self) -> None:
         run, self._run = self._run, None
@@ -583,11 +586,14 @@ class EchoService:
             target = self._target
             while self._recent and self._recent[0][0] < now - _HOUR_S:
                 self._recent.popleft()
-            probable = sum(is_probable for _, is_probable in self._recent)
+            current = self._is_current()
+            recent = self._recent if current else ()
+            probable = sum(is_probable for _, is_probable in recent)
             listened = sum(
-                max(0.0, end - max(begin, now - _HOUR_S)) for begin, end in self._listened
+                max(0.0, end - max(begin, now - _HOUR_S))
+                for begin, end in (self._listened if current else ())
             )
-            live = self._status == "live"
+            live = self._status == "live" and current
             return {
                 "type": "echoes",
                 "status": self._status,
@@ -604,20 +610,28 @@ class EchoService:
                 "ready": live and self._ready,
                 "noise_db": self._noise_db if live else None,
                 "overloaded": live and now - self._overloaded_at < _OVERLOAD_S,
-                "following": self._following,
-                "usual_shift_hz": _rounded(self._usual_shift),
+                "following": self._following if current else 0,
+                "usual_shift_hz": _rounded(self._usual_shift) if current else None,
                 "last_hour": {
                     "probable": probable,
-                    "others": len(self._recent) - probable,
+                    "others": len(recent) - probable,
                     # In steps, so that nothing is sent only because time goes by.
                     "listened_s": min(10 * round(listened / 10), 3600),
                 },
                 "clips": self._clips.state(self._source or "rtlsdr"),
                 "echoes": [
                     h.summary() | {"clip": self._clips.has(*self._where(h))}
-                    for h in list(self._heard)[-_SHOWN:]
+                    for h in (list(self._heard)[-_SHOWN:] if current else ())
                 ],
             }
+
+    def _is_current(self) -> bool:  # with the lock held
+        """Whether what is in the list is of the chosen transmitter.
+
+        After :meth:`aim`, the worker still has to begin a new one. If the radio can't be tuned
+        there, it never does.
+        """
+        return self._target is not None and self._target.freq == self._freq
 
     def _where(self, h: Heard) -> tuple[int, SourceKind, float, float]:
         return h.id, self._source or "rtlsdr", h.entry.time, h.freq
@@ -671,7 +685,7 @@ class EchoService:
     def rows(self) -> bytes:
         """The last minutes of the live spectrum, for browsers that connect later."""
         with self._lock:
-            return b"".join(self._rows)
+            return b"".join(self._rows) if self._is_current() else b""
 
     def showers(self) -> dict[str, Any]:
         """The calendar of meteor showers, and what it means for the stored location."""
