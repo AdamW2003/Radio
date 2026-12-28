@@ -31,8 +31,16 @@ from radiokit.cli.common import (
 from radiokit.units import format_duration, format_freq, parse_freq
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from radiokit.analysis import DetectedSignal
     from radiokit.decoders import Decoder, Detection
+    from radiokit.demod.base import Demodulator
+    from radiokit.dsp.types import FloatArray
     from radiokit.meteors.transmitters import Transmitter
+    from radiokit.pipeline import DemodSink, PipelineResult
+    from radiokit.sinks import Sink
+    from radiokit.sources import SampleSource
 
 app = typer.Typer(
     name="radio",
@@ -247,7 +255,7 @@ def record(
     simulate: SimOpt = False,
 ) -> None:
     """Record IQ to SigMF (or raw) without dropping samples. Stop with Ctrl+C or --duration."""
-    from radiokit.pipeline import run_pipeline
+    from radiokit.pipeline import PipelineResult, run_pipeline
     from radiokit.sinks import RawRecorder, SigMFRecorder
 
     p = load_preset(preset)
@@ -292,7 +300,7 @@ def record(
         ) as progress:
             task = progress.add_task("recording", total=total, secs=0.0, drops="")
 
-            def update(res) -> None:  # type: ignore[no-untyped-def]
+            def update(res: PipelineResult) -> None:
                 drops = f"dropped {res.dropped_samples:,}" if res.dropped_samples else ""
                 progress.update(
                     task,
@@ -344,7 +352,7 @@ WavOpt = Annotated[
 VolumeOpt = Annotated[float, typer.Option("--volume", help="Playback gain (linear).")]
 
 
-def _audio_sinks(wav: Path | None, rate: float, volume: float):  # type: ignore[no-untyped-def]
+def _audio_sinks(wav: Path | None, rate: float, volume: float) -> "list[Sink[FloatArray]]":
     from radiokit.sinks import AudioSink, WavSink
 
     if wav is not None:
@@ -352,7 +360,14 @@ def _audio_sinks(wav: Path | None, rate: float, volume: float):  # type: ignore[
     return [AudioSink(round(rate), volume=volume)]
 
 
-def _run_demod(source, demod, sinks, seconds: float | None, block: int, label: str):  # type: ignore[no-untyped-def]
+def _run_demod(
+    source: "SampleSource",
+    demod: "Demodulator",
+    sinks: "Sequence[Sink[FloatArray]]",
+    seconds: float | None,
+    block: int,
+    label: str,
+) -> "tuple[PipelineResult, DemodSink]":
     from radiokit.pipeline import DemodSink, run_pipeline
     from radiokit.sinks import AudioUnavailableError
 
@@ -480,7 +495,7 @@ def _use_backend(headless: bool) -> None:
         fail("no display available: save to a file with -o out.png")
 
 
-def _signals_table(signals, title: str):  # type: ignore[no-untyped-def]
+def _signals_table(signals: "Sequence[DetectedSignal]", title: str) -> Table:
     t = Table(title=title)
     for col in ("Center", "Peak at", "Peak (dBFS)", "SNR (dB)", "Bandwidth"):
         t.add_column(col, justify="right")
@@ -522,6 +537,8 @@ def spectrum(
     simulate: SimOpt = False,
 ) -> None:
     """Power spectrum + waterfall, live or from a file; lists detected signals."""
+    import numpy as np
+
     from radiokit.analysis import analyze_source, detect_signals, suppress_dc
     from radiokit.sources.base import SampleSource
     from radiokit.sources.file import FileSource
@@ -570,7 +587,7 @@ def spectrum(
     spec = report.spectrum
     cleaned = suppress_dc(spec.power_db, 2)
     signals = detect_signals(spec.freqs, cleaned, threshold_db=threshold)
-    floor = float(__import__("numpy").median(spec.power_db))
+    floor = float(np.median(spec.power_db))
     console.print(
         f"{format_freq(spec.center_freq)} ± {spec.sample_rate / 2e6:g} MHz, "
         f"{format_duration(report.samples / spec.sample_rate)} analyzed, RBW "
@@ -639,7 +656,7 @@ def scan(
                                 description=f"scanning {format_freq(fc)}")  # fmt: skip
 
             result = do_scan(
-                source, f0, f1, step_hz, nfft=nfft, averages=averages,  # type: ignore[arg-type]
+                source, f0, f1, step_hz, nfft=nfft, averages=averages,
                 threshold_db=threshold, merge_gap_hz=freq_opt(merge_gap) or 0.0, progress=cb,
             )  # fmt: skip
     except ValueError as exc:
@@ -1106,7 +1123,7 @@ def ui(
     source in the browser.
     """
     try:
-        from radiokit.server.config import SourceConfig, receiver_for
+        from radiokit.server.config import SourceConfig, SourceKind, receiver_for
         from radiokit.server.runner import bind, browser_available, serve
         from radiokit.server.security import is_loopback
     except ModuleNotFoundError as exc:
@@ -1119,8 +1136,8 @@ def ui(
                               direct_sampling=direct_sampling, device=device)  # fmt: skip
     try:
         receiver = receiver_for(p, settings.center_freq)
-        kind = "simulated" if simulate else "rtlsdr"
-        config = SourceConfig.from_radio(kind, settings, receiver)  # type: ignore[arg-type]
+        kind: SourceKind = "simulated" if simulate else "rtlsdr"
+        config = SourceConfig.from_radio(kind, settings, receiver)
     except ValidationError as exc:
         reasons = [e["msg"].removeprefix("Value error, ") for e in exc.errors()]
         fail(f"invalid radio settings: {'; '.join(reasons)}")

@@ -8,7 +8,7 @@ import signal
 import sys
 import warnings
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
 from rich.console import Console
@@ -19,6 +19,9 @@ from radiokit.config.models import DemodSettings, Preset, RadioSettings
 from radiokit.config.presets import get_preset
 from radiokit.sources.base import SampleSource
 from radiokit.units import parse_duration, parse_freq, parse_rate
+
+if TYPE_CHECKING:
+    from radiokit.sources import RtlSdrSource, SyntheticSource
 
 # Text like ":100:" stays as it is, because most of what is shown comes from elsewhere.
 console = Console(emoji=False)
@@ -155,7 +158,9 @@ def demod_settings(
         fail(f"invalid demod settings: {exc}")
 
 
-def live_source(settings: RadioSettings, simulate: bool, realtime: bool = True) -> SampleSource:
+def live_source(
+    settings: RadioSettings, simulate: bool, realtime: bool = True
+) -> RtlSdrSource | SyntheticSource:
     """An :class:`RtlSdrSource`, or a :class:`SyntheticSource` of :func:`default_scene` when
     ``simulate`` is set (no hardware needed)."""
     if simulate:
