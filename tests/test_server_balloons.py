@@ -224,7 +224,7 @@ class Setup:
         data = build_frame([enc.status_block(serial, self.number, TABLE, **more), *blocks])
         report = read_frame(data)
         assert report is not None
-        self.service._update((Frame(0, data, 0, 403.1e6, -40.0, 20.0), report), self.clock.now)
+        self.service._take([(Frame(0, data, 0, 403.1e6, -40.0, 20.0), report)])
 
     def fly(self, altitude: float, climb: float, latitude: float = 51.0, **more: Any) -> None:
         self.hear(
@@ -342,7 +342,7 @@ def test_where_it_will_land(setup: Setup) -> None:
         report = read_frame(data)
         assert report is not None
         setup.clock.now += 4
-        setup.service._update((Frame(0, data, 0, 402.7e6, -40.0, 20.0), report), setup.clock.now)
+        setup.service._take([(Frame(0, data, 0, 402.7e6, -40.0, 20.0), report)])
         if second in (20, 2000, 4300, 4700, 6000):
             estimates[second] = setup.one["landing"]
         second += 4
@@ -409,7 +409,7 @@ def test_a_frame_of_which_only_a_part_is_right(setup: Setup) -> None:
     report = read_frame(build_frame([enc.status_block(SERIAL, 9, TABLE)]))
     assert report is not None
     part = Frame(0, b"", None, 403.1e6, -50.0, 5.0)
-    setup.service._update((part, report), setup.clock.now)
+    setup.service._take([(part, report)])
     b = setup.one
     assert (b["frame"], b["climb_ms"], b["time"]) == (9, 5, "2026-01-01T12:00:00.000")
     assert (b["frames"], b["corrected"]) == (2, 0)

@@ -95,7 +95,7 @@ class Setup:
         for data in messages:
             m = Message.parse(data)
             assert m is not None
-            self.service._update((Frame(0, "A", data, -20.0, 0.0), m), self.clock.now)
+            self.service._take([(Frame(0, "A", data, -20.0, 0.0), m)])
 
     def settle(self) -> None:
         done = threading.Event()

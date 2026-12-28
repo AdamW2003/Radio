@@ -107,7 +107,7 @@ class Setup:
         self.clock.now += after
         m = parse(json.dumps(message | changes))
         assert m is not None
-        self.service._update(m, self.clock.now)
+        self.service._take([m])
 
     def settle(self) -> None:
         done = threading.Event()
