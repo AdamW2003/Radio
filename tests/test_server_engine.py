@@ -433,6 +433,39 @@ def test_close_releases_the_dongle(out: Recorder) -> None:
         engine.stop().result(1)
 
 
+def test_every_command_is_answered_when_the_engine_closes(
+    out: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = Engine(out, source_factory=tone_source)
+    engine.launch()
+    busy, go_on = threading.Event(), threading.Event()
+
+    def wait() -> None:
+        busy.set()
+        assert go_on.wait(10)
+
+    engine._submit(wait)
+    assert busy.wait(5)
+    waiting, given_up = engine.stop(), engine.stop()
+    assert given_up.cancel()
+    put = engine._commands.put_nowait
+
+    def put_late(command: Any) -> None:
+        """The engine ends between the look at whether it is closing and this."""
+        monkeypatch.setattr(engine._commands, "put_nowait", put)
+        engine._closing = True
+        go_on.set()
+        engine.close()
+        put(command)
+
+    monkeypatch.setattr(engine._commands, "put_nowait", put_late)
+    late = engine.stop()
+    for command in (waiting, late, engine.stop()):
+        with pytest.raises(EngineError) as info:
+            command.result(1)
+        assert info.value.code == "closing"
+
+
 def test_blocks_queued_before_a_retune_keep_their_frequency() -> None:
     fake = FakeRtlSdr(callback_interval_s=0.001)
     src = RtlSdrSource(100e6, 2.4e6, sdr_factory=lambda: fake, queue_seconds=1.0)

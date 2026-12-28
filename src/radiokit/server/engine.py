@@ -127,6 +127,10 @@ class EngineError(Exception):
         self.message = message
 
 
+def _closing() -> EngineError:
+    return EngineError("closing", "the server is shutting down")
+
+
 def _explain_open_failure(exc: Exception) -> EngineError:
     """Map what opening a dongle can raise to a code the browser has advice for."""
     if isinstance(exc, LibrtlsdrUnavailableError):
@@ -298,6 +302,7 @@ class Engine:
             _MAX_COMMANDS
         )
         self._closing = False
+        self._ended = False  # no command is carried out any more
         self._thread = threading.Thread(target=self._run, name="radiokit-engine", daemon=True)
 
         # Everything below is only touched by the engine thread.
@@ -381,13 +386,23 @@ class Engine:
     def _submit(self, fn: Callable[[], None]) -> Future[None]:
         done: Future[None] = Future()
         if self._closing:
-            done.set_exception(EngineError("closing", "the server is shutting down"))
+            done.set_exception(_closing())
             return done
         try:
             self._commands.put_nowait((fn, done))
         except queue.Full:
             done.set_exception(EngineError("busy", "the radio is not responding"))
+        if self._ended:  # just now, so the engine may not have seen this one
+            self._refuse_commands()
         return done
+
+    def _refuse_commands(self) -> None:
+        """Answer the commands that nobody is going to carry out."""
+        with contextlib.suppress(queue.Empty):
+            while True:
+                _, done = self._commands.get_nowait()
+                if done.set_running_or_notify_cancel():
+                    done.set_exception(_closing())
 
     def start(self, config: SourceConfig, receiver: ReceiverSettings | None = None) -> Future[None]:
         """Open ``config`` (replacing the current source). Fails with :class:`EngineError`.
@@ -546,8 +561,8 @@ class Engine:
         finally:
             self._end_recording()
             self._release()
-            while not self._commands.empty():
-                self._commands.get_nowait()[1].cancel()
+            self._ended = True
+            self._refuse_commands()
 
     def _run_commands(self) -> None:
         """Run queued commands; when idle, wait for one."""
