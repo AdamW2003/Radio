@@ -24,7 +24,6 @@ import gzip
 import io
 import json
 import math
-import os
 import threading
 import urllib.error
 import urllib.request
@@ -38,6 +37,7 @@ from typing import Any
 import numpy as np
 
 from radiokit.config.satellites import Satellite
+from radiokit.files import cache_dir, replace_file
 
 __all__ = [
     "FetchRefusedError",
@@ -74,11 +74,6 @@ _EARTH_KM = 6371.0
 _LOWEST_KM = 120.0
 #: Positions calculated for each pass, to draw its way across the sky.
 _PATH_POINTS = 25
-
-
-def cache_dir() -> Path:
-    """Folder for data that can be downloaded again."""
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "radiokit"
 
 
 class FetchRefusedError(Exception):
@@ -232,10 +227,7 @@ class OrbitCache:
             "refused": s.refused,
             "halted": s.halted,
         }
-        temporary = self._path.with_suffix(".tmp")
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(json.dumps(data), "utf-8")
-        temporary.replace(self._path)
+        replace_file(self._path, json.dumps(data))
 
     @property
     def orbit(self) -> Orbit | None:

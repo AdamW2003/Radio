@@ -23,7 +23,6 @@ import datetime as dt
 import json
 import logging
 import math
-import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -32,6 +31,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from radiokit.config.satellites import ISS, Downlink, Satellite, load_satellites
+from radiokit.files import config_dir, replace_file
 from radiokit.server.config import (
     ISS_SSTV_HZ,
     Location,
@@ -65,11 +65,6 @@ _SAME_PASS = dt.timedelta(minutes=10)
 #: Recording starts this long before a satellite rises and ends this long after it sets.
 _MARGIN = dt.timedelta(seconds=20)
 _COMMAND_TIMEOUT_S = 10
-
-
-def config_dir() -> Path:
-    """Folder for radiokit's settings."""
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "radiokit"
 
 
 def _stamp(when: dt.datetime | None) -> str | None:
@@ -352,13 +347,7 @@ class PassService:
         return settings
 
     def _store(self, settings: PassSettings) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._file.with_suffix(".tmp")
-        temporary.unlink(missing_ok=True)
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(settings.model_dump_json(indent=2) + "\n")
-        temporary.replace(self._file)
+        replace_file(self._file, settings.model_dump_json(indent=2) + "\n", private=True)
 
     # -- work ------------------------------------------------------------------------------------
     def _run(self) -> None:

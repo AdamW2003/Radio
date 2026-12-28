@@ -17,14 +17,14 @@ from pathlib import Path
 from typing import Any
 
 from radiokit.config.models import Preset
+from radiokit.files import config_dir
 
 __all__ = ["get_preset", "load_presets", "preset_paths"]
 
 
 def preset_paths() -> list[Path]:
     """User preset files that will be read (whether or not they exist)."""
-    xdg = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    paths = [xdg / "radiokit" / "presets.toml"]
+    paths = [config_dir() / "presets.toml"]
     env = os.environ.get("RADIOKIT_PRESETS")
     if env:
         paths.append(Path(env))
