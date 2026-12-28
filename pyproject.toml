@@ -60,6 +60,10 @@ packages = ["src/radiokit"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+filterwarnings = [
+    # A thread that dies is a bug, even if the test that started it doesn't notice.
+    "error::pytest.PytestUnhandledThreadExceptionWarning",
+]
 markers = [
     "hardware: needs a real RTL-SDR dongle attached (run with --hardware)",
     "slow: slower end-to-end tests",
