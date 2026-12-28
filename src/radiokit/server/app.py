@@ -11,7 +11,7 @@ import os
 from collections.abc import AsyncIterator, Callable, Iterable
 from concurrent.futures import Future
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
@@ -90,6 +90,8 @@ from radiokit.server.swath import SwathError
 __all__ = ["STATIC_DIR", "create_app"]
 
 log = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 STATIC_DIR = Path(__file__).parent / "static"
 #: How long a browser waits for a command. Longer than the engine's own device timeout.
@@ -520,6 +522,17 @@ def _run_pass_command(passes: PassService | None, cmd: PassCommand) -> None:
         raise EngineError("invalid", f"It could not be saved: {exc.strerror}") from exc
 
 
+def _logged(run: Callable[..., T], *args: Any) -> T:
+    """Run a command, and log an error that nobody expected, also if nobody waits any more."""
+    try:
+        return run(*args)
+    except EngineError:
+        raise
+    except Exception:
+        log.exception("command failed")
+        raise
+
+
 def _request_id(text: str) -> int | None:
     """The id of a message that failed validation, if it has a usable one."""
     try:
@@ -558,32 +571,32 @@ async def _answer(
         return reply
     try:
         if isinstance(cmd, SstvCommand):
-            work = asyncio.to_thread(_run_sstv_command, engine.sstv, cmd)
+            work = asyncio.to_thread(_logged, _run_sstv_command, engine.sstv, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, MeteorCommand):
-            work = asyncio.to_thread(_run_meteor_command, meteor, cmd)
+            work = asyncio.to_thread(_logged, _run_meteor_command, meteor, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PacketCommand):
-            work = asyncio.to_thread(_run_packet_command, engine.packets, cmd)
+            work = asyncio.to_thread(_logged, _run_packet_command, engine.packets, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, SetClips):
-            work = asyncio.to_thread(_set_clips, engine.echoes, cmd.settings)
+            work = asyncio.to_thread(_logged, _set_clips, engine.echoes, cmd.settings)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, SetSensor):
-            work = asyncio.to_thread(_set_sensor, engine.sensors, cmd)
+            work = asyncio.to_thread(_logged, _set_sensor, engine.sensors, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         elif isinstance(cmd, PassCommand):
-            work = asyncio.to_thread(_run_pass_command, passes, cmd)
+            work = asyncio.to_thread(_logged, _run_pass_command, passes, cmd)
             await asyncio.wait_for(work, _COMMAND_TIMEOUT_S)
         else:
-            future = asyncio.wrap_future(_dispatch(engine, cmd))
+            future = asyncio.wrap_future(_logged(_dispatch, engine, cmd))
             await asyncio.wait_for(future, _COMMAND_TIMEOUT_S)
     except EngineError as exc:
         reply |= {"ok": False, "error": {"code": exc.code, "message": exc.message}}
     except TimeoutError:
         message = "the radio did not respond in time"
         reply |= {"ok": False, "error": {"code": "timeout", "message": message}}
-    except Exception as exc:  # already logged by the engine
+    except Exception as exc:  # already logged, by the engine or by _logged()
         reply |= {"ok": False, "error": {"code": "internal", "message": str(exc)}}
     return reply
 

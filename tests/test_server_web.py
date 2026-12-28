@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 import json
 import signal
@@ -12,6 +13,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -149,6 +151,33 @@ def test_invalid_commands_get_an_answer(port: int) -> None:
         r = until(conn, "reply")
         assert (r["id"], r["ok"]) == (None, False)
         assert request(conn, cmd="stop")["ok"] is True  # still usable
+
+
+def test_errors_that_nobody_expected_are_logged(caplog: pytest.LogCaptureFixture) -> None:
+    def fail(*_: Any) -> None:
+        raise ZeroDivisionError("a bug")
+
+    engine: Any = SimpleNamespace(sensors=SimpleNamespace(set_own=fail), stop=fail)
+    passes: Any = SimpleNamespace(update_orbit=fail)
+
+    def answer(**command: Any) -> Any:
+        text = json.dumps({"id": 7, **command})
+        client: Any = None
+        return asyncio.run(app_module._answer(engine, passes, None, text, client))
+
+    for command in (
+        {"cmd": "sensor", "key": "0" * 12, "name": "x"},
+        {"cmd": "update_orbit"},
+        {"cmd": "stop"},  # fails before the engine has it
+    ):
+        caplog.clear()
+        assert answer(**command)["error"] == {"code": "internal", "message": "a bug"}
+        (record,) = caplog.records
+        assert record.levelname == "ERROR" and record.exc_info is not None
+    # What the user can do something about is told, and not logged.
+    caplog.clear()
+    assert answer(cmd="meteor_cancel")["error"]["code"] == "invalid"
+    assert not caplog.records
 
 
 @pytest.mark.parametrize(
