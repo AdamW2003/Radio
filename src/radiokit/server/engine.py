@@ -536,9 +536,13 @@ class Engine:
         self._publish_state()
         try:
             while not self._closing:
-                self._run_commands()
-                if self._stream is not None:
-                    self._pump(self._stream)
+                try:
+                    self._run_commands()
+                    if self._stream is not None:
+                        self._pump(self._stream)
+                except Exception as exc:  # a bug: the radio stops, but can be started again
+                    log.exception("the engine failed")
+                    self._stop_after(exc)
         finally:
             self._end_recording()
             self._release()
@@ -1321,6 +1325,14 @@ class Engine:
         self._error = error
         self._abandon_task()
         self._publish_state()
+
+    def _stop_after(self, exc: Exception) -> None:
+        """Stop the radio because of an error that nobody expected. Never raises."""
+        try:
+            self._fail(EngineError("internal", f"Something went wrong: {exc}"))
+        except Exception:
+            log.exception("the engine could not stop the radio properly")
+            self._stream = None  # or the same would go on without end
 
     def _release(self) -> None:
         """Close stream and source. Never raises."""

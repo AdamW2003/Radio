@@ -361,6 +361,35 @@ def test_unplugging_is_reported(
     assert out.states[-1]["error"] is None
 
 
+@pytest.mark.parametrize("states_too", [False, True])
+def test_an_unexpected_error_stops_the_radio_and_not_the_engine(
+    make_engine: Callable[..., Engine],
+    out: Recorder,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    states_too: bool,
+) -> None:
+    def fail(message: dict[str, Any]) -> None:
+        raise ZeroDivisionError("a bug")
+
+    engine = make_engine()
+    engine.start(SIM).result(5)
+    with monkeypatch.context() as broken:
+        if states_too:  # not even that it has stopped can be said
+            broken.setattr(out, "on_state", fail)
+        broken.setattr(out, "on_stats", fail)
+        wait_for(lambda: "the engine failed" in caplog.text)
+        engine._submit(lambda: None).result(5)
+    engine.set_spectrum(SpectrumSettings()).result(5)  # (tells the state again)
+    state = out.states[-1]
+    assert not state["running"]
+    assert state["error"] == {"code": "internal", "message": "Something went wrong: a bug"}
+    n = len(out.stats)
+    engine.start(SIM).result(5)
+    wait_for(lambda: len(out.stats) > n)
+    assert out.states[-1]["running"] and out.states[-1]["error"] is None
+
+
 def _errno(code: int) -> RuntimeError:
     exc = RuntimeError("could not open RTL-SDR #0")
     exc.__cause__ = OSError(code, "usb")
