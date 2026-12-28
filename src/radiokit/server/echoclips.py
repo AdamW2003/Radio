@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from radiokit.files import replace_file
 from radiokit.meteors.clips import ClipFolder, ClipsFullError
 from radiokit.meteors.transmitters import user_transmitters_path
 from radiokit.server.config import SourceKind
@@ -68,10 +69,7 @@ class EchoClips:
         Raises:
             OSError: The choice could not be stored.
         """
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._file.with_suffix(".tmp")
-        temporary.write_text(settings.model_dump_json(indent=2) + "\n", "utf-8")
-        temporary.replace(self._file)
+        replace_file(self._file, settings.model_dump_json(indent=2) + "\n")
         with self._lock:
             for folder in self._folders.values():
                 folder.look()

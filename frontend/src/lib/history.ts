@@ -9,7 +9,7 @@
 import type { EchoHistory } from "./protocol";
 
 /** Less than this says nothing about a whole hour, seconds. */
-export const ENOUGH_S = 900;
+const ENOUGH_S = 900;
 /** An hour of an earlier day needs this much to be compared with. */
 const COMPARABLE_S = 1800;
 /** And there must be this many of such days. */

@@ -8,7 +8,7 @@ import type { Balloon, BalloonSearch, BalloonState, Landing } from "./protocol";
 import { formatAge } from "./ships";
 import { ALTITUDE_COLORS, colorIn, piecesOf, type AltitudeBand, type TrailPiece } from "./trail";
 
-export { formatAge, formatDistance, UNKNOWN };
+export { formatAge, formatDistance };
 
 /** Where sondes transmit, Hz. */
 export const BAND = [400.15e6, 406e6] as const;

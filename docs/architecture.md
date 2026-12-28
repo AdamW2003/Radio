@@ -111,7 +111,9 @@ none of their code is in radiokit, which is under the MIT license.
 
 ```
 src/radiokit/
-  sources/    SampleSource, RtlSdrSource, FileSource, SyntheticSource (+ emitters)
+  sources/    SampleSource, RtlSdrSource, FileSource, SyntheticSource
+    simulated/  what SyntheticSource receives: simple emitters, FM and SSTV stations, aircraft, ships,
+                packets, balloons, sensors
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
@@ -128,6 +130,7 @@ src/radiokit/
               encoder for simulation
   rds/        names and texts of FM stations: receiver for the 57 kHz subcarrier, blocks and groups, what a station
               says about itself, characters and types, encoder for simulation
+  files.py    the user's folders, and writing small files safely
   hdlc.py     frames with flags, stuffed bits and a checksum, for AIS and packet radio
   analysis/   spectrum/waterfall of a source, signal detection, band scanner
   viz/        static matplotlib plots, live spectrum/waterfall

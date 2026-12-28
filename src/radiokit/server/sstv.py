@@ -285,10 +285,9 @@ class SstvService:
             ),
             lambda rate: SstvDecoder.for_audio(rate, settings.mode),
         )
-        started = self._library.started(recording_id)
 
         def save(image: SstvImage) -> None:
-            when = started + dt.timedelta(seconds=image.started_s)
+            when = job.started + dt.timedelta(seconds=image.started_s)
             if self._save(image, when, job.freq, job.name):
                 self._jobs.add_found()
 

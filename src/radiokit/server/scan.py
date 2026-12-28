@@ -23,6 +23,7 @@ import numpy as np
 from radiokit.analysis.scanner import ScanSlice, find_signals, scan_slice
 from radiokit.dsp.types import ComplexArray, Float64Array
 from radiokit.server.config import SourceKind
+from radiokit.server.publisher import Publisher
 from radiokit.server.scanplan import (
     DEFAULT_THRESHOLD_DB,
     SCAN_RATE,
@@ -103,7 +104,6 @@ class ScanService:
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
-        self._listener = listener
         self._clock = clock
         self._wall = wall_clock
         self._lock = threading.Lock()  # guards everything up to the next comment
@@ -117,10 +117,8 @@ class ScanService:
         self._worker = BlockWorker("scanner", self._collect, _QUEUE)
         self._parts: list[LookBlock] = []
 
-        self._dirty = threading.Event()
-        self._closed = threading.Event()
-        self._publisher = threading.Thread(
-            target=self._run_publisher, name="radiokit-scanner-list", daemon=True
+        self._publisher = Publisher(
+            "scanner-list", self.state, listener.on_scan, _PUBLISH_INTERVAL_S
         )
 
     # -- called by the engine; never blocks ------------------------------------------------------
@@ -132,10 +130,7 @@ class ScanService:
     def close(self) -> None:
         """End the threads."""
         self._worker.stop()
-        self._closed.set()
-        self._dirty.set()
-        if self._publisher.is_alive():
-            self._publisher.join(5)
+        self._publisher.close()
 
     def begin(self, plan: ScanPlan, source: SourceKind) -> ScanPlan:
         """Get ready for looks at a band. Returns the plan to follow.
@@ -148,14 +143,14 @@ class ScanService:
                 self._results = r = _Results(plan, source)
                 self._time = None
             self._problem = None
-        self._dirty.set()
+        self._publisher.changed()
         return r.plan
 
     def set_threshold(self, threshold_db: float) -> None:
         """Change the sensitivity, from the next look on."""
         with self._lock:
             self._threshold = threshold_db
-        self._dirty.set()
+        self._publisher.changed()
 
     def set_status(self, status: Scanning) -> None:
         """What the radio is doing."""
@@ -166,13 +161,13 @@ class ScanService:
             if self._results is not None:
                 # The time until it goes on says nothing about how often looks are taken.
                 self._results.seen = [None] * len(self._results.seen)
-        self._dirty.set()
+        self._publisher.changed()
 
     def report(self, problem: str) -> None:
         """Scanning has ended by itself, and why."""
         with self._lock:
             self._problem = problem
-        self._dirty.set()
+        self._publisher.changed()
 
     def clear(self) -> None:
         """Forget what was found."""
@@ -181,7 +176,7 @@ class ScanService:
             if r is not None:
                 self._results = _Results(r.plan, r.source) if self._status != "stopped" else None
             self._time = None
-        self._dirty.set()
+        self._publisher.changed()
 
     def offer(self, block: LookBlock) -> None:
         """Queue a part of a look."""
@@ -221,7 +216,7 @@ class ScanService:
             r = self._results
             if r is not None and r.plan is plan:
                 self._count(r, block.where, part, heard)
-        self._dirty.set()
+        self._publisher.changed()
 
     def _count(  # with the lock held
         self, r: _Results, where: int, part: ScanSlice, heard: dict[int, float]
@@ -275,18 +270,6 @@ class ScanService:
         r.max[new] = np.fmax(r.max[new], level[new])
 
     # -- output (publisher thread) ---------------------------------------------------------------
-    def _run_publisher(self) -> None:
-        """Send the results when they have changed, at most twice a second."""
-        published: dict[str, Any] | None = None
-        while not self._closed.is_set():
-            self._dirty.clear()
-            state = self.state()
-            if state != published:
-                published = state
-                self._listener.on_scan(state)
-                self._closed.wait(_PUBLISH_INTERVAL_S)
-            self._dirty.wait()
-
     def state(self) -> dict[str, Any]:
         """The message for browsers."""
         with self._lock:

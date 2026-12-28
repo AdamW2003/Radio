@@ -361,6 +361,35 @@ def test_unplugging_is_reported(
     assert out.states[-1]["error"] is None
 
 
+@pytest.mark.parametrize("states_too", [False, True])
+def test_an_unexpected_error_stops_the_radio_and_not_the_engine(
+    make_engine: Callable[..., Engine],
+    out: Recorder,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    states_too: bool,
+) -> None:
+    def fail(message: dict[str, Any]) -> None:
+        raise ZeroDivisionError("a bug")
+
+    engine = make_engine()
+    engine.start(SIM).result(5)
+    with monkeypatch.context() as broken:
+        if states_too:  # not even that it has stopped can be said
+            broken.setattr(out, "on_state", fail)
+        broken.setattr(out, "on_stats", fail)
+        wait_for(lambda: "the engine failed" in caplog.text)
+        engine._submit(lambda: None).result(5)
+    engine.set_spectrum(SpectrumSettings()).result(5)  # (tells the state again)
+    state = out.states[-1]
+    assert not state["running"]
+    assert state["error"] == {"code": "internal", "message": "Something went wrong: a bug"}
+    n = len(out.stats)
+    engine.start(SIM).result(5)
+    wait_for(lambda: len(out.stats) > n)
+    assert out.states[-1]["running"] and out.states[-1]["error"] is None
+
+
 def _errno(code: int) -> RuntimeError:
     exc = RuntimeError("could not open RTL-SDR #0")
     exc.__cause__ = OSError(code, "usb")
@@ -402,6 +431,39 @@ def test_close_releases_the_dongle(out: Recorder) -> None:
     engine.close()  # idempotent
     with pytest.raises(EngineError):
         engine.stop().result(1)
+
+
+def test_every_command_is_answered_when_the_engine_closes(
+    out: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = Engine(out, source_factory=tone_source)
+    engine.launch()
+    busy, go_on = threading.Event(), threading.Event()
+
+    def wait() -> None:
+        busy.set()
+        assert go_on.wait(10)
+
+    engine._submit(wait)
+    assert busy.wait(5)
+    waiting, given_up = engine.stop(), engine.stop()
+    assert given_up.cancel()
+    put = engine._commands.put_nowait
+
+    def put_late(command: Any) -> None:
+        """The engine ends between the look at whether it is closing and this."""
+        monkeypatch.setattr(engine._commands, "put_nowait", put)
+        engine._closing = True
+        go_on.set()
+        engine.close()
+        put(command)
+
+    monkeypatch.setattr(engine._commands, "put_nowait", put_late)
+    late = engine.stop()
+    for command in (waiting, late, engine.stop()):
+        with pytest.raises(EngineError) as info:
+            command.result(1)
+        assert info.value.code == "closing"
 
 
 def test_blocks_queued_before_a_retune_keep_their_frequency() -> None:

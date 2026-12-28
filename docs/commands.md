@@ -17,6 +17,7 @@ Run commands from the repository folder as `uv run radio …`, or as `radio …`
 | `radio decode NAME` | Runs a [decoder](#decoders), live or on a recording |
 | `radio decoders` | Lists decoders and their options |
 | `radio meteors` | [Listens for meteors](#meteors) |
+| `radio sensors` | [Receives wireless sensors](#sensors) nearby, live or from a recording. Needs rtl_433 |
 | `radio presets` | Lists [presets](#presets) |
 
 **Values:** frequencies can be written `100.1M`, `433.92e6`, `1090MHz` or `500k`, and durations `10s`, `500ms` or `1m30s`.

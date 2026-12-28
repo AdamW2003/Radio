@@ -81,12 +81,12 @@ export interface DisplayPrefs {
   sensorFreq: number;
 }
 
-export const ECHO_VIEWS = ["echoes", "history", "showers", "setup"] as const;
+const ECHO_VIEWS = ["echoes", "history", "showers", "setup"] as const;
 export type EchoView = (typeof ECHO_VIEWS)[number];
 /** The id of a transmitter, or a frequency of the user's. */
 export type EchoTarget = string | { freq: number; kind: TransmitterKind };
 
-export const TABS = ["receiver", "aircraft", "balloons", "ships", "satellites", "scanner", "meteors", "sensors"] as const;
+const TABS = ["receiver", "aircraft", "balloons", "ships", "satellites", "scanner", "meteors", "sensors"] as const;
 export type Tab = (typeof TABS)[number];
 export type RecordChoice = "both" | "iq" | "audio";
 

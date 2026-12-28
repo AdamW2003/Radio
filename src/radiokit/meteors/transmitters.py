@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import os
 import tomllib
 from functools import cache
 from importlib import resources
@@ -14,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from radiokit.config.models import Freq
 from radiokit.device import TUNER_FREQ_RANGE
+from radiokit.files import config_dir
 
 __all__ = [
     "Transmitter",
@@ -68,8 +68,7 @@ class Transmitter(BaseModel):
 
 def user_transmitters_path() -> Path:
     """Where users write their own transmitters."""
-    folder = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return folder / "radiokit" / "meteors.toml"
+    return config_dir() / "meteors.toml"
 
 
 def _parse(data: dict[str, Any], origin: str, own: bool) -> dict[str, Transmitter]:

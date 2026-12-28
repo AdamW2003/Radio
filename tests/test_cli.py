@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -44,6 +46,29 @@ def test_info() -> None:
     out = run("info", str(FM))
     assert "100.1 MHz" in out and "cu8" in out and "0.25 MS/s" in out
     assert "ook_packet" in run("info", str(OOK))
+
+
+def test_text_from_elsewhere_is_shown_as_it_is(tmp_path: Path) -> None:
+    """In square brackets it would be taken for markup, and disappear or be an error. Between colons
+    it could become an emoji."""
+    folder = tmp_path / "with [red]brackets"
+    folder.mkdir()
+    for file in FM.parent.glob("fm_broadcast_synthetic.*"):
+        shutil.copy(file, folder)
+    path = folder / FM.name
+    meta = json.loads(path.read_text())
+    meta["global"]["core:description"] = "see [/notes] and [red]this :100:"
+    meta["annotations"] = [{"core:sample_start": 0, "core:comment": "a [/] b :x:"}]
+    path.write_text(json.dumps(meta))
+
+    def shown(text: str, *args: str) -> bool:
+        return "".join(text.split()) in "".join(run(*args).split())  # (lines are wrapped)
+
+    for text in ("see [/notes] and [red]this :100:", "a [/] b :x:", str(path)):
+        assert shown(text, "info", str(path))
+    wav = folder / "out.wav"
+    assert shown(str(wav), "play", str(path), "-o", str(wav))
+    assert shown(str(path), "decode", "ook", "--file", str(path))
 
 
 def test_info_missing_file(tmp_path: Path) -> None:

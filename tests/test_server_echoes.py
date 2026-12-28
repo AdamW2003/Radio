@@ -26,9 +26,10 @@ from radiokit.meteors.echo import Echo
 from radiokit.meteors.history import Entry, History, history_path
 from radiokit.meteors.simulation import EchoTraffic, SimulatedEcho
 from radiokit.meteors.transmitters import Transmitter, load_transmitters, user_transmitters_path
+from radiokit.server import echoes
 from radiokit.server.config import Location, SourceConfig, build_source
 from radiokit.server.echoclips import ClipSettings, EchoClips
-from radiokit.server.echoes import ECHO_GAIN_DB, ECHO_ROW_HEADER, EchoService
+from radiokit.server.echoes import ECHO_GAIN_DB, ECHO_ROW_HEADER, EchoService, Listening
 from radiokit.server.engine import Engine, EngineError, PassTarget
 from radiokit.server.orbit import Observer, Orbit, Predictor
 from radiokit.server.receiver import ReceiverSettings
@@ -86,9 +87,15 @@ class Bench:
         self.service.begin(source)  # type: ignore[arg-type]
         self.epoch += 1
 
-    def send(self, seconds: float, echoes: tuple[SimulatedEcho, ...] = (), seed: int = 0) -> None:
+    def send(
+        self,
+        seconds: float,
+        echoes: tuple[SimulatedEcho, ...] = (),
+        seed: int = 0,
+        target: Transmitter = GRAVES,
+    ) -> None:
         """Receive ``echoes``, whose times count from the start of this piece."""
-        center = listening_center(GRAVES.freq)
+        center = listening_center(target.freq)
         source = SyntheticSource(
             LISTEN_RATE,
             center,
@@ -195,6 +202,44 @@ def test_lost_samples_are_a_gap(bench: Bench) -> None:
     bench.send(6)
     assert bench.state["last_hour"]["listened_s"] <= 20
     assert not bench.state["echoes"]
+
+
+def test_what_one_transmitter_brought_is_never_shown_under_another(bench: Bench) -> None:
+    """Whether the radio is tuned to it in a moment, or can't be."""
+    other = next(t for t in load_transmitters().values() if t.freq != GRAVES.freq)
+    bench.begin()
+    bench.send(12, (SHORT,))
+    assert len(bench.state["echoes"]) == 1
+    assert bench.service.rows()
+    bench.service.aim(other)
+    statuses: list[Listening] = ["live", "stopped"]
+    for status in statuses:
+        bench.service.set_status(status)
+        state = bench.state
+        assert state["transmitter"]["id"] == other.id
+        assert state["echoes"] == []
+        assert state["last_hour"] == {"probable": 0, "others": 0, "listened_s": 0}
+        assert not state["ready"] and state["noise_db"] is None
+        assert state["usual_shift_hz"] is None
+        assert bench.service.rows() == b""
+    bench.begin()  # and back
+    bench.send(2)
+    assert len(bench.state["echoes"]) == 1
+
+
+def test_an_overload_is_only_of_the_transmitter_it_was_heard_with(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = next(t for t in load_transmitters().values() if t.freq != GRAVES.freq)
+    bench.begin()
+    with monkeypatch.context() as m:
+        m.setattr(echoes, "OVERLOAD", -1.0)  # anything is too much
+        bench.send(3)
+    assert bench.state["overloaded"]
+    bench.begin(other)
+    bench.send(1, target=other)
+    assert bench.state["transmitter"]["id"] == other.id
+    assert not bench.state["overloaded"]
 
 
 def test_simulated_and_real_echoes_never_mix(bench: Bench) -> None:
@@ -310,8 +355,11 @@ def test_transmitters_are_kept_apart(bench: Bench) -> None:
     bench.service.aim(other)
     bench.send(8)
     # (The radio is still where it was, 500 Hz beside, so it doesn't receive the other one.)
-    assert len(bench.state["echoes"]) == 1
+    assert bench.state["echoes"] == []
+    assert len(bench.service._heard) == 1  # nothing was added to those of the first
     assert bench.service.history("rtlsdr", other.freq, 1)["freq"] is None
+    bench.service.aim(GRAVES)
+    assert len(bench.state["echoes"]) == 1
 
 
 def test_a_history_that_cannot_be_written_is_reported(tmp_path: Path) -> None:
@@ -668,9 +716,15 @@ def test_simulated_clips_are_kept_apart(clips: tuple[Bench, Path]) -> None:
 
 def test_choosing_clips_from_a_browser(port: int) -> None:
     with ws(port) as conn:
-        assert request(conn, cmd="clips", settings={"on": True, "limit_mb": 100})["ok"]
-        while not until(conn, "echoes")["clips"]["on"]:
-            pass
+        # (Not with request(): what is new can come before the reply, and that would skip it.)
+        settings = {"on": True, "limit_mb": 100}
+        conn.send(json.dumps({"id": 8, "cmd": "clips", "settings": settings}))
+        shown = replied = False
+        while not (shown and replied):
+            message = conn.recv(timeout=5)
+            state = json.loads(message) if isinstance(message, str) else {}
+            shown = shown or (state.get("type") == "echoes" and state["clips"]["on"])
+            replied = replied or (state.get("type") == "reply" and state["ok"])
         assert request(conn, cmd="clips", settings={"on": False, "limit_mb": 100})["ok"]
         assert not request(conn, cmd="clips", settings={"on": True, "limit_mb": 1})["ok"]
     assert get(port, "/api/echoes/12345/clip.wav")[0] == 404

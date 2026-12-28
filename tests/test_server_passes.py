@@ -10,6 +10,7 @@ import stat
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ pytest.importorskip("skyfield", reason="needs the 'ui' extra")
 
 from radiokit.config.satellites import load_satellites
 from radiokit.server.config import Location, SourceConfig, SstvSettings
-from radiokit.server.engine import Engine, EngineError
+from radiokit.server.engine import PASS_RATE, Engine, EngineError, PassTarget
 from radiokit.server.gallery import Gallery
 from radiokit.server.orbit import (
     FetchRefusedError,
@@ -416,6 +417,50 @@ def test_a_pass_is_recorded_and_the_radio_put_back(setup: Setup) -> None:
     assert info.sample_rate == 1.024e6
     assert abs(info.center_freq - 145.8e6) > 50e3  # clear of the DC spike
     assert "51.4" not in setup.library.files(entry["id"])["meta"].read_text()
+
+
+@pytest.mark.parametrize("begun", [False, True])
+def test_a_pass_that_begins_too_late_is_not_recorded(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, begun: bool
+) -> None:
+    """It is reported as failed, so nobody would end it."""
+    first = setup.locate()[0]
+    setup.service.set_auto_record(True, 0)
+    setup.engine.start(setup.config, setup.receiver).result(5)
+    monkeypatch.setattr("radiokit.server.passes._COMMAND_TIMEOUT_S", 0.2)
+    busy, go_on = threading.Event(), threading.Event()
+
+    def wait() -> None:
+        busy.set()
+        assert go_on.wait(10)
+
+    def slow(config: SourceConfig) -> SampleSource:
+        if config.sample_rate == PASS_RATE:
+            wait()
+        return simulated(config)
+
+    begin = setup.engine.begin_pass
+
+    def begin_and_open(target: PassTarget) -> Future[None]:
+        done = begin(target)
+        assert busy.wait(5)  # from here on, time counts
+        return done
+
+    if begun:  # the dongle takes its time
+        setup.source = slow
+        monkeypatch.setattr(setup.engine, "begin_pass", begin_and_open)
+    else:  # something else does
+        setup.engine._submit(wait)
+        assert busy.wait(5)
+    setup.at(first.culmination)
+    assert busy.is_set()
+    assert "not responding" in setup.state["notice"]
+    go_on.set()
+    setup.engine._submit(lambda: None).result(5)
+    assert setup.engine.pass_status is None
+    state = setup.out.states[-1]
+    assert state["recording"] is None and state["running"]
+    assert state["source"]["center_freq"] == 100e6
 
 
 def test_an_idle_radio_uses_the_dongle_and_stops_again(setup: Setup) -> None:

@@ -18,7 +18,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import os
 import statistics
 import time
 from collections import deque
@@ -30,6 +29,7 @@ from typing import Annotated, Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from radiokit.dsp.types import ComplexArray
+from radiokit.files import replace_file
 from radiokit.sensors import BANDS, Band, SensorReceiver, rtl433
 from radiokit.sensors.bands import RATE, covers
 from radiokit.sensors.message import PSI_PER_BAR, Message, Reading, SensorType, classify
@@ -244,14 +244,9 @@ class _OwnSensors:
     def _store(self, sensors: dict[str, OwnSensor]) -> None:
         if self._file is None:
             return
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._file.with_suffix(".tmp")
-        temporary.unlink(missing_ok=True)
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            entries = [own.model_dump(mode="json") for own in sensors.values()]
-            f.write(json.dumps({"sensors": entries}, indent=2, ensure_ascii=False) + "\n")
-        temporary.replace(self._file)
+        entries = [own.model_dump(mode="json") for own in sensors.values()]
+        text = json.dumps({"sensors": entries}, indent=2, ensure_ascii=False) + "\n"
+        replace_file(self._file, text, private=True)
 
 
 class SensorService(Tracker[_Sensor, Message]):
@@ -518,7 +513,7 @@ class SensorService(Tracker[_Sensor, Message]):
             except ValidationError as exc:
                 raise SensorError("These settings make no sense.") from exc
             self._own.put(own)
-        self._dirty.set()
+        self._publisher.changed()
 
 
 def _settings(own: OwnSensor | None) -> dict[str, Any]:

@@ -158,4 +158,4 @@ export function otherTypes(types: Record<string, number>): string | null {
   return others.length ? others.map(([type, n]) => `${n} of type ${type}`).join(", ") : null;
 }
 
-export { formatDistance, formatTrack, UNKNOWN };
+export { formatDistance, formatTrack };

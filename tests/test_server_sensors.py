@@ -59,6 +59,11 @@ class SensorRecorder(ShipRecorder):
         json.dumps(state)
         self.sensors.append(state)
 
+    def said(self, status: str, sensors: int) -> bool:
+        """Whether this is what browsers were told last."""
+        last = self.sensors[-1] if self.sensors else {"status": None, "sensors": []}
+        return (last["status"], len(last["sensors"])) == (status, sensors)
+
 
 @pytest.fixture
 def out() -> SensorRecorder:
@@ -101,7 +106,7 @@ class Setup:
         self.clock.now += after
         m = parse(json.dumps(message | changes))
         assert m is not None
-        self.service._update(m, self.clock.now)
+        self.service._take([m])
 
     def settle(self) -> None:
         done = threading.Event()
@@ -258,6 +263,45 @@ def test_nothing_of_others_is_stored_or_logged(
         assert theirs not in written
         assert theirs not in caplog.text
     assert "18.5" not in written  # nor what one's own measures
+
+
+def test_what_was_heard_before_is_never_shown_as_live(
+    setup: Setup, out: SensorRecorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name given to it then would be lost, because the server has begun a new list."""
+    monkeypatch.setattr(setup.service._publisher, "_interval_s", 0.01)
+    setup.hear(TYRE)
+    setup.service.set_status("stopped", False)
+    wait_for(lambda: out.said("stopped", 1))
+    before = len(out.sensors)
+
+    busy = threading.Event()
+    setup.service._worker.call(lambda: busy.wait(10) and None)
+    setup.service.begin("rtlsdr", True)
+    setup.service.set_status("live", True)
+    time.sleep(0.2)  # many times what the list needs to be sent
+    assert out.sensors[before:] == []
+    busy.set()
+    wait_for(lambda: out.said("live", 0))
+    assert all(s["sensors"] == [] for s in out.sensors[before:])
+
+
+def test_tuning_in_later_begins_a_new_list_first(
+    setup: Setup, out: SensorRecorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(setup.service._publisher, "_interval_s", 0.01)
+    setup.hear(TYRE)
+    setup.service.set_status("stopped", False)
+    setup.service.begin("rtlsdr", False)  # elsewhere
+    setup.settle()
+    wait_for(lambda: out.said("stopped", 1))
+    before = len(out.sensors)
+    setup.service.set_status("live", False)
+    time.sleep(0.2)
+    assert out.sensors[before:] == []
+    setup.feed(0.1)
+    wait_for(lambda: out.said("live", 0))
+    assert all(s["sensors"] == [] for s in out.sensors[before:])
 
 
 def test_naming_and_marking(setup: Setup, out: SensorRecorder) -> None:

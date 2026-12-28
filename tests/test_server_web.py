@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 import json
 import signal
@@ -12,6 +13,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,6 +27,8 @@ from websockets.sync.client import ClientConnection, connect
 from radiokit.cli.main import app as cli
 from radiokit.server import app as app_module
 from radiokit.server.config import SourceConfig
+from radiokit.server.engine import Engine
+from radiokit.server.hub import Hub
 from radiokit.server.recordings import RecordingLibrary
 from radiokit.server.runner import bind, make_server
 from radiokit.server.security import LocalOnlyMiddleware, host_name
@@ -149,6 +153,60 @@ def test_invalid_commands_get_an_answer(port: int) -> None:
         r = until(conn, "reply")
         assert (r["id"], r["ok"]) == (None, False)
         assert request(conn, cmd="stop")["ok"] is True  # still usable
+
+
+def test_errors_that_nobody_expected_are_logged(caplog: pytest.LogCaptureFixture) -> None:
+    def fail(*_: Any) -> None:
+        raise ZeroDivisionError("a bug")
+
+    engine: Any = SimpleNamespace(sensors=SimpleNamespace(set_own=fail), stop=fail)
+    passes: Any = SimpleNamespace(update_orbit=fail)
+
+    def answer(**command: Any) -> Any:
+        text = json.dumps({"id": 7, **command})
+        client: Any = None
+        return asyncio.run(app_module._answer(engine, passes, None, text, client))
+
+    for command in (
+        {"cmd": "sensor", "key": "0" * 12, "name": "x"},
+        {"cmd": "update_orbit"},
+        {"cmd": "stop"},  # fails before the engine has it
+    ):
+        caplog.clear()
+        assert answer(**command)["error"] == {"code": "internal", "message": "a bug"}
+        (record,) = caplog.records
+        assert record.levelname == "ERROR" and record.exc_info is not None
+    # What the user can do something about is told, and not logged.
+    caplog.clear()
+    assert answer(cmd="meteor_cancel")["error"]["code"] == "invalid"
+    assert not caplog.records
+
+
+def test_a_connection_that_is_cancelled_leaves_nothing_behind() -> None:
+    class Socket:
+        async def accept(self) -> None: ...
+
+        async def send_text(self, text: str) -> None: ...
+
+        async def receive(self) -> None:
+            await asyncio.Event().wait()
+
+    async def scenario() -> None:
+        before = asyncio.all_tasks()
+        hub = Hub()
+        app = app_module.create_app(Engine(hub), hub)
+        route: Any = next(r for r in app.routes if getattr(r, "path", "") == "/ws")
+        connection = asyncio.create_task(route.endpoint(Socket()))
+        while len(asyncio.all_tasks() - before) < 3:  # the connection and its two
+            await asyncio.sleep(0.01)
+        assert len(hub._clients) == 1
+        connection.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await connection
+        assert asyncio.all_tasks() == before
+        assert not hub._clients
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
 
 
 @pytest.mark.parametrize(

@@ -281,7 +281,7 @@ class BalloonService(Tracker[_Balloon, tuple[Frame, Report]]):
         """Tell the user why the search ended."""
         with self._lock:
             self._problem = problem
-        self._dirty.set()
+        self._publisher.changed()
 
     def set_status(self, status: Tracking, started_here: bool) -> None:
         if self._followed and not started_here:
@@ -295,7 +295,7 @@ class BalloonService(Tracker[_Balloon, tuple[Frame, Report]]):
         self._read, self._weak, self._asked = [], [], 0
         with self._lock:
             self._search = {} if hunt is None else _describe_hunt(hunt)
-        self._dirty.set()
+        self._publisher.changed()
 
     def _reset(self) -> None:
         self._finder.reset()
@@ -358,7 +358,7 @@ class BalloonService(Tracker[_Balloon, tuple[Frame, Report]]):
                 for s in self._finder.signals
                 if s.snr_db >= _SIGNAL_DB and all(abs(s.freq - f) > _NEAR_HZ for f in known)
             ]
-        self._dirty.set()
+        self._publisher.changed()
 
     def _ask(self, block: IqBlock) -> None:
         """Have the radio tuned to where the hunt wants it, again after a second if need be."""

@@ -31,8 +31,16 @@ from radiokit.cli.common import (
 from radiokit.units import format_duration, format_freq, parse_freq
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from radiokit.analysis import DetectedSignal
     from radiokit.decoders import Decoder, Detection
+    from radiokit.demod.base import Demodulator
+    from radiokit.dsp.types import FloatArray
     from radiokit.meteors.transmitters import Transmitter
+    from radiokit.pipeline import DemodSink, PipelineResult
+    from radiokit.sinks import Sink
+    from radiokit.sources import SampleSource
 
 app = typer.Typer(
     name="radio",
@@ -110,10 +118,10 @@ def devices(
         gains = ", ".join(f"{g:g}" for g in d.gains_db) if d.gains_db else ""
         table.add_row(
             str(d.index),
-            d.name,
-            f"{d.manufacturer} / {d.product}",
-            d.serial,
-            d.tuner or f"[red]{d.error}[/]",
+            escape(d.name),
+            escape(f"{d.manufacturer} / {d.product}"),
+            escape(d.serial),
+            d.tuner or f"[red]{escape(str(d.error))}[/]",
             gains,
         )
     console.print(table)
@@ -133,7 +141,7 @@ def doctor() -> None:
         mark = {True: "[green]✓[/]", False: "[red]✗[/]", None: "[yellow]?[/]"}[c.ok]
         if c.ok is False:
             worst = 1
-        table.add_row(c.name, mark, c.detail)
+        table.add_row(c.name, mark, escape(c.detail))
     console.print(table)
     if worst:
         console.print("See docs/linux-setup.md for fixes.")
@@ -157,13 +165,13 @@ def presets() -> None:
     for name, p in sorted(all_presets.items()):
         r = p.radio
         table.add_row(
-            name,
+            escape(name),
             format_freq(r.center_freq),
             f"{r.sample_rate / 1e6:g} MS/s",
             str(r.gain),
             p.demod.mode if p.demod else "",
-            p.decoder or "",
-            p.description,
+            escape(p.decoder or ""),
+            escape(p.description),
         )
     console.print(table)
 
@@ -179,7 +187,7 @@ def info(
         r = read_recording_info(recording)
     except (FileNotFoundError, ValueError) as exc:
         fail(str(exc))
-    table = Table(show_header=False, title=str(r.meta_path or r.data_path))
+    table = Table(show_header=False, title=escape(str(r.meta_path or r.data_path)))
     table.add_column("key", style="bold")
     table.add_column("value", overflow="fold")
     rows = [
@@ -200,7 +208,7 @@ def info(
         (k.split(":", 1)[1], str(v)) for k, v in r.global_meta.items() if k.startswith("radiokit:")
     ]
     for k, v in rows:
-        table.add_row(k, v)
+        table.add_row(escape(k), escape(v))  # it can come from anywhere
     console.print(table)
     if r.annotations:
         at = Table(title="Annotations (first 20)")
@@ -211,9 +219,9 @@ def info(
             at.add_row(
                 str(start),
                 f"{start / r.sample_rate:.4f}",
-                str(a.get("core:sample_count", "")),
-                str(a.get("core:label", "")),
-                str(a.get("core:comment", "")),
+                escape(str(a.get("core:sample_count", ""))),
+                escape(str(a.get("core:label", ""))),
+                escape(str(a.get("core:comment", ""))),
             )
         console.print(at)
 
@@ -247,7 +255,7 @@ def record(
     simulate: SimOpt = False,
 ) -> None:
     """Record IQ to SigMF (or raw) without dropping samples. Stop with Ctrl+C or --duration."""
-    from radiokit.pipeline import run_pipeline
+    from radiokit.pipeline import PipelineResult, run_pipeline
     from radiokit.sinks import RawRecorder, SigMFRecorder
 
     p = load_preset(preset)
@@ -279,7 +287,7 @@ def record(
         console.print(
             f"Recording {format_freq(settings.center_freq)} @ {settings.sample_rate / 1e6:g} MS/s, "
             f"gain {src_info.gain_db if src_info.gain_db is not None else 'auto'}"
-            f"{' (simulated)' if simulate else ''} → [bold]{out}[/]"
+            f"{' (simulated)' if simulate else ''} → [bold]{escape(str(out))}[/]"
             + ("" if seconds else "  (Ctrl+C to stop)")
         )
         with Progress(
@@ -292,7 +300,7 @@ def record(
         ) as progress:
             task = progress.add_task("recording", total=total, secs=0.0, drops="")
 
-            def update(res) -> None:  # type: ignore[no-untyped-def]
+            def update(res: PipelineResult) -> None:
                 drops = f"dropped {res.dropped_samples:,}" if res.dropped_samples else ""
                 progress.update(
                     task,
@@ -313,7 +321,7 @@ def record(
         f"({format_duration(result.samples / settings.sample_rate)})"
         + (" [yellow](stopped early)[/]" if result.interrupted else "")
     )
-    console.print(paths)
+    console.print(escape(paths))
     if result.dropped_samples:
         console.print(
             f"[bold red]Warning:[/] {result.dropped_samples:,} samples dropped in "
@@ -344,7 +352,7 @@ WavOpt = Annotated[
 VolumeOpt = Annotated[float, typer.Option("--volume", help="Playback gain (linear).")]
 
 
-def _audio_sinks(wav: Path | None, rate: float, volume: float):  # type: ignore[no-untyped-def]
+def _audio_sinks(wav: Path | None, rate: float, volume: float) -> "list[Sink[FloatArray]]":
     from radiokit.sinks import AudioSink, WavSink
 
     if wav is not None:
@@ -352,7 +360,14 @@ def _audio_sinks(wav: Path | None, rate: float, volume: float):  # type: ignore[
     return [AudioSink(round(rate), volume=volume)]
 
 
-def _run_demod(source, demod, sinks, seconds: float | None, block: int, label: str):  # type: ignore[no-untyped-def]
+def _run_demod(
+    source: "SampleSource",
+    demod: "Demodulator",
+    sinks: "Sequence[Sink[FloatArray]]",
+    seconds: float | None,
+    block: int,
+    label: str,
+) -> "tuple[PipelineResult, DemodSink]":
     from radiokit.pipeline import DemodSink, run_pipeline
     from radiokit.sinks import AudioUnavailableError
 
@@ -399,10 +414,10 @@ def play(
     except (FileNotFoundError, ValueError) as exc:
         fail(str(exc))
     console.print(
-        f"{ds.mode.upper()} demod of {recording} ({format_freq(src.center_freq)}"
+        f"{ds.mode.upper()} demod of {escape(str(recording))} ({format_freq(src.center_freq)}"
         f"{f' {ds.offset_hz / 1e3:+g} kHz' if ds.offset_hz else ''}, "
         f"{format_duration(src.num_samples / src.sample_rate)}) → "
-        + (str(output) if output else "speakers")
+        + (escape(str(output)) if output else "speakers")
     )
     res, dsink = _run_demod(src, dem, _audio_sinks(output, dem.output_rate, volume), None,
                             65536, "demodulating…")  # fmt: skip
@@ -452,9 +467,10 @@ def listen(
     block = max(8192, int(rs.sample_rate * 0.05) // 8192 * 8192)
     source = live_source(rs, simulate, realtime=output is None)
     open_source_or_fail(source)
+    to = escape(str(output)) if output else "speakers"
     console.print(
         f"Listening: {ds.mode.upper()} {format_freq(rs.center_freq + ds.offset_hz)}"
-        f"{' (simulated)' if simulate else ''} → {output or 'speakers'}  (Ctrl+C to stop)"
+        f"{' (simulated)' if simulate else ''} → {to}  (Ctrl+C to stop)"
     )
     try:
         res, _ = _run_demod(source, dem, _audio_sinks(output, dem.output_rate, volume),
@@ -479,7 +495,7 @@ def _use_backend(headless: bool) -> None:
         fail("no display available: save to a file with -o out.png")
 
 
-def _signals_table(signals, title: str):  # type: ignore[no-untyped-def]
+def _signals_table(signals: "Sequence[DetectedSignal]", title: str) -> Table:
     t = Table(title=title)
     for col in ("Center", "Peak at", "Peak (dBFS)", "SNR (dB)", "Bandwidth"):
         t.add_column(col, justify="right")
@@ -521,6 +537,8 @@ def spectrum(
     simulate: SimOpt = False,
 ) -> None:
     """Power spectrum + waterfall, live or from a file; lists detected signals."""
+    import numpy as np
+
     from radiokit.analysis import analyze_source, detect_signals, suppress_dc
     from radiokit.sources.base import SampleSource
     from radiokit.sources.file import FileSource
@@ -569,7 +587,7 @@ def spectrum(
     spec = report.spectrum
     cleaned = suppress_dc(spec.power_db, 2)
     signals = detect_signals(spec.freqs, cleaned, threshold_db=threshold)
-    floor = float(__import__("numpy").median(spec.power_db))
+    floor = float(np.median(spec.power_db))
     console.print(
         f"{format_freq(spec.center_freq)} ± {spec.sample_rate / 2e6:g} MHz, "
         f"{format_duration(report.samples / spec.sample_rate)} analyzed, RBW "
@@ -588,7 +606,7 @@ def spectrum(
     fig = plot_spectrum_and_waterfall(spec, report.waterfall, signals, title)
     save_or_show(fig, output)
     if output:
-        console.print(f"[green]Saved[/] {output}")
+        console.print(f"[green]Saved[/] {escape(str(output))}")
 
 
 @app.command()
@@ -638,7 +656,7 @@ def scan(
                                 description=f"scanning {format_freq(fc)}")  # fmt: skip
 
             result = do_scan(
-                source, f0, f1, step_hz, nfft=nfft, averages=averages,  # type: ignore[arg-type]
+                source, f0, f1, step_hz, nfft=nfft, averages=averages,
                 threshold_db=threshold, merge_gap_hz=freq_opt(merge_gap) or 0.0, progress=cb,
             )  # fmt: skip
     except ValueError as exc:
@@ -665,7 +683,7 @@ def scan(
                             f"{sig.snr_db:.2f}",
                             f"{sig.lower_hz:.0f}", f"{sig.upper_hz:.0f}",
                             f"{sig.bandwidth_hz:.0f}"])  # fmt: skip
-        console.print(f"[green]Saved[/] {csv}")
+        console.print(f"[green]Saved[/] {escape(str(csv))}")
     if plot or show:
         _use_backend(headless=not show)
         from radiokit.viz.static import plot_scan, save_or_show
@@ -673,7 +691,7 @@ def scan(
         fig = plot_scan(result)
         if plot:
             fig.savefig(plot, dpi=120)
-            console.print(f"[green]Saved[/] {plot}")
+            console.print(f"[green]Saved[/] {escape(str(plot))}")
         save_or_show(fig, None if show else plot)
 
 
@@ -716,7 +734,9 @@ def decoders() -> None:
     table.add_column("Options (default)", overflow="fold")
     for name, cls in available_decoders().items():
         opts = ", ".join(f"{k}={v}" for k, v in cls.option_help().items())
-        table.add_row(name, cls.description, cls.default_preset or "", opts)
+        table.add_row(
+            escape(name), escape(cls.description), escape(cls.default_preset or ""), escape(opts)
+        )
     console.print(table)
 
 
@@ -746,7 +766,10 @@ def _decode_wav(
         with WavReader(file) as wav:
             decoder = cls.for_audio(wav.sample_rate, **options)
             if not json_out:
-                console.print(f"Decoding [bold]{cls.name}[/] from {file}  (Ctrl+C to stop)")
+                where = escape(str(file))
+                console.print(
+                    f"Decoding [bold]{escape(cls.name)}[/] from {where}  (Ctrl+C to stop)"
+                )
             limit = None if duration is None else round(duration * wav.sample_rate)
             count = 0
             try:
@@ -841,8 +864,8 @@ def decode(
 
     quiet = json_out or nmea
     if not quiet:
-        where = str(file) if file else format_freq(source.center_freq)
-        console.print(f"Decoding [bold]{decoder}[/] from {where}  (Ctrl+C to stop)")
+        where = escape(str(file)) if file else format_freq(source.center_freq)
+        console.print(f"Decoding [bold]{escape(decoder)}[/] from {where}  (Ctrl+C to stop)")
     sink = DecoderSink(dec, show)
     try:
         res = run_pipeline(source, [sink], duration_s=duration_opt(duration), block_size=65_536)
@@ -903,7 +926,8 @@ def _list_transmitters() -> None:
         notes = {p.transmitter.id: p.sentence for p in prospects}
     for t in known.values():
         leg = f"{100 * dipole_leg_m(t.freq):.0f} cm"
-        table.add_row(t.id, t.name, format_freq(t.freq), leg, t.region, notes[t.id])
+        texts = (t.id, t.name, format_freq(t.freq), leg, t.region, notes[t.id])
+        table.add_row(*map(escape, texts))  # (users can add their own)
     console.print(table)
     console.print(
         "None of these where you are? Use a distant FM station on a frequency that is empty at "
@@ -976,7 +1000,7 @@ def meteors(
     saver = NarrowSaver(save, chosen, source.info()) if save is not None else None
     printer.on_narrow = saver
     if not json_out:
-        where = f"[bold]{chosen.name}[/] on {format_freq(chosen.freq)}"
+        where = f"[bold]{escape(chosen.name)}[/] on {format_freq(chosen.freq)}"
         console.print(f"Listening for echoes of {where}  (Ctrl+C to stop)")
         console.print("The first seconds are used to measure the noise.")
     try:
@@ -993,7 +1017,7 @@ def meteors(
     if not json_out:
         printer.print_summary(result)
         if saver is not None:
-            console.print(f"Saved the narrow band to {saver.path}")
+            console.print(f"Saved the narrow band to {escape(str(saver.path))}")
 
 
 @app.command()
@@ -1099,7 +1123,7 @@ def ui(
     source in the browser.
     """
     try:
-        from radiokit.server.config import SourceConfig, receiver_for
+        from radiokit.server.config import SourceConfig, SourceKind, receiver_for
         from radiokit.server.runner import bind, browser_available, serve
         from radiokit.server.security import is_loopback
     except ModuleNotFoundError as exc:
@@ -1112,8 +1136,8 @@ def ui(
                               direct_sampling=direct_sampling, device=device)  # fmt: skip
     try:
         receiver = receiver_for(p, settings.center_freq)
-        kind = "simulated" if simulate else "rtlsdr"
-        config = SourceConfig.from_radio(kind, settings, receiver)  # type: ignore[arg-type]
+        kind: SourceKind = "simulated" if simulate else "rtlsdr"
+        config = SourceConfig.from_radio(kind, settings, receiver)
     except ValidationError as exc:
         reasons = [e["msg"].removeprefix("Value error, ") for e in exc.errors()]
         fail(f"invalid radio settings: {'; '.join(reasons)}")
@@ -1128,7 +1152,7 @@ def ui(
             "[bold yellow]warning:[/] anyone who can reach this address can control the radio; "
             "there is no password."
         )
-    console.print(f"radiokit is running at [bold]{url}[/]  (Ctrl+C to stop)")
+    console.print(f"radiokit is running at [bold]{escape(url)}[/]  (Ctrl+C to stop)")
     serve(
         sock,
         host,

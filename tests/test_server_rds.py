@@ -417,7 +417,9 @@ def test_over_the_web(port: int) -> None:
         # A browser that comes later knows it, too.
         with ws(port) as other:
             assert until(other, "rds")["name"] == "SIM ONE"
-        request(conn, cmd="receiver", settings={"freq": 99.8e6, "mode": "wbfm"})
+        # (Not with request(): what is new often comes before the reply, and that would skip it.)
+        settings = {"freq": 99.8e6, "mode": "wbfm"}
+        conn.send(json.dumps({"id": 8, "cmd": "receiver", "settings": settings}))
         while (state := until(conn, "rds"))["freq"] != 99.8e6:
             pass
         assert state["name"] is None and state["pi"] is None

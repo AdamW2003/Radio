@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
-import os
 import sqlite3
 import threading
 from collections.abc import Iterable, Iterator
@@ -20,6 +19,7 @@ from dataclasses import astuple, dataclass, fields
 from io import StringIO
 from pathlib import Path
 
+from radiokit.files import data_dir
 from radiokit.meteors.classify import Verdict
 from radiokit.meteors.echo import Echo
 from radiokit.meteors.transmitters import TransmitterKind
@@ -63,8 +63,7 @@ CREATE INDEX listening_times ON listening (freq, stop);
 
 def history_path() -> Path:
     """Where the history is kept."""
-    folder = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return folder / "radiokit" / "meteors.sqlite3"
+    return data_dir() / "meteors.sqlite3"
 
 
 @dataclass(frozen=True)

@@ -305,11 +305,68 @@ def test_search_can_be_stopped(service: SstvService, out: SstvRecorder, tmp_path
     wait_for(lambda: finished(out), 5)
 
 
+def test_a_search_can_be_stopped_from_its_first_moment(
+    service: SstvService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once others see that it runs, nothing may undo that they stop it."""
+    clear = service._jobs._cancel.clear
+    running: list[bool] = []
+
+    def watched() -> None:
+        running.append(service._jobs._state is not None)  # (its lock may be held)
+        clear()
+
+    monkeypatch.setattr(service._jobs._cancel, "clear", watched)
+    shutil.copy(SAMPLE, tmp_path / "a.wav")
+    service.decode_file("a.wav")
+    service.cancel_file()
+    assert running == [False]
+
+
+def test_closing_waits_for_a_search_that_is_just_starting(
+    service: SstvService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = threading.Thread.start
+    closers: list[threading.Thread] = []
+    closed: list[bool] = []
+
+    def close() -> None:
+        service._jobs.close()
+        closed.append(service._jobs.running)
+
+    def closed_meanwhile(thread: threading.Thread) -> None:
+        if thread.name.endswith("-file"):
+            closers.append(threading.Thread(target=close))
+            start(closers[0])
+            time.sleep(0.1)
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", closed_meanwhile)
+    shutil.copy(SAMPLE, tmp_path / "a.wav")
+    service.decode_file("a.wav")
+    closers[0].join(10)
+    assert closed == [False]
+
+
 @pytest.mark.parametrize("name", ["missing.wav", "../secret.wav", "broken.wav"])
 def test_unusable_recordings_are_refused(service: SstvService, tmp_path: Path, name: str) -> None:
     (tmp_path / "broken.wav").write_bytes(b"RIFF")
     with pytest.raises(SstvError, match="can't be decoded"):
         service.decode_file(name)
+
+
+def test_a_recording_that_vanishes_is_refused(
+    service: SstvService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleted after it was found, by another browser or program."""
+    shutil.copy(SAMPLE, tmp_path / "a.wav")
+
+    def gone(recording_id: str) -> None:
+        raise FileNotFoundError("this recording no longer exists")
+
+    monkeypatch.setattr(service._library, "started", gone)
+    with pytest.raises(SstvError, match="can't be decoded: this recording no longer exists"):
+        service.decode_file("a.wav")
 
 
 # -- over the web --------------------------------------------------------------------------------

@@ -22,6 +22,7 @@ from radiokit.decoders.packet import PacketDecoder
 from radiokit.packet.demod import CHANNEL_HZ
 from radiokit.server.config import Location
 from radiokit.server.filejob import FileJob, FileJobs, JobError
+from radiokit.server.publisher import Publisher
 from radiokit.server.receiver import channel_fits
 from radiokit.server.recordings import PassInfo, RecordingLibrary, receiver_from_recording
 from radiokit.server.sstv import StreamOrigin
@@ -72,7 +73,6 @@ class PacketService:
         location: Callable[[], Location | None] = lambda: None,
     ) -> None:
         self.location = location
-        self._listener = listener
         self._library = library
         self._lock = threading.Lock()  # guards everything up to the next comment
         self._freq: float | None = None  # what to read live, or nothing
@@ -90,12 +90,10 @@ class PacketService:
         self._expected = 0
         self._fed = 0  # samples given to the decoder, and lost ones
 
-        self._jobs = FileJobs("packets", lambda: self._dirty.set())
-        self._dirty = threading.Event()
-        self._closed = threading.Event()
-        self._publisher = threading.Thread(
-            target=self._run_publisher, name="radiokit-packets-list", daemon=True
+        self._publisher = Publisher(
+            "packets-list", self.state, listener.on_packets, _PUBLISH_INTERVAL_S
         )
+        self._jobs = FileJobs("packets", self._publisher.changed)
 
     # -- any thread ------------------------------------------------------------------------------
     def launch(self) -> None:
@@ -108,10 +106,7 @@ class PacketService:
         self._jobs.cancel()
         self._worker.stop(timeout=10)
         self._jobs.close()
-        self._closed.set()
-        self._dirty.set()
-        if self._publisher.is_alive():
-            self._publisher.join(5)
+        self._publisher.close()
 
     def listen(self, freq: float | None) -> None:
         """Read what is sent on ``freq`` whenever the radio receives it, or stop."""
@@ -123,7 +118,7 @@ class PacketService:
         else:
             self._jobs.close()  # the radio goes first; the recording is still there
             self._clear(None, freq, dt.datetime.now(dt.UTC))
-        self._dirty.set()
+        self._publisher.changed()
 
     def begin(self, origin: StreamOrigin) -> None:
         """A new stream follows (called by the engine before its first block)."""
@@ -200,16 +195,15 @@ class PacketService:
             ),
             PacketDecoder.for_audio,
         )
-        started = self._library.started(recording_id)
         cleared = False
 
         def take(found: list[Detection]) -> None:
             nonlocal cleared
             if not cleared:  # (not earlier: the job may be refused)
                 cleared = True
-                self._clear(recording_id, job.freq, started)
+                self._clear(recording_id, job.freq, job.started)
             if found:
-                self._add(found, started)
+                self._add(found, job.started)
                 self._jobs.add_found(len(found))
 
         self._jobs.start(recording_id, job, take)
@@ -269,7 +263,7 @@ class PacketService:
                 self._update(f["source"], None, when, f)
                 if f["name"] is not None:
                     self._update(f["name"], f["source"], when, f)
-        self._dirty.set()
+        self._publisher.changed()
 
     def _update(self, name: str, reporter: str | None, when: str, f: dict[str, Any]) -> None:
         """Remember a sender, or an object that somebody reports on. With the lock held."""
@@ -293,17 +287,6 @@ class PacketService:
             self._stations.popitem(last=False)
 
     # -- output (publisher thread) ---------------------------------------------------------------
-    def _run_publisher(self) -> None:
-        published: dict[str, Any] | None = None
-        while not self._closed.is_set():
-            self._dirty.clear()
-            state = self.state()
-            if state != published:
-                published = state
-                self._listener.on_packets(state)
-                self._closed.wait(_PUBLISH_INTERVAL_S)
-            self._dirty.wait()
-
     def state(self) -> dict[str, Any]:
         """The message for browsers."""
         place = self.location()

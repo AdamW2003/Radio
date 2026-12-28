@@ -66,6 +66,9 @@ class FakeRtlSdr:
     def get_gain(self) -> float:
         return 0.0 if self._gain == "auto" else float(self._gain)
 
+    def get_gains(self) -> list[int]:
+        return [round(10 * g) for g in self.valid_gains_db]
+
     def get_tuner_type(self) -> int:
         return 5
 

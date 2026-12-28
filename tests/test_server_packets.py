@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shutil
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,6 +17,7 @@ import pytest
 pytest.importorskip("fastapi", reason="needs the 'ui' extra")
 pytest.importorskip("skyfield", reason="needs the 'ui' extra")
 
+from conftest import SAMPLES_DIR
 from radiokit.dsp.types import ComplexArray
 from radiokit.packet import encoder as enc
 from radiokit.server.config import Location, SourceConfig
@@ -331,6 +333,20 @@ def test_unusable_recordings_are_refused(service: PacketService, tmp_path: Path,
     (tmp_path / "broken.wav").write_bytes(b"RIFF")
     with pytest.raises(JobError, match="can't be decoded"):
         service.decode_file(name)
+
+
+def test_a_recording_that_vanishes_is_refused(
+    service: PacketService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleted after it was found, by another browser or program."""
+    shutil.copy(SAMPLES_DIR / "sstv_robot36_wikipedia.wav", tmp_path / "a.wav")
+
+    def gone(recording_id: str) -> None:
+        raise FileNotFoundError("this recording no longer exists")
+
+    monkeypatch.setattr(service._library, "started", gone)
+    with pytest.raises(JobError, match="can't be decoded: this recording no longer exists"):
+        service.decode_file("a.wav")
 
 
 def test_over_the_web(port: int, tmp_path: Path) -> None:
