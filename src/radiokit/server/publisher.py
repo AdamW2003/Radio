@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -9,12 +10,14 @@ from typing import Any
 
 __all__ = ["Publisher"]
 
+log = logging.getLogger(__name__)
+
 
 class Publisher:
     """Sends the state of a service from a thread of its own, so that nobody waits for it.
 
     The first change is sent at once. What follows within ``interval_s`` of a message is sent
-    together when that time is over.
+    together when that time is over. An error is logged, and the next change is sent again.
 
     Args:
         name: Of the thread.
@@ -37,6 +40,7 @@ class Publisher:
         self._publish = publish
         self._interval_s = interval_s
         self._polls = polls
+        self._failing = False
         self._changed = threading.Event()
         self._urgent = threading.Event()  # don't wait for the interval to end
         self._closed = False
@@ -71,9 +75,16 @@ class Publisher:
             self._changed.clear()
             if self._closed:
                 return
-            state = self._state()
-            if state is not None and state != published:
-                published = state
-                self._publish(state)
+            try:
+                state = self._state()
+                if state is not None and state != published:
+                    self._publish(state)
+                    published = state
+                    allowed = time.monotonic() + self._interval_s
+                self._failing = False
+            except Exception:
+                if not self._failing:  # (not again every second)
+                    log.exception("%s: could not tell browsers what is new", self._thread.name)
+                self._failing = True
                 allowed = time.monotonic() + self._interval_s
             self._changed.wait(self._interval_s if self._polls else None)
