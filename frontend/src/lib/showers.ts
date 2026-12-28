@@ -11,7 +11,7 @@ const dates = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export const formatDate = (time: number): string => dates.format(time * 1000);
-export const formatHour = (time: number): string => clock.format(time * 1000);
+const formatHour = (time: number): string => clock.format(time * 1000);
 
 /** The active ones and those that begin soon. */
 export const soon = (showers: readonly Shower[], now: number): Shower[] =>

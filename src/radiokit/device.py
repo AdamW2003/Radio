@@ -44,7 +44,6 @@ TUNER_FREQ_RANGE = (24e6, 1766e6)
 DIRECT_SAMPLING_RANGE = (0.5e6, 28.8e6)
 VALID_RATE_RANGES = ((225_001.0, 300_000.0), (900_001.0, 3_200_000.0))
 MAX_RELIABLE_RATE = 2.4e6
-DEFAULT_RATE = 2.4e6
 USB_IDS = ("0bda:2838", "0bda:2832")
 
 #: librtlsdr ``enum rtlsdr_tuner`` values.

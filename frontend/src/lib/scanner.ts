@@ -16,7 +16,7 @@ export const MODE_LABELS: Record<ScanMode, string> = {
 const share = (c: ScanChannel): number => (c.looks ? c.heard / c.looks : 0);
 
 /** Most often heard first, then by frequency; or by frequency alone. */
-export function compareChannels(a: ScanChannel, b: ScanChannel, by: SortBy): number {
+function compareChannels(a: ScanChannel, b: ScanChannel, by: SortBy): number {
   return (by === "heard" ? share(b) - share(a) : 0) || a.freq - b.freq;
 }
 
@@ -79,7 +79,7 @@ export function formatAgo(seconds: number): string {
 }
 
 /** Seconds with two significant digits: 1.2, 0.05. */
-export const formatSeconds = (s: number): string => `${Number(s.toPrecision(2))} s`;
+const formatSeconds = (s: number): string => `${Number(s.toPrecision(2))} s`;
 
 /** How often each frequency is checked, as measured. */
 export function formatPace(scan: {

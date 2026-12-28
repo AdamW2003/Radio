@@ -182,12 +182,6 @@ class Hub:
         with self._lock:
             self._clients.discard(client)
 
-    @property
-    def client_count(self) -> int:
-        """Number of connected browsers."""
-        with self._lock:
-            return len(self._clients)
-
     def on_row(self, seq: int, frame: bytes) -> None:
         with self._lock:
             for c in self._clients:

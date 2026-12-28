@@ -10,10 +10,10 @@ import { compass, formatDistance, formatTrack, UNKNOWN } from "./format";
 import type { Position } from "./geo";
 import { holdOrder } from "./order";
 import type { Aircraft } from "./protocol";
-import { ALTITUDE_COLORS, colorIn, NO_ALTITUDE_COLOR, piecesOf, type AltitudeBand, type TrailPiece } from "./trail";
+import { ALTITUDE_COLORS, colorIn, piecesOf, type AltitudeBand, type TrailPiece } from "./trail";
 import { countryOf, isUsMilitary, usRegistration } from "./registration";
 
-export { formatDistance, formatTrack, NO_ALTITUDE_COLOR, UNKNOWN };
+export { formatDistance, formatTrack };
 
 /** What an aircraft is called: its callsign or, until that is known, its address. */
 export const nameOf = (a: Aircraft): string => a.callsign ?? a.icao;
