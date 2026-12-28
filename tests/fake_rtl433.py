@@ -5,7 +5,7 @@ error and lists its decoders on standard output, reads samples from standard inp
 and prints each message in a line of its own right away. How it behaves is read from a file next to
 it, because radiokit doesn't pass its own environment on.
 
-The messages are what the real one makes of :func:`radiokit.sources.synthetic._sensors`.
+The messages are what the real one makes of :func:`radiokit.sources.simulated.sensors.sensors`.
 """
 
 from __future__ import annotations

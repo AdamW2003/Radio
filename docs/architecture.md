@@ -111,7 +111,9 @@ none of their code is in radiokit, which is under the MIT license.
 
 ```
 src/radiokit/
-  sources/    SampleSource, RtlSdrSource, FileSource, SyntheticSource (+ emitters)
+  sources/    SampleSource, RtlSdrSource, FileSource, SyntheticSource
+    simulated/  what SyntheticSource receives: simple emitters, FM and SSTV stations, aircraft, ships,
+                packets, balloons, sensors
   sinks/      SigMFRecorder, RawRecorder, AudioSink, WavSink, NullSink
   dsp/        convert, dc, mixer, filters, resample, agc, spectrum, power, window
   demod/      WBFM/NBFM (de-emphasis 50/75 µs), AM, USB/LSB + registry
